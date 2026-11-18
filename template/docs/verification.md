@@ -1,35 +1,29 @@
 # Verification — Cómo demostrar que una feature funciona
 
-> Antes de declarar cualquier feature como `done`, el implementer debe verificar
-> todos los puntos de esta guía. El reviewer repetirá los pasos críticos de
-> forma independiente.
+> El implementer entrega una feature verificada. El reviewer comprueba por su
+> cuenta la misma versión antes de aprobarla.
 
 ---
 
-## Verificación base (toda feature)
+## Qué ejecutar en cada momento
 
-Los comandos exactos viven en `init.config.sh` de este proyecto.
+| Momento | Responsable | Verificación |
+|---|---|---|
+| Arranque de sesión | Leader | `./init.sh --harness-only` comprueba el entorno, las specs, la trazabilidad y el conteo de features. |
+| Rojo, verde y refactor | Implementer | Ejecuta los tests del requisito y de los módulos afectados. |
+| Entrega de la feature integrada | Implementer | Ejecuta una vez `./init.sh` sin argumentos. En el reporte registra el resultado del build y la suite de esa ejecución. |
+| Revisión | Reviewer | Ejecuta personalmente `./init.sh` sin argumentos y registra su propio resultado antes de aprobar. |
+| Cierre administrativo | Leader | Tras actualizar `feature_list.json` y `STATUS.md`, ejecuta `./init.sh --harness-only`. |
 
-### 1. Build limpio
+Configura en `init.config.sh` el build y la suite completa del proyecto. El
+init completo mide instalación, build y tests por separado. Si faltan
+dependencias para empezar el ciclo TDD, instálalas con el comando del proyecto.
 
-```bash
-$BUILD_CMD
-# Debe terminar sin errores (ver init.config.sh para el comando real)
-```
-
-### 2. Tests sin regresión
-
-```bash
-$TEST_CMD
-# Todos los tests previos deben seguir pasando
-```
-
-### 3. Init verde
-
-```bash
-./init.sh
-# Debe terminar con "✅ Todo verde"
-```
+Por ejemplo, con Jest puedes ejecutar `pnpm exec jest --runTestsByPath <archivo>`
+desde el paquete de Nest o el de Expo. Si cambia el contrato de un endpoint,
+incluye tanto las pruebas del servidor como las del cliente que lo consume.
+Si hay cambios de código, tests o configuración después de la revisión,
+verifica y revisa de nuevo la versión que se va a entregar.
 
 ---
 

@@ -3,6 +3,15 @@
 # Debe terminar con exit code 0 para que el harness esté en estado válido.
 set -e
 
+harness_only=false
+if [ "$#" -gt 0 ]; then
+  if [ "$#" -ne 1 ] || [ "$1" != "--harness-only" ]; then
+    echo "Uso: $0 [--harness-only]" >&2
+    exit 2
+  fi
+  harness_only=true
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
@@ -66,13 +75,16 @@ else
 fi
 
 # ── 3. DEPENDENCIAS ─────────────────────────
-echo ""
-echo "→ Instalando dependencias..."
-if [ -n "$INSTALL_CMD" ]; then
-  eval "$INSTALL_CMD"
-  ok "Dependencias instaladas"
-else
-  warn "INSTALL_CMD vacío en init.config.sh — se salta instalación"
+if [ "$harness_only" = false ]; then
+  echo ""
+  echo "→ Instalando dependencias..."
+  if [ -n "$INSTALL_CMD" ]; then
+    step_start=$SECONDS
+    eval "$INSTALL_CMD"
+    ok "Dependencias instaladas ($((SECONDS - step_start)) s)"
+  else
+    warn "INSTALL_CMD vacío en init.config.sh — se salta instalación"
+  fi
 fi
 
 # ── 4. HARNESS — coherencia del arnés ───────
@@ -152,12 +164,18 @@ else
   fail "STATUS.md desactualizado (${STATUS_SYNC#MISMATCH:})"
 fi
 
+if [ "$harness_only" = true ]; then
+  ok "Estado del harness verificado (${DONE_COUNT}/${TOTAL} features completadas)."
+  exit 0
+fi
+
 # ── 5. BUILD ─────────────────────────────────
 echo ""
 echo "→ Build..."
 if [ -n "$BUILD_CMD" ]; then
+  step_start=$SECONDS
   eval "$BUILD_CMD" 2>&1
-  ok "Build exitoso"
+  ok "Build exitoso ($((SECONDS - step_start)) s)"
 else
   warn "BUILD_CMD vacío en init.config.sh — se salta build"
 fi
@@ -166,8 +184,9 @@ fi
 echo ""
 echo "→ Ejecutando tests..."
 if [ -n "$TEST_CMD" ]; then
+  step_start=$SECONDS
   eval "$TEST_CMD" 2>&1
-  ok "Tests pasados"
+  ok "Tests pasados ($((SECONDS - step_start)) s)"
 else
   warn "TEST_CMD vacío en init.config.sh — se salta tests"
 fi

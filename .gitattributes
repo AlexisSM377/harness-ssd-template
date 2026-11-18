@@ -1,0 +1,4 @@
+# Bash reads these files directly, including when the template is copied on Windows.
+*.sh text eol=lf
+/template/scripts/* text eol=lf
+/template/specs/_template/requirements.md text eol=lf

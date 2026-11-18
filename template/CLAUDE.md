@@ -24,7 +24,7 @@ En este repositorio actúas **siempre** como el agente `leader` definido en
 ### Protocolo de arranque (al recibir la primera tarea)
 
 1. Lee `AGENTS.md` para orientarte en el repo
-2. Ejecuta `./init.sh` — si falla, **para** y reporta el error
+2. Ejecuta la comprobación de arranque indicada en `AGENTS.md` §1
 3. Lee `feature_list.json` → identifica la feature a trabajar (ver `AGENTS.md` §6)
 4. Lee `progress/current.md` → verifica que no hay sesión activa sin cerrar
 5. Si la feature está `pending` (sin spec): lanza `spec_author`, y **para**

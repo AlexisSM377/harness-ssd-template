@@ -45,6 +45,11 @@ bash "$ROOT_DIR/apply-template.sh" \
 assert_file "$DEST_DIR/AGENTS.md"
 assert_file "$DEST_DIR/.gitignore"
 assert_file "$DEST_DIR/.claude/settings.json"
+for skill in find-skills systematic-debugging; do
+  assert_contains "$DEST_DIR/.claude/skills/$skill/SKILL.md" "name: $skill"
+  assert_file "$DEST_DIR/.claude/skills/$skill/LICENSE"
+done
+assert_file "$DEST_DIR/.claude/skills/systematic-debugging/root-cause-tracing.md"
 assert_file "$DEST_DIR/specs/_template/requirements.md"
 assert_file "$DEST_DIR/scripts/feature-list-query"
 assert_file "$DEST_DIR/scripts/validate-feature-gates"
@@ -85,6 +90,36 @@ elif command -v python3 >/dev/null 2>&1; then
 fi
 
 if [ -n "$json_runtime" ]; then
+  # Un arranque, dos verificaciones independientes y un cierre administrativo.
+  # Cada etapa configurada debe ejecutarse exactamente dos veces en ese ciclo.
+  cp "$DEST_DIR/init.config.sh" "$TMP_DIR/init.config.original"
+  cat >>"$DEST_DIR/init.config.sh" <<'CONFIG'
+INSTALL_CMD='echo install >> etapas.log'
+BUILD_CMD='echo build >> etapas.log'
+TEST_CMD='echo test >> etapas.log'
+LINT_CMD='echo lint >> etapas.log'
+TYPECHECK_CMD='echo typecheck >> etapas.log'
+CONFIG
+  (
+    cd "$DEST_DIR"
+    export HARNESS_JSON_RUNTIME="$json_runtime"
+    bash ./init.sh --harness-only &&
+      [ ! -e etapas.log ] &&
+      bash ./init.sh &&
+      bash ./init.sh &&
+      bash ./init.sh --harness-only
+  ) >"$OUTPUT_FILE" 2>&1 ||
+    fail "falló el ciclo de arranque, entrega, revisión y cierre"
+  printf '%s\n' install build test lint typecheck install build test lint typecheck >"$TMP_DIR/esperado"
+  diff -u "$TMP_DIR/esperado" "$DEST_DIR/etapas.log" ||
+    fail "las etapas completas deben ejecutarse una vez por entrega y una por revisión"
+
+  printf '%s\n' "TEST_CMD='exit 7'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "una suite fallida debe bloquear la revisión aunque la entrega anterior pasó"
+  fi
+  cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
+
   mkdir -p "$DEST_DIR/specs/feature-bloqueada"
   cp \
     "$DEST_DIR/specs/_template/requirements.md" \
@@ -104,6 +139,10 @@ JSON
     HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh
   ) >"$OUTPUT_FILE" 2>&1; then
     fail "init.sh aceptó una feature spec_ready sin aprobación"
+  fi
+  assert_contains "$OUTPUT_FILE" 'no supera los gates'
+  if (cd "$DEST_DIR" && bash ./init.sh --harness-only) >"$OUTPUT_FILE" 2>&1; then
+    fail "el modo de arranque aceptó una feature spec_ready sin aprobación"
   fi
   assert_contains "$OUTPUT_FILE" 'no supera los gates'
 

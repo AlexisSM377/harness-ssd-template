@@ -38,7 +38,9 @@ el R-id correspondiente (ej: describe('R1: ...'))
 ```bash
 ./init.sh
 ```
-El reviewer corre init.sh él mismo, no acepta el output del implementer como válido.
+Ejecuta el comando completo sobre la versión entregada y guarda tu propia
+salida. La comprobación de arranque con `--harness-only` cubre únicamente el
+estado del harness. Para aprobar, confirma el resultado del build y la suite.
 
 ### 5. Correr el checklist de CHECKPOINTS
 Marca cada ítem relevante:

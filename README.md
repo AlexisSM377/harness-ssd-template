@@ -69,8 +69,12 @@ pending ──────────► spec_ready ─────────
 - Ningún agente se auto-aprueba una spec: el humano marca la casilla
   "Aprobado por humano" en `specs/<feature>/requirements.md` antes de que
   cualquier agente pase la feature a `in_progress`.
-- El `implementer` sigue TDD estricto por requisito (test rojo → verde →
-  refactor) y actualiza `specs/<feature>/traceability.md` en cada commit.
+- El `implementer` sigue TDD estricto por requisito con pruebas focalizadas,
+  actualiza `specs/<feature>/traceability.md` en cada commit y ejecuta
+  `./init.sh` una vez sobre la entrega integrada.
+- El `reviewer` ejecuta su propio `./init.sh` sobre esa misma versión. Al
+  abrir y cerrar la sesión, el `leader` usa `./init.sh --harness-only` para
+  comprobar el estado del harness.
 - El `reviewer` no aprueba si queda alguna fila "pendiente" en
   `traceability.md`, si algún test no nombra su R-id, o si `init.sh` falla.
 
@@ -116,8 +120,8 @@ a `AGENTS.md` — el contenido normativo no se duplica, vive en un solo lugar.
 ## Hooks opcionales
 
 `template/.claude/settings.json` se instala vacío (`{}`) a propósito — no
-impone ningún hook. Un hook útil y opcional para este harness es correr
-`init.sh` automáticamente al iniciar una sesión de Claude Code:
+impone ningún hook. Si prefieres automatizar la comprobación de arranque
+de Claude Code, este hook cubre el paso del `leader`:
 
 ```jsonc
 // .claude/settings.json — ejemplo, añadir manualmente si se desea
@@ -126,7 +130,7 @@ impone ningún hook. Un hook útil y opcional para este harness es correr
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "./init.sh" }
+          { "type": "command", "command": "./init.sh --harness-only" }
         ]
       }
     ]
@@ -134,20 +138,19 @@ impone ningún hook. Un hook útil y opcional para este harness es correr
 }
 ```
 
-No se incluye por defecto para no forzar un comportamiento que puede no
-encajar con todos los flujos de trabajo (ej: sesiones que no quieren correr
-build/tests en cada arranque).
+Si el hook ya completó la comprobación de arranque, el `leader` puede
+continuar con la lectura del estado de la sesión.
 
 ---
 
-## Skills opcionales
+## Skills incluidas y memoria opcional
 
-`template/.claude/skills/` se instala con la convención documentada en
-`template/.claude/skills/README.md` y un único ejemplo
-(`docs-readme-sync`). Claude Code sólo autodetecta skills a un nivel de
-profundidad bajo `skills/` — por eso la convención es plana con prefijo de
-track (`<track>-<nombre>/SKILL.md`), no carpetas anidadas por categoría.
-Añade las skills reales del proyecto siguiendo ese patrón.
+Cada proyecto recibe `find-skills` para descubrir capacidades,
+`systematic-debugging` para investigar fallos y `docs-readme-sync` para
+mantener su README. El instalador las copia desde la plantilla y funciona
+sin conexión. El catálogo del proyecto incluye las revisiones de origen y
+las instrucciones para activar `claude-mem` si se desea memoria entre sesiones.
+[Catálogo de skills](template/.claude/skills/README.md)
 
 ---
 

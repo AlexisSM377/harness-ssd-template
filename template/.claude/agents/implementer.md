@@ -40,15 +40,17 @@ Por cada requisito R<n>:
    de ese R<n> con el test (archivo::nombre) y el hash del commit
 ```
 
-No se pasa al siguiente requisito sin haber cerrado el ciclo rojo-verde-refactor
-del actual.
+Durante el ciclo ejecuta los tests del requisito y de sus consumidores afectados.
+Ante un fallo inesperado, usa `.claude/skills/systematic-debugging/SKILL.md`
+para investigar la causa. El rojo esperado de un test nuevo es parte del TDD.
 
 ---
 
 ## Checklist antes de declarar "listo"
 
-- [ ] Build pasa sin errores (`$BUILD_CMD` de `init.config.sh`)
-- [ ] Tests pasan sin romper los existentes (`$TEST_CMD`)
+- [ ] En la entrega integrada, ejecuté `./init.sh` una vez y confirmé en su salida
+      que pasaron el build y la suite configurados (ver `docs/verification.md`).
+      Si colaboran varios implementers, este paso corresponde al encargado de integrar.
 - [ ] Cada requisito de la spec tiene al menos un test que lo nombra
 - [ ] `specs/<feature>/traceability.md` no tiene ninguna fila "pendiente"
 - [ ] Sin `console.log`/prints de debug
@@ -81,14 +83,9 @@ Fecha: <timestamp>
 ## Decisiones de diseño
 - <decisión>: <por qué>
 
-## Output de build
+## Verificación de la entrega
 \`\`\`
-<output de $BUILD_CMD>
-\`\`\`
-
-## Output de tests
-\`\`\`
-<output de $TEST_CMD>
+<resultado del build y los tests en la salida de ./init.sh>
 \`\`\`
 
 ## Notas para el reviewer

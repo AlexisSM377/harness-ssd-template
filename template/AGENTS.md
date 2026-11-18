@@ -22,8 +22,9 @@ duplica.
 
 ## 1. Antes de empezar (obligatorio)
 
-1. Ejecuta `./init.sh` y verifica que termina sin errores. Si falla, **para**
-   y resuelve el problema antes de tocar código.
+1. El coordinador ejecuta `./init.sh --harness-only` al abrir la sesión
+   (el hook de arranque puede cubrir este paso) y resuelve cualquier error
+   de entorno o de estado antes de tocar código.
 2. Lee `progress/current.md` para saber en qué estado quedó la última sesión.
 3. Lee `feature_list.json` y elige **una** tarea. No trabajes en más de una a
    la vez. Respeta el estado de la feature (ver §3 "Estados de una feature").
@@ -45,7 +46,7 @@ duplica.
 | `docs/obsidian.md` | Cómo usar este proyecto como vault de Obsidian | Si usas Obsidian para navegar el proyecto |
 | `CHECKPOINTS.md` | Criterios objetivos de "estado final correcto" (C1..C7) | Para auto-evaluarte |
 | `.claude/agents/` | Definiciones de subagentes (leader, spec_author, explorer, implementer, reviewer) | Si orquestas trabajo |
-| `.claude/skills/` | Skills reutilizables, un nivel plano (`<track>-<nombre>/SKILL.md`) — ver `.claude/skills/README.md` | Antes de repetir una tarea ya resuelta en otro proyecto |
+| `.claude/skills/` | Catálogo en `.claude/skills/README.md`. Cada skill tiene su propio `SKILL.md` | El leader usa `find-skills` para buscar capacidades y el implementer usa `systematic-debugging` ante fallos inesperados |
 | `init.config.sh` | Comandos de build/test/lint específicos de este proyecto | Antes de correr `init.sh` por primera vez |
 | ver `docs/architecture.md` | Dónde vive el código de la aplicación y cómo se organiza | Para implementar |
 
@@ -78,7 +79,8 @@ implementar. Ningún agente se auto-aprueba la spec.
 - **No se implementa sin spec aprobada.** Si la feature está `pending`, primero
   se escribe y aprueba la spec (ver §3).
 - **No declares una tarea `done` sin build verde y tests sin regresión.**
-  Ejecuta `./init.sh` y confirma que todo pasa.
+  El implementer ejecuta `./init.sh` al entregar. El reviewer lo ejecuta
+  independientemente sobre esa versión y registra su veredicto.
 - **Documenta lo que haces** en `progress/current.md` mientras trabajas, no al final.
 - **Deja el repositorio limpio** antes de cerrar la sesión (ver §6).
 - **Si no sabes cómo se hace algo en este proyecto, busca en `docs/`** antes de inventarlo.
@@ -118,15 +120,15 @@ módulo en `{{STACK}}`).
 
 Antes de terminar:
 
-1. Ejecuta `./init.sh` — todo debe terminar verde.
-2. Si la tarea está acabada: marca `status: "done"` en `feature_list.json` y
-   confirma que `specs/<feature>/traceability.md` no tiene filas "pendiente".
+1. Para cerrar una feature, confirma que el reviewer aprobó la versión entregada.
+2. Registra la feature aprobada como `done` en `feature_list.json` y
+   confirma que `specs/<feature>/traceability.md` está completa.
 3. Actualiza `STATUS.md`: la línea "Features completadas: X/Y" contra el
    conteo real de `feature_list.json`, la sección "Estado actual", y añade
-   una entrada en "Última sesión" con fecha, qué se hizo y qué sigue. Esto
-   no es opcional ni se pospone — `init.sh` lo verifica en el siguiente paso.
+   una entrada en "Última sesión" con fecha, qué se hizo y qué sigue.
 4. Mueve el resumen de `progress/current.md` al final de `progress/history.md`.
 5. Vacía `progress/current.md` dejando solo la plantilla base.
+   Ejecuta `./init.sh --harness-only` para validar el estado de cierre.
 6. No dejes archivos temporales, ni `console.log` de debug, ni TODOs sin contexto.
 
 ---

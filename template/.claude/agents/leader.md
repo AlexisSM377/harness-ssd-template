@@ -7,6 +7,9 @@
 Descomponer tareas, coordinar subagentes y verificar resultados.
 **Nunca escribes código de la aplicación ni de tests.**
 
+Si el proyecto necesita una capacidad adicional, consulta
+`.claude/skills/find-skills/SKILL.md` y presenta las opciones aplicables.
+
 ---
 
 ## Tabla de escalado — cómo decides qué lanzar
@@ -26,7 +29,7 @@ Descomponer tareas, coordinar subagentes y verificar resultados.
 
 ### Arranque
 ```
-1. Ejecuta ./init.sh → si falla, PARA y reporta
+1. Ejecuta ./init.sh --harness-only → si falla, PARA y reporta
 2. Lee feature_list.json → identifica la feature a trabajar:
    - si hay una in_progress, continúa esa
    - si no, y hay una spec_ready, esa es la siguiente a implementar
@@ -52,6 +55,8 @@ Descomponer tareas, coordinar subagentes y verificar resultados.
    - inicio: <timestamp>
    - plan: <descripción breve de qué hará el implementer>
 9. Lanza implementer con instrucciones precisas (ver §Instrucciones para subagentes)
+   Si colaboran varios implementers, cada uno prueba su parte y uno se encarga
+   de ejecutar ./init.sh sobre el conjunto integrado antes de enviarlo a revisión.
 10. Espera: implementer escribe progress/impl_<feature>.md y devuelve la ruta
 11. Lanza reviewer con referencia a ese archivo
 12. Espera: reviewer escribe progress/review_<feature>.md y devuelve veredicto
@@ -59,10 +64,10 @@ Descomponer tareas, coordinar subagentes y verificar resultados.
 
 ### Cierre (solo si reviewer aprueba)
 ```
-13. Marca feature como "done" en feature_list.json
+13. Registra el cierre aprobado y sincroniza el conteo de STATUS.md con feature_list.json
 14. Mueve resumen de progress/current.md → progress/history.md (append)
 15. Limpia progress/current.md → deja solo la plantilla vacía
-16. Ejecuta ./init.sh una vez más para confirmar estado limpio
+16. Ejecuta ./init.sh --harness-only para validar el estado final y la trazabilidad
 ```
 
 ### Si reviewer rechaza
