@@ -4,7 +4,8 @@
 PROJECT_NAME="{{PROJECT_NAME}}"
 
 # Binarios del stack que deben existir en PATH. El harness detecta
-# automáticamente node o python3 para validar feature_list.json.
+# automáticamente node o python3 para validar feature_list.json. Si falta
+# alguno, bash scripts/setup-tools dice cómo instalarlo (--install lo hace).
 REQUIRED_TOOLS=()
 
 # Variables de entorno críticas, ej: ("DATABASE_URL" "JWT_SECRET")
@@ -18,12 +19,21 @@ REQUIRED_ENV_VARS=()
 #   TEST_CMD="pnpm test -- --passWithNoTests"
 #   LINT_CMD="pnpm run lint"
 #   TYPECHECK_CMD="pnpm exec tsc --noEmit"
+#   FORMAT_CMD="bash scripts/format --check"
 #   AUDIT_CMD="bash scripts/audit-deps"   # usa red; ver scripts/audit-deps --help
 INSTALL_CMD=""
 BUILD_CMD=""
 TEST_CMD=""
 LINT_CMD=""
 TYPECHECK_CMD=""
+
+# Formato del código (skill harness-code-format). El hook .claude/hooks/format
+# ya formatea cada archivo que edita el agente; esto comprueba el proyecto
+# entero en init.sh y en CI. Actívalo después de formatearlo una vez:
+#   FORMAT_CMD="bash scripts/format --check"
+FORMAT_CMD=""
+# Rutas propias que no se formatean (patrones separados por espacios):
+# FORMAT_EXCLUDE="src/generated/* legacy/*"
 
 # Mapas del proyecto (skill docs-project-maps). Opcional: si no se definen,
 # scripts/project-maps usa estos valores. Cambiar GRAPH_BUILD_CMD para incluir

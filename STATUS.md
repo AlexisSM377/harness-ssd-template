@@ -84,6 +84,17 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 - Guardián y sandbox (plan 017): hook `PreToolUse` `.claude/hooks/guard` que
   revisa cada comando y ruta (secretos, skills, push forzado) y sandbox de
   Claude Code activado; `init.sh` avisa si faltan bubblewrap/socat.
+- Diagrama del stack (plan 018): stack-diagram como tercer mapa opcional
+  (`project-maps stack`), instalado fijando el commit revisado y solo con
+  aprobación; `.graphifyignore` saca `.claude/` del grafo.
+- Formato del código (plan 019): `scripts/format` con oxfmt para JS/TS y web
+  y el formateador oficial de cada lenguaje; hook `PostToolUse`
+  `.claude/hooks/format` que formatea lo que escribe el agente y le avisa en
+  los lenguajes sin formateador (skill `harness-code-format`); checkpoint C10.
+- Herramientas que faltan (plan 020): `scripts/setup-tools` dice qué falta,
+  para qué y cómo instalarlo; `--install` lo instala y, si hacen falta
+  permisos de administrador, el sistema se los pide al humano (ventana de
+  contraseña en Linux y macOS, UAC en Windows).
 - `plans/` — usado por el skill `/improve` para planes de mejora de este
   mismo repo (plantilla). Planes 001-010 ejecutados y mergeados a `main`.
 

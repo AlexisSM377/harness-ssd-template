@@ -70,6 +70,18 @@ Descartan una pieza, o exigen una justificación escrita en `docs/stack.md`:
 | PHP | composer | `composer.lock` versionado, `require.php` |
 | Ruby | bundler | `Gemfile.lock` versionado, `.ruby-version` |
 
+## Formato
+
+Cada lenguaje del stack lleva su formateador en `docs/stack.md` §5 ("Lint y
+formato"). Se prefiere el oficial o el más extendido, uno solo por lenguaje:
+
+| Lenguaje | Formateador | Por qué |
+|---|---|---|
+| JS, TS, JSON, CSS, HTML, Vue, YAML, TOML, Markdown | oxfmt (`pnpm add -D --save-exact oxfmt`) | Compatible con Prettier, unas 30 veces más rápido, ordena imports y clases de Tailwind sin plugins. Sustituye a Prettier; si el proyecto lo usa, `oxfmt --migrate prettier` |
+| Python | ruff | Formato y lint en una herramienta, compatible con black |
+| Go, Rust, Dart, Elixir, Zig, Terraform | El que trae la herramienta (`gofmt`, `rustfmt`, `dart format`…) | Es el estándar de su comunidad |
+| Otros | Ver `.claude/skills/harness-code-format/SKILL.md` §2 | — |
+
 ## Perfiles de partida
 
 Puntos de partida, no dogmas. Verifica versiones y estado en el momento de

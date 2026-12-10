@@ -148,7 +148,11 @@ El humano ya eligió el destino. Sigue `migration.md`.
    - `docs/conventions.md`: gestor de paquetes, comandos, runner de tests.
    - `init.config.sh`: `REQUIRED_TOOLS` y comandos (`pnpm install --frozen-lockfile`,
      `pnpm run build`, …). Solo scripts que **ya existen**; en modo idea se
-     rellenan al cerrar el bootstrap.
+     rellenan al cerrar el bootstrap. Formato: instala el formateador decidido
+     (oxfmt en JS/TS; `bash scripts/setup-tools --install oxfmt`; ver skill
+     `harness-code-format` §2), formatea el
+     proyecto una vez en un commit aparte y pon
+     `FORMAT_CMD="bash scripts/format --check"`.
    - `.github/workflows/harness.yml`: instalación del runtime y de pnpm.
    En una migración, `docs/architecture.md`, `docs/conventions.md`,
    `init.config.sh` y el CI se cambian **en la feature de corte**, no ahora:
@@ -158,6 +162,9 @@ El humano ya eligió el destino. Sigue `migration.md`.
    pasa por spec y gate.
 5. Ejecuta `harness-stack-skills` (skills para el stack decidido; en una
    migración, en su modo migración) y `./init.sh --harness-only`.
+   Si stack-diagram está instalado, dibuja el stack aprobado
+   (`docs-project-maps` §4). En una migración, dibuja dos diagramas: el actual
+   y el de destino.
 6. **Modo idea:** al cerrar la feature de bootstrap, vuelve a escribir el
    `fingerprint` y comprueba que lo instalado coincide con §5 (mismas piezas y
    versiones mayores). Si no coincide, corrige el código o actualiza la

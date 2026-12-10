@@ -1,6 +1,6 @@
 ---
 name: docs-project-maps
-description: Keep two maps of the project up to date as it grows — a graphify knowledge graph so agents can navigate the code without grepping everything, and archify diagrams (docs/maps/) so people can understand the project. Use when setting them up, when init.sh warns that the graph or the diagrams are stale, when closing a feature that changed the architecture, or when someone asks to explain the project visually.
+description: Keep the project's maps up to date as it grows — a graphify knowledge graph so agents can navigate the code without grepping everything, archify diagrams (docs/maps/) so people can understand how the code is structured, and an optional stack-diagram picture of the technologies and services with their official logos. Use when setting them up, when init.sh warns that the graph or the diagrams are stale, when closing a feature that changed the architecture or the stack, or when someone asks to explain the project visually.
 ---
 
 # docs-project-maps
@@ -9,15 +9,23 @@ description: Keep two maps of the project up to date as it grows — a graphify 
 |---|---|---|---|---|
 | **Grafo** | Agentes de IA | [graphify](https://github.com/Graphify-Labs/graphify) (`graphifyy` en PyPI) | `graphify-out/GRAPH_REPORT.md`, `graphify-out/graph.json` | En cada commit (hook opcional) y siempre al cerrar una feature |
 | **Diagramas** | Personas | [archify](https://github.com/tt-a1i/archify) | `docs/maps/<nombre>.html` + fuente `docs/maps/src/<nombre>.<tipo>.json` | Al cerrar una feature que cambia la arquitectura, y cuando `init.sh` avisa |
+| **Diagrama del stack** | Personas | [stack-diagram](https://github.com/caru-ini/stack-diagram) | `docs/maps/<nombre>.html` + fuente `docs/maps/src/<nombre>.stack.html` y `<nombre>.icons` | Al aprobar o cambiar el stack (`docs/stack.md`), al añadir o quitar un servicio externo, y cuando `init.sh` avisa |
 
-Las dos herramientas son opcionales e independientes. `bash scripts/project-maps
+Las tres herramientas son opcionales e independientes. `bash scripts/project-maps
 doctor` dice cuáles están disponibles.
+
+**Archify o stack-diagram.** Archify dibuja la estructura del código (capas,
+módulos, flujos, datos) a partir del propio código. stack-diagram dibuja qué
+tecnologías y servicios usa el proyecto y cómo se conectan, con sus logotipos
+oficiales, al estilo de los diagramas de los proveedores de nube. "El diagrama de
+arquitectura" es archify; "el stack", "la infraestructura" o "dónde corre cada
+cosa" es stack-diagram.
 
 ---
 
 ## 1. Puesta en marcha (una vez, con aprobación humana)
 
-Ambas son software de terceros: se proponen en `.claude/stack-profile.md`
+Las tres son software de terceros: se proponen en `.claude/stack-profile.md`
 (sección "Herramientas propuestas") y se instalan solo si el humano las marca.
 
 ### Graphify
@@ -69,7 +77,46 @@ Ambas son software de terceros: se proponen en `.claude/stack-profile.md`
 5. Ocupa unos 26 MB dentro de `.claude/skills/archify/`, porque trae sus
    dependencias incluidas y no necesita `pnpm install`. Su `package.json` y su
    `package-lock.json` no cuentan como stack del proyecto: `detect-stack`,
-   `stack-check` y `audit-deps` ignoran `.claude/`.
+   `stack-check` y `audit-deps` ignoran `.claude/`, y graphify también
+   (`.graphifyignore`).
+
+### stack-diagram
+
+1. **Revisión hecha el 10-12-2026** sobre el commit
+   `7165b892bfabc6541da626d64e2821d6e007f971` (v0.10.0, licencia MIT): scripts
+   en Python con la biblioteca estándar, sin dependencias salvo Playwright, que
+   es opcional y solo sirve para las capturas. Puntuación con la tabla de
+   `harness-stack-skills/sources.md`: **43/100**.
+
+   | Señal | Puntos | Motivo |
+   |---|---|---|
+   | Origen | 0 | autor individual |
+   | Auditorías | 8 | Socket y Gen Agent Trust Hub `pass`; Snyk `warn` (riesgo bajo, 0,10, de inyección indirecta: descarga SVG de terceros) |
+   | Instalaciones | 12 | 3,5K |
+   | Estrellas | 8 | 3,2K |
+   | Mantenimiento | 10 | actualizada el mismo día de la revisión |
+   | Ajuste | 5 | genérica, sin versión de tecnología |
+
+   Queda por debajo de 60, así que **solo se instala si el humano la acepta
+   expresamente** en `.claude/stack-profile.md` ("Herramientas propuestas").
+   Para instalar otra revisión, repite la revisión completa.
+2. Instala fijando ese commit (nunca con `npx skills add`):
+   ```bash
+   bash scripts/skills-lock install stack-diagram https://github.com/caru-ini/stack-diagram 7165b892bfabc6541da626d64e2821d6e007f971 skills/stack-diagram
+   ```
+3. Comprueba: `bash scripts/project-maps doctor`. Necesita **Python 3.9 o
+   posterior**. Para las capturas de revisión usa Playwright si está instalado
+   (`pip install playwright && python3 -m playwright install chromium`), que
+   recorta exactamente el lienzo. Si no, usa el mismo Chrome o Chromium que archify.
+4. Descarga los logotipos de svgl.app, GitHub y jsDelivr y, en diagramas de
+   nube, de los paquetes oficiales de AWS, Google Cloud o Azure.
+   `project-maps stack` corre fuera del sandbox de Claude Code, igual que
+   `render`, porque Chrome no arranca dentro del sandbox en Linux.
+5. **Su galería pública no se ofrece en este harness.** La skill propone
+   publicar el diagrama en stacks.caru.moe (paso 7 de su `SKILL.md`). No lo
+   ofrezcas: publicaría la arquitectura del proyecto. Solo si el humano lo pide
+   por su cuenta, y aun así el guardián (`.claude/hooks/guard`) pedirá su
+   confirmación antes de `share.py submit`.
 
 ---
 
@@ -159,7 +206,58 @@ Nombres en minúsculas con guiones; el tipo va en el nombre del archivo porque
 
 ---
 
-## 4. En el ciclo del harness
+## 4. Diagrama del stack (stack-diagram)
+
+Suele bastar uno: `docs/maps/src/stack.stack.html`. En una migración
+(`harness-stack-advisor`, modo C) conviene un par: `stack-actual` y
+`stack-destino`.
+
+### Crear o actualizar
+
+1. **Contenido desde lo decidido y lo real:** las tecnologías aprobadas en
+   `docs/stack.md` y lo que el proyecto usa de verdad (`bash scripts/detect-stack`,
+   manifiestos, configuración de despliegue). Si no coinciden, dibuja lo real
+   y avisa de la diferencia.
+2. **Nada interno:** ni hostnames, ni IPs, ni nombres de clientes, cuentas o
+   URLs privadas. El HTML se versiona y se comparte.
+3. **Borrador:** la primera vez, copia `.claude/skills/stack-diagram/assets/template.html`
+   a `docs/maps/src/<nombre>.stack.html` y sigue los pasos 1, 3 y 4 del
+   `SKILL.md` de la skill (nodos, grupos, flechas, `references/geometry.md`).
+   Pon el título en `<title>`: es el que aparece en el índice. Para
+   actualizar, **edita** el borrador en vez de empezar de cero.
+4. **Iconos:** en `docs/maps/src/<nombre>.icons`, una especificación por línea
+   con el formato de `fetch_icons.py` (`nextjs`, `betterauth:better-auth`,
+   `s3:aws/s3`, `orpc=https://…/logo.svg`). Los glifos genéricos de la skill
+   (usuario, navegador, servidor, dispositivo, internet) se escriben como
+   `user:generic/user`. Cada `%%ICON_<nombre>%%` del borrador necesita su
+   línea: si falta alguna, `stack` lo dice antes de descargar nada.
+5. **Genera:** `bash scripts/project-maps stack` (o `stack <nombre>`). Descarga
+   solo los logotipos nuevos o cambiados, construye `docs/maps/<nombre>.html`
+   y hace dos capturas en `.stack-diagram/check/`, con tema claro y oscuro.
+6. **Mira las dos capturas** (ábrelas como imagen) y repasa la lista del paso 5
+   del `SKILL.md` de la skill:
+   - ninguna flecha cruza texto;
+   - todos los iconos se ven, también en oscuro (un logotipo negro en la
+     etiqueta de un grupo desaparece si no usas la pareja `lt`/`dk`);
+   - nada se sale de su grupo.
+
+   Corrige el borrador y repite hasta que esté limpio. Un error de `stack`
+   nunca es éxito.
+7. **No leas entero el HTML generado:** lleva las fuentes y los logotipos en
+   base64, más de 100 KB. Edita el borrador.
+
+### Qué se versiona
+
+- El borrador (`<nombre>.stack.html`), sus iconos (`<nombre>.icons`), el HTML
+  final y `docs/maps/stack-state.tsv`. Este último guarda contra qué versión de
+  `docs/stack.md` y qué dependencias se revisó el diagrama.
+- `.stack-diagram/` no se versiona. Guarda la caché de logotipos (los de AWS,
+  Google Cloud y Azure no se pueden redistribuir), las capturas y los
+  registros. En un clon nuevo, el primer `stack` vuelve a descargarlos.
+
+---
+
+## 5. En el ciclo del harness
 
 - **Cierre de cada feature** (`leader`, tras la aprobación del reviewer):
   1. `bash scripts/project-maps graph` si graphify está instalado.
@@ -168,6 +266,9 @@ Nombres en minúsculas con guiones; el tipo va en el nombre del archivo porque
      `render`, en el mismo cierre.
   3. Si no cambió nada de eso y `status` avisa solo por "se cerraron features",
      ejecuta igualmente `render`: deja constancia de que se revisaron.
+  4. Si hay diagrama del stack y la feature añadió, quitó o cambió una
+     tecnología o un servicio externo, actualízalo y ejecuta `stack`. `status`
+     avisa cuando cambian `docs/stack.md` o las dependencias.
 - **`./init.sh`** muestra `bash scripts/project-maps status` como aviso, nunca bloquea.
 - Las salidas del grafo y de los diagramas no son código de la aplicación: el
   leader puede generarlas y editarlas.

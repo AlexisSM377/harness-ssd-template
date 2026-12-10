@@ -30,6 +30,11 @@ docs/maps/*.finalize.json
 docs/maps/*.finalize-summary.json
 docs/maps/*.browser-check.json
 docs/maps/.last-render.log
+# stack-diagram: caché de logotipos (los de AWS, Google Cloud y Azure no se
+# pueden redistribuir), capturas de revisión y registros. Se versionan el
+# borrador (docs/maps/src/<nombre>.stack.html), sus iconos (<nombre>.icons) y
+# el HTML final.
+.stack-diagram/
 
 # Obsidian local config (this repo is Obsidian-vault-compatible; see docs/obsidian.md)
 .obsidian/

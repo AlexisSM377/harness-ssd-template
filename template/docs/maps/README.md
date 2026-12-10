@@ -19,6 +19,8 @@ _Todavía no hay diagramas. Se generan con `bash scripts/project-maps render`._
 
 ## Cómo se mantienen
 
-- La fuente de cada diagrama es un JSON en `src/`; el HTML se genera a partir de él.
+- La fuente de cada diagrama está en `src/` y el HTML se genera a partir de
+  ella: un JSON para los de archify, y un borrador `.stack.html` con su lista
+  de iconos `.icons` para el diagrama del stack.
 - Se revisan al cerrar cada feature que cambia la arquitectura.
 - Si ves algo desactualizado, avisa: `./init.sh` también lo detecta.

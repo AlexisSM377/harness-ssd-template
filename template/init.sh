@@ -37,7 +37,8 @@ echo ""
 echo "→ Verificando entorno..."
 
 for tool in "${REQUIRED_TOOLS[@]}"; do
-  command -v "$tool" > /dev/null 2>&1 || fail "${tool} no encontrado. Instálalo antes de continuar"
+  command -v "$tool" > /dev/null 2>&1 ||
+    fail "${tool} no encontrado. Cómo instalarlo: bash scripts/setup-tools (o bash scripts/setup-tools --install ${tool})"
   ok "${tool} disponible ($(command -v "$tool"))"
 done
 
@@ -104,6 +105,9 @@ echo "→ Verificando coherencia del harness..."
 [ -f scripts/skills-lock ]   || fail "scripts/skills-lock no encontrado"
 [ -f scripts/project-maps ]  || fail "scripts/project-maps no encontrado"
 [ -f scripts/stack-check ]   || fail "scripts/stack-check no encontrado"
+[ -f scripts/format ]        || fail "scripts/format no encontrado"
+[ -f scripts/setup-tools ]   || fail "scripts/setup-tools no encontrado"
+[ -f .claude/hooks/format ]  || fail ".claude/hooks/format no encontrado (formatea lo que edita el agente; ver skill harness-code-format)"
 [ -f .claude/hooks/guard ]   || fail ".claude/hooks/guard no encontrado (guardián de secretos y skills; ver README §Permisos)"
 [ -f progress/current.md ]   || fail "progress/current.md no encontrado"
 [ -d specs ]                 || fail "specs/ no encontrado"
@@ -214,25 +218,16 @@ fi
 bash scripts/skills-lock verify ||
   fail "Skills sin registrar o modificadas desde su revisión (ver .claude/skills/skills.lock)"
 
-# Sandbox de Claude Code: settings.json lo activa, pero sin sus requisitos
-# Claude Code arranca igual, sin aislamiento y sin avisar. Aquí se avisa.
-if [ -z "${CI:-}" ] && grep -q '"sandbox"' .claude/settings.json 2>/dev/null &&
-  grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' .claude/settings.json; then
-  case "$(uname -s)" in
-    Linux)
-      SANDBOX_MISSING=""
-      command -v bwrap >/dev/null 2>&1 || SANDBOX_MISSING="$SANDBOX_MISSING bubblewrap"
-      command -v socat >/dev/null 2>&1 || SANDBOX_MISSING="$SANDBOX_MISSING socat"
-      if [ -n "$SANDBOX_MISSING" ]; then
-        warn "Sandbox de Claude Code inactivo: falta${SANDBOX_MISSING}. Instálalo (p. ej. sudo apt install${SANDBOX_MISSING}) y comprueba con /sandbox en Claude Code"
-      else
-        ok "Sandbox de Claude Code: bubblewrap y socat disponibles"
-      fi
-      ;;
-    Darwin) ok "Sandbox de Claude Code: Seatbelt (incluido en macOS)" ;;
-    MINGW*|MSYS*|CYGWIN*) warn "Windows nativo: Claude Code no aplica el sandbox. Usa WSL2 para tener aislamiento" ;;
+# Herramientas que faltan (scripts/setup-tools): el sandbox de Claude Code
+# (settings.json lo activa, pero sin bubblewrap y socat Claude Code arranca
+# igual, sin aislamiento y sin avisar), el gestor de paquetes y los
+# formateadores del proyecto. Solo avisa: instalar es bash scripts/setup-tools --install
+while IFS= read -r line; do
+  case "$line" in
+    "OK "*) ok "${line#OK }" ;;
+    "AVISO "*) warn "${line#AVISO }" ;;
   esac
-fi
+done < <(bash scripts/setup-tools --summary 2>/dev/null || true)
 
 # Estado de la decisión de stack (docs/stack.md), usado abajo
 STACK_DECISION=$(awk '
@@ -373,6 +368,16 @@ if [ -n "$LINT_CMD" ]; then
   ok "Lint sin errores"
 else
   warn "LINT_CMD vacío en init.config.sh — se salta lint"
+fi
+
+if [ -n "${FORMAT_CMD:-}" ]; then
+  echo ""
+  echo "→ Formato..."
+  eval "$FORMAT_CMD" 2>&1 ||
+    fail "Hay código sin formato. Ejecuta: bash scripts/format (skill harness-code-format)"
+  ok "Código con formato"
+else
+  warn "FORMAT_CMD vacío en init.config.sh — se salta la comprobación de formato (el hook sí formatea lo que edita el agente)"
 fi
 
 if [ -n "$TYPECHECK_CMD" ]; then

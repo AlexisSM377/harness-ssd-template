@@ -23,6 +23,18 @@
 
 ---
 
+## Formato del código
+
+- Lo pone `bash scripts/format`: oxfmt para JS/TS, JSON, CSS, HTML, YAML,
+  TOML y Markdown; el formateador oficial para los demás lenguajes (ruff,
+  gofmt, rustfmt…). El hook `.claude/hooks/format` lo aplica tras cada edición
+  del agente.
+- Opciones en `.oxfmtrc.json` y `.editorconfig` (o en la configuración del
+  formateador de cada lenguaje), nunca como parámetros.
+- Formateadores de este proyecto: <rellenar al decidir el stack, p. ej. "oxfmt
+  (pnpm add -D --save-exact oxfmt), ruff"> — `bash scripts/format --tools`.
+- Lenguajes sin formateador: `.claude/skills/harness-code-format/SKILL.md` §4.
+
 ## Nombres de archivos
 
 <!-- Tabla tipo-de-archivo → patrón → ejemplo, análoga a la convención NestJS

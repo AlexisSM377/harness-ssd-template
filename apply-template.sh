@@ -104,6 +104,7 @@ is_project_owned() {
     feature_list.json|STATUS.md|init.config.sh|progress/*) return 0 ;;
     docs/conventions.md|docs/architecture.md|docs/security.md|docs/stack.md) return 0 ;;
     docs/maps/*) return 0 ;; # índice y diagramas generados por el proyecto
+    .editorconfig|.oxfmtrc.json) return 0 ;; # formato: cada proyecto lo ajusta
     .claude/skills/skills.lock) return 0 ;; # se fusiona aparte
     *) return 1 ;;
   esac

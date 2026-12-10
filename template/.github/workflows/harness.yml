@@ -50,6 +50,11 @@ jobs:
       #   with:
       #     go-version: stable
 
+      # ── Formateadores que no instala el proyecto (FORMAT_CMD en
+      # init.config.sh). oxfmt llega con pnpm install; gofmt, con Go.
+      # - run: pipx install ruff
+      # - run: sudo apt-get install --yes shfmt clang-format
+
       - name: Verify harness, build and tests
         run: bash ./init.sh
 

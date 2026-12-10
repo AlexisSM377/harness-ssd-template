@@ -168,6 +168,36 @@ EOF
   return 1
 }
 
+# ¿Escribe el comando dentro de .claude/skills/? Mira el destino de cada
+# orden del comando compuesto: último argumento de cp/mv/rsync/ln/install,
+# carpeta de git clone, redirecciones, y cualquier mención en mkdir, touch,
+# tee, tar, unzip, curl o wget. También tras "cd .claude/skills".
+writes_into_skills() {
+  printf '%s\n' "$1" | tr ';&|' '\n\n\n' | awk '
+    function skills(x) { return x ~ /\.claude\/skills/ }
+    {
+      n = split($0, w, /[[:space:]]+/)
+      i = 1
+      while (i <= n && (w[i] == "" || w[i] == "sudo" || w[i] == "command" || w[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) i++
+      if (i > n) next
+      verb = w[i]; sub(/.*\//, "", verb)
+      last = ""
+      for (j = i + 1; j <= n; j++) {
+        if (w[j] == "") continue
+        if (w[j] ~ /^[0-9&]*>>?$/) { if (skills(w[j + 1])) hit = 1; j++; continue }
+        if (w[j] ~ /^[0-9&]*>>?./) { if (skills(w[j])) hit = 1; continue }
+        if (w[j] ~ /^[0-9]*<$/) { j++; continue }
+        if (w[j] ~ /^(-t|--target-directory=?.*)$/ && (skills(w[j]) || skills(w[j + 1]))) hit = 1
+        last = w[j]
+      }
+      if (verb == "cd" || verb == "pushd") { incd = skills(last); next }
+      if (verb ~ /^(cp|mv|rsync|ln|install|scp)$/ && (skills(last) || incd)) hit = 1
+      if (verb == "git" && w[i + 1] == "clone" && (skills(last) || incd)) hit = 1
+      if (verb ~ /^(mkdir|touch|tee|tar|unzip|curl|wget)$/ && (skills($0) || incd)) hit = 1
+    }
+    END { exit hit ? 0 : 1 }'
+}
+
 check_bash() {
   local c="$1" plain
   [ -n "$c" ] || return 0
@@ -189,10 +219,14 @@ check_bash() {
     ask "el comando menciona un archivo con secretos (.env o claves). Apruébalo solo si no muestra su contenido"
   fi
 
-  # Instalar o tocar skills y protecciones por fuera de skills-lock
-  if printf '%s\n' "$plain" | grep -qE '\.claude/skills' &&
-    printf '%s\n' "$plain" | grep -qE '(^|[;&|[:space:]])(git[[:space:]]+clone|cp|mv|rsync|curl|wget|tar|unzip|ln|mkdir|tee|install)([[:space:]]|$)|>'; then
+  # Instalar o tocar skills por fuera de skills-lock (copiar DESDE una skill,
+  # como su plantilla o sus iconos, no cuenta: solo escribir dentro)
+  if writes_into_skills "$plain"; then
     ask "el comando copia o crea archivos en .claude/skills/ sin pasar por skills-lock"
+  fi
+  # Galería pública de stack-diagram: lo enviado queda publicado
+  if printf '%s\n' "$plain" | grep -qE 'share\.py[[:space:]]+(-[^[:space:]]+[[:space:]]+)*submit([[:space:]]|$)'; then
+    ask "el comando publica el diagrama en la galería pública de stack-diagram (stacks.caru.moe). Todo lo enviado será público: revisa que no muestre nombres internos"
   fi
   if printf '%s\n' "$plain" | grep -qE '\.claude/(settings(\.local)?\.json|hooks)'; then
     ask "el comando toca la configuración de permisos o los hooks del agente"

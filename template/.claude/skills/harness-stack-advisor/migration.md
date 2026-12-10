@@ -96,7 +96,8 @@ Requisito EARS de paridad que llevan todas las fases 1..n+1:
   `init.config.sh` y el CI describen solo el stack nuevo.
 - Las skills temporales de la migración y las del stack viejo están
   desinstaladas (`harness-stack-skills`), y los mapas regenerados
-  (`docs-project-maps`).
+  (`docs-project-maps`). Si había diagramas del stack, `stack-destino` pasa a
+  ser el único (renómbralo a `stack`) y se borra `stack-actual`.
 
 ## Señales para frenar y volver a consultar al humano
 

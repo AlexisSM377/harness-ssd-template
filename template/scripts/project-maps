@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# project-maps — Mantiene los dos mapas del proyecto a medida que evoluciona:
+# project-maps — Mantiene los mapas del proyecto a medida que evoluciona:
 #
 #   Grafo para la IA (graphify)       graphify-out/GRAPH_REPORT.md + graph.json
 #   Diagramas para personas (archify) docs/maps/<nombre>.html, generados desde
 #                                     docs/maps/src/<nombre>.<tipo>.json
+#   Diagrama del stack (stack-diagram) docs/maps/<nombre>.html, generado desde
+#                                     docs/maps/src/<nombre>.stack.html y <nombre>.icons
 #
 # Uso:
-#   project-maps status          Estado de ambos. Sale con 1 si algo está desactualizado.
+#   project-maps status          Estado de todos. Sale con 1 si algo está desactualizado.
 #   project-maps graph           Construye o actualiza el grafo (solo código, sin LLM).
-#   project-maps render [nombre] Regenera los diagramas HTML desde sus JSON fuente.
+#   project-maps render [nombre] Regenera los diagramas de archify desde sus JSON fuente.
+#   project-maps stack [nombre]  Genera el diagrama del stack y sus capturas de revisión
+#                                (.stack-diagram/check/, tema claro y oscuro).
 #   project-maps analysis        Análisis de código de archify (local, no se versiona).
 #   project-maps doctor          Comprueba qué herramientas están disponibles.
 #
@@ -27,6 +31,11 @@
 # Chromium (o su ruta en ARCHIFY_CHROME). Cada JSON fuente debe declarar
 # "meta": {"output": "docs/maps/<nombre>.html"}. La evidencia de cada
 # verificación queda en .archify/render/<nombre>/ (ignorado por git).
+#
+# stack-diagram necesita Python 3.9+. Descarga los logotipos oficiales una vez
+# (a .stack-diagram/icons/, ignorado por git: los de AWS, Google Cloud y Azure
+# no se pueden redistribuir) y hace las capturas con Playwright o, si no está,
+# con el mismo Chrome que archify. Nunca publica nada en su galería pública.
 set -euo pipefail
 
 ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -52,6 +61,9 @@ EVIDENCE_DIR=".archify/render"
 ANALYSIS_DIR=".archify/analysis"
 ANALYSIS_CONFIG=".archify/analysis.config.json"
 DIAGRAM_TYPES="architecture workflow sequence dataflow lifecycle erd class tree timeline waterfall"
+STACK_SKILL="${STACK_DIAGRAM_DIR:-.claude/skills/stack-diagram}"
+STACK_WORK=".stack-diagram"
+STACK_STATE="$MAPS_DIR/stack-state.tsv"
 
 export ARCHIFY_UPDATE_CHECK_DISABLED=1
 
@@ -68,6 +80,9 @@ sha256_file() {
 
 have_graphify() { command -v graphify >/dev/null 2>&1; }
 have_archify() { command -v node >/dev/null 2>&1 && [ -f "$ARCHIFY" ]; }
+have_python39() { command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; }
+have_stack_diagram() { [ -f "$STACK_SKILL/scripts/build.py" ] && [ -f "$STACK_SKILL/scripts/fetch_icons.py" ]; }
+have_playwright() { command -v python3 >/dev/null 2>&1 && python3 -c 'import playwright.sync_api' >/dev/null 2>&1; }
 
 # El navegador que usará archify: misma búsqueda que su visual-check-browser.mjs
 # (si ARCHIFY_CHROME está definida, solo esa ruta).
@@ -101,6 +116,21 @@ source_maps() {
 
 done_count() {
   bash scripts/feature-list-query count "done" 2>/dev/null || echo "?"
+}
+
+stack_sources() {
+  [ -d "$SRC_DIR" ] || return 0
+  find "$SRC_DIR" -maxdepth 1 -type f -name '*.stack.html' | LC_ALL=C sort
+}
+
+stack_doc_hash() {
+  if [ -f docs/stack.md ]; then sha256_file docs/stack.md; else echo "-"; fi
+}
+
+# Columna <n> del estado de un diagrama del stack (2: docs/stack.md, 3: huella)
+stack_state() {
+  [ -f "$STACK_STATE" ] || return 0
+  awk -F '\t' -v k="$1" -v c="$2" '$1 == k {print $c}' "$STACK_STATE"
 }
 
 current_fingerprint() {
@@ -181,6 +211,41 @@ cmd_status() {
     say "OK diagramas no configurados (opcional; ver skill docs-project-maps)"
   fi
 
+  # ── Diagrama del stack ──
+  if [ -n "$(stack_sources)" ]; then
+    reasons=""
+    for f in $(stack_sources); do
+      name="$(basename "$f" .stack.html)"
+      if [ ! -f "$MAPS_DIR/$name.html" ]; then
+        reasons="${reasons}${name} no tiene HTML; "
+        continue
+      fi
+      if [ "$f" -nt "$MAPS_DIR/$name.html" ] ||
+        { [ -f "$SRC_DIR/$name.icons" ] && [ "$SRC_DIR/$name.icons" -nt "$MAPS_DIR/$name.html" ]; }; then
+        reasons="${reasons}${name} tiene la fuente más nueva que el HTML; "
+      fi
+      recorded="$(stack_state "$name" 2)"
+      if [ -z "$recorded" ]; then
+        reasons="${reasons}${name} no se generó ni revisó con project-maps stack; "
+      else
+        [ "$recorded" = "$(stack_doc_hash)" ] || reasons="${reasons}docs/stack.md cambió desde ${name}; "
+        [ "$(stack_state "$name" 3)" = "$(current_fingerprint)" ] ||
+          reasons="${reasons}las dependencias cambiaron desde ${name}; "
+      fi
+    done
+    if [ -n "$reasons" ]; then
+      say "AVISO diagrama del stack: revisa si sigue siendo fiel al stack (${reasons%; }). Usa la skill docs-project-maps"
+      stale=1
+    else
+      say "OK diagrama del stack al día"
+    fi
+  elif have_stack_diagram; then
+    say "AVISO diagrama del stack: stack-diagram está instalado pero no hay fuente en $SRC_DIR (<nombre>.stack.html). Usa la skill docs-project-maps"
+    stale=1
+  else
+    say "OK diagrama del stack no configurado (opcional; ver skill docs-project-maps)"
+  fi
+
   return "$stale"
 }
 
@@ -219,6 +284,11 @@ write_index() {
       name="${name%.*.json}"
       title="$(diagram_title "$f")"
       printf '| %s | %s | [%s.html](%s.html) |\n' "${title:-$name}" "$type" "$name" "$name"
+    done
+    for f in $(stack_sources); do
+      name="$(basename "$f" .stack.html)"
+      title="$(sed -n 's:.*<title>\([^<]*\)</title>.*:\1:p' "$f" | head -n 1)"
+      printf '| %s | stack | [%s.html](%s.html) |\n' "${title:-$name}" "$name" "$name"
     done
   } >"$list"
   awk -v list="$list" '
@@ -292,6 +362,198 @@ cmd_render() {
   [ -n "$only" ] || write_state
   rm -f "$MAPS_DIR/.last-render.log"
   say "OK $rendered diagrama(s) en $MAPS_DIR/ (índice: $MAPS_DIR/README.md)"
+}
+
+# ── Diagrama del stack (stack-diagram) ──────────────────────────────────
+
+# Nombre del icono de una especificación, igual que fetch_icons.py:
+# "name=URL", "name:slug" o "name"
+icon_name() {
+  case "$1" in
+    *=*) printf '%s\n' "${1%%=*}" ;;
+    *:*) printf '%s\n' "${1%%:*}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# Especificaciones de <nombre>.icons, una por línea. "#" inicia un comentario
+# solo al principio de la línea o tras un espacio (una URL puede llevar "#").
+icon_specs() {
+  [ -f "$1" ] || return 0
+  sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" |
+    grep -v '^$' || true
+}
+
+# Descarga solo los logotipos nuevos o cuya especificación cambió. Los
+# genéricos de la skill (name:generic/<glifo>) pasan por el mismo script como
+# archivo local, así reemplaza la versión anterior igual que con los demás.
+stack_icons() {
+  local name="$1" specs_file="$SRC_DIR/$1.icons" dir="$STACK_WORK/icons/$1" spec iname asset token
+  local names=" " missing="" fetch=()
+  mkdir -p "$dir"
+  while IFS= read -r spec; do
+    [ -n "$spec" ] || continue
+    iname="$(icon_name "$spec")"
+    case "$iname" in
+      ''|*[!A-Za-z0-9_-]*)
+        say "✗ $specs_file: nombre de icono inválido en '$spec' (solo letras, números, _ y -)"
+        return 1 ;;
+    esac
+    names="$names$iname "
+  done <<EOF
+$(icon_specs "$specs_file")
+EOF
+
+  # Cada %%ICON_x%% del borrador debe estar en <nombre>.icons: la caché de
+  # iconos no se versiona, y sin eso el HTML no se podría regenerar en otro clon
+  for token in $(grep -o '%%ICON_[A-Za-z0-9_-]*%%' "$SRC_DIR/$name.stack.html" | sed 's/^%%ICON_//; s/%%$//' | LC_ALL=C sort -u); do
+    case "$names" in
+      *" $token "*|*" ${token%_dark} "*) ;;
+      *) missing="$missing $token" ;;
+    esac
+  done
+  if [ -n "$missing" ]; then
+    say "✗ $name: el borrador usa iconos que no están en $specs_file:$missing. Añade una especificación por icono"
+    return 1
+  fi
+
+  while IFS= read -r spec; do
+    [ -n "$spec" ] || continue
+    iname="$(icon_name "$spec")"
+    if [ -f "$dir/.specs" ] && grep -Fxq -- "$spec" "$dir/.specs" &&
+      [ -n "$(find "$dir" -maxdepth 1 -name "$iname.*" -print 2>/dev/null | head -n 1)" ]; then
+      continue
+    fi
+    case "$spec" in
+      *:generic/*)
+        asset="$STACK_SKILL/assets/generic/${spec#*:generic/}.svg"
+        if [ ! -f "$asset" ]; then
+          say "✗ $specs_file: no existe el icono genérico '${spec#*:generic/}' (hay: $(find "$STACK_SKILL/assets/generic" -name '*.svg' -exec basename {} .svg \; 2>/dev/null | LC_ALL=C sort | tr '\n' ' '))"
+          return 1
+        fi
+        fetch+=("$iname=file://$(printf '%s' "$PWD/$asset" | sed 's/ /%20/g')")
+        ;;
+      *) fetch+=("$spec") ;;
+    esac
+  done <<EOF
+$(icon_specs "$specs_file")
+EOF
+  if [ "${#fetch[@]}" -gt 0 ]; then
+    say "  descargando ${#fetch[@]} logotipo(s)…"
+    if ! python3 "$STACK_SKILL/scripts/fetch_icons.py" "$dir" "${fetch[@]}" >"$STACK_WORK/$name.icons.log" 2>&1; then
+      say "✗ $name: no se pudieron obtener todos los logotipos:"
+      grep -E '^(FAIL|SKIP)' "$STACK_WORK/$name.icons.log" | sed 's/^/    /' || true
+      say "    Corrige $specs_file (name:otro-slug, o name=URL del archivo oficial) y repite. Detalle: $STACK_WORK/$name.icons.log"
+      return 1
+    fi
+  fi
+  icon_specs "$specs_file" >"$dir/.specs"
+}
+
+# Ancho y alto del lienzo (regla .canvas del diagrama); 1000x540 por defecto
+canvas_size() {
+  local size
+  size="$(sed -n 's/^[[:space:]]*\.canvas[[:space:]]*{.*width:[[:space:]]*\([0-9][0-9]*\)px;[[:space:]]*height:[[:space:]]*\([0-9][0-9]*\)px.*/\1 \2/p' "$1" | head -n 1)"
+  printf '%s\n' "${size:-1000 540}"
+}
+
+# Captura con Chrome sin ventana. Usa un perfil propio en .stack-diagram/ para
+# no chocar con el navegador que el usuario tenga abierto.
+chrome_shot() {
+  local browser="$1" html="$2" png="$3" log="$4" w h
+  read -r w h <<EOF
+$(canvas_size "$html")
+EOF
+  mkdir -p "$STACK_WORK/chrome-profile"
+  set -- --headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check \
+    --user-data-dir="$PWD/$STACK_WORK/chrome-profile" --force-device-scale-factor=2 \
+    --window-size="$((w + 160)),$((h + 460))" --screenshot="$PWD/$png"
+  if [ "${ARCHIFY_CHROME_NO_SANDBOX:-}" = 1 ]; then set -- "$@" --no-sandbox; fi
+  "$browser" "$@" "file://$PWD/$html" >>"$log" 2>&1 && [ -s "$png" ]
+}
+
+# Capturas para revisar el diagrama (paso 5 de la skill), tema claro y oscuro.
+# Primero Playwright (recorta el lienzo); si no está o no arranca, Chrome.
+stack_shots() {
+  local name="$1" out="$2" check="$STACK_WORK/check" log="$STACK_WORK/$1.render.log" browser
+  local png="$STACK_WORK/check/$1.png" dark="$STACK_WORK/check/$1-dark.png"
+  mkdir -p "$check"
+  # Se vacían antes de empezar: una captura anterior no puede pasar por nueva
+  : >"$png"
+  : >"$dark"
+  : >"$log"
+  if have_playwright; then
+    if python3 "$STACK_SKILL/scripts/render_png.py" "$out" "$png" --selector .canvas --scale 2 >>"$log" 2>&1 &&
+      [ -s "$png" ] && [ -s "$dark" ]; then
+      return 0
+    fi
+    grep -qi playwright "$log" || return 1
+    say "  Playwright no pudo arrancar; capturas con Chrome"
+    : >"$png"
+    : >"$dark"
+  fi
+  browser="$(find_browser)" || return 1
+  chrome_shot "$browser" "$out" "$png" "$log" || return 1
+  awk '!done && /<html/ { sub(/<html/, "<html data-theme=\"dark\""); done = 1 } { print }' "$out" >"$check/$name.dark.html"
+  chrome_shot "$browser" "$check/$name.dark.html" "$dark" "$log"
+}
+
+record_stack_state() {
+  local tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/project-maps-stack.XXXXXX")"
+  {
+    if [ -f "$STACK_STATE" ]; then
+      awk -F '\t' -v k="$1" '$1 != k' "$STACK_STATE"
+    else
+      printf '# diagrama\tsha256 de docs/stack.md\thuella de detect-stack\tfecha\n'
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$1" "$(stack_doc_hash)" "$(current_fingerprint)" "$(date +%Y-%m-%d)"
+  } >"$tmp"
+  mv "$tmp" "$STACK_STATE"
+}
+
+cmd_stack() {
+  local only="${1:-}" src name out failed=0 built=0
+  have_python39 || die "stack-diagram necesita Python 3.9 o posterior (python3)" 3
+  have_stack_diagram ||
+    die "stack-diagram no está instalado en $STACK_SKILL. Instálalo con scripts/skills-lock (ver skill docs-project-maps)" 3
+  have_playwright || find_browser >/dev/null ||
+    die "stack-diagram revisa cada diagrama con capturas y no hay con qué hacerlas. Instala Chrome o Chromium (o define ARCHIFY_CHROME con su ruta), o Playwright: pip install playwright && python3 -m playwright install chromium" 3
+  [ -n "$(stack_sources)" ] || die "no hay fuentes en $SRC_DIR (<nombre>.stack.html; ver skill docs-project-maps)"
+  mkdir -p "$STACK_WORK"
+
+  for src in $(stack_sources); do
+    name="$(basename "$src" .stack.html)"
+    [ -z "$only" ] || [ "$only" = "$name" ] || continue
+    out="$MAPS_DIR/$name.html"
+    if [ -n "$(find "$SRC_DIR" -maxdepth 1 -name "$name.*.json" -print 2>/dev/null | head -n 1)" ]; then
+      say "✗ $src: $out ya lo genera un diagrama de archify con el mismo nombre. Renombra uno de los dos"
+      failed=$((failed + 1))
+      continue
+    fi
+    say "→ $name (stack)"
+    stack_icons "$name" || { failed=$((failed + 1)); continue; }
+    if ! python3 "$STACK_SKILL/scripts/build.py" "$src" "$STACK_WORK/icons/$name" "$out" \
+      --fonts "$STACK_SKILL/assets/fonts" >"$STACK_WORK/$name.build.log" 2>&1; then
+      say "✗ $name: no se pudo construir el HTML:"
+      sed 's/^/    /' "$STACK_WORK/$name.build.log"
+      failed=$((failed + 1))
+      continue
+    fi
+    if ! stack_shots "$name" "$out"; then
+      say "✗ $name: no se pudieron hacer las capturas de revisión. Detalle: $STACK_WORK/$name.render.log"
+      failed=$((failed + 1))
+      continue
+    fi
+    record_stack_state "$name"
+    built=$((built + 1))
+    say "  $out listo. Mira las capturas antes de darlo por bueno: $STACK_WORK/check/$name.png y $STACK_WORK/check/$name-dark.png"
+  done
+
+  [ "$built" -gt 0 ] || [ "$failed" -gt 0 ] || die "no existe la fuente $SRC_DIR/$only.stack.html"
+  write_index
+  [ "$failed" -eq 0 ] || die "$failed diagrama(s) del stack con errores"
+  say "OK $built diagrama(s) del stack en $MAPS_DIR/ (índice: $MAPS_DIR/README.md)"
 }
 
 analysis_language() {
@@ -370,17 +632,37 @@ cmd_doctor() {
   else
     say "-- archify no instalado (opcional): ver skill docs-project-maps"
   fi
+  if have_stack_diagram; then
+    say "OK stack-diagram en $STACK_SKILL"
+    if have_python39; then
+      say "OK python3: $(python3 --version 2>&1)"
+    else
+      say "-- stack-diagram necesita Python 3.9 o posterior"
+    fi
+    if have_playwright; then
+      say "OK capturas del diagrama del stack: Playwright"
+    elif browser="$(find_browser)"; then
+      say "OK capturas del diagrama del stack: $browser (sin Playwright)"
+    else
+      say "-- sin Playwright ni Chrome: stack-diagram no podrá revisar sus diagramas"
+    fi
+  else
+    say "-- stack-diagram no instalado (opcional): ver skill docs-project-maps"
+  fi
 }
 
-[ $# -ge 1 ] || { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; }
+
+[ $# -ge 1 ] || { usage >&2; exit 2; }
 command="$1"
 shift
 case "$command" in
   status) cmd_status ;;
   graph) cmd_graph ;;
   render) cmd_render "$@" ;;
+  stack) cmd_stack "$@" ;;
   analysis) cmd_analysis ;;
   doctor) cmd_doctor ;;
-  -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) usage ;;
   *) die "comando desconocido: $command" 2 ;;
 esac

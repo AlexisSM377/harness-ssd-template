@@ -70,6 +70,11 @@ para investigar la causa. El rojo esperado de un test nuevo es parte del TDD.
       Si colaboran varios implementers, este paso corresponde al encargado de integrar.
 - [ ] Cada requisito de la spec tiene al menos un test que lo nombra
 - [ ] `specs/<feature>/traceability.md` no tiene ninguna fila "pendiente"
+- [ ] `bash scripts/format --check <archivos que toqué>` dice "OK formato al
+      día". El hook formatea lo que escribo con Edit o Write; lo creado con Bash
+      lo formateo con `bash scripts/format <archivos>`, y los lenguajes sin
+      formateador los dejo con formato a mano
+      (`.claude/skills/harness-code-format/SKILL.md` §4)
 - [ ] Sin `console.log`/prints de debug
 - [ ] Sin `TODO` sin contexto
 - [ ] El código respeta las capas de `docs/architecture.md` (domain sin

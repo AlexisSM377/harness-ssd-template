@@ -114,6 +114,23 @@
 
 ---
 
+## C10 — Formato del código
+
+- [ ] Los archivos que tocó la feature tienen formato:
+      `bash scripts/format --check <archivos>` termina con "OK formato al día"
+      (o `FORMAT_CMD` pasa en `./init.sh`)
+- [ ] Cada lenguaje de la feature usa su formateador (oxfmt para JS/TS y web,
+      el oficial para los demás; ver `.claude/skills/harness-code-format/SKILL.md`),
+      con su configuración versionada. Si falta uno, la feature lo anota y
+      propone instalarlo
+- [ ] El código de lenguajes sin formateador sigue las reglas de §4 de esa
+      skill: indentación coherente, una instrucción por línea, líneas de 100
+      caracteres como máximo, bloques separados, nada amontonado
+- [ ] Ningún formateo masivo de código ajeno a la feature mezclado con su
+      lógica: si hizo falta, va en un commit aparte
+
+---
+
 **Cómo usar este archivo:**
 El agente `reviewer` recorre cada checkbox relevante a la feature trabajada,
-marca `[x]` o `[ ]`, y rechaza el cierre si queda alguno vacío en C1–C9.
+marca `[x]` o `[ ]`, y rechaza el cierre si queda alguno vacío en C1–C10.

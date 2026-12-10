@@ -67,7 +67,7 @@ Notas de 0 a 5; criterios y pesos en `.claude/skills/harness-stack-advisor/crite
 | Base de datos | | | |
 | Acceso a datos / ORM | | | |
 | Tests (unitarios / e2e) | | | |
-| Lint y formato | | | |
+| Lint y formato | Formato: oxfmt en JS/TS y web; en otros lenguajes, su formateador oficial (skill `harness-code-format`) | | |
 | Despliegue | | | |
 | CI | GitHub Actions (`.github/workflows/harness.yml`) | | |
 

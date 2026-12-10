@@ -28,6 +28,9 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
 | 7 | Trazabilidad Requisito→Test→Commit | `template/specs/_template/traceability.md`, `template/CHECKPOINTS.md` (C4, C5) |
 | 8 | Automatización `init.sh` | `template/init.sh` + `template/init.config.sh` (comandos del proyecto) + `template/.github/workflows/harness.yml` (CI del proyecto) |
 | + | Seguridad | `template/CHECKPOINTS.md` (C8), `template/docs/security.md`, `template/.claude/settings.json` (permisos, hook guardián y sandbox), `template/.claude/hooks/guard`, `template/scripts/audit-deps`, `template/scripts/skills-lock`, skill `security-vuln-patch` |
+| + | Herramientas que faltan | `template/scripts/setup-tools`: dice qué falta (sandbox, gestor de paquetes, formateadores, `REQUIRED_TOOLS`) y cómo instalarlo; `--install` lo instala pidiendo los permisos de administrador en una ventana del sistema |
+| + | Formato del código | `template/scripts/format`, `template/.claude/hooks/format`, `template/.oxfmtrc.json`, `template/.editorconfig`, skill `harness-code-format`, checkpoint C10 |
+| + | Mapas del proyecto | `template/scripts/project-maps`, skill `docs-project-maps`, `template/docs/maps/`, `template/.graphifyignore`: grafo (graphify), diagramas (archify) y diagrama del stack (stack-diagram), los tres opcionales |
 
 ---
 
@@ -71,7 +74,7 @@ manifiesto, la tuya y la nueva de la plantilla):
 
 Nunca toca el contenido del proyecto (`feature_list.json`, `STATUS.md`,
 `progress/`, `specs/`, `init.config.sh`, `docs/conventions.md`,
-`docs/architecture.md`, `docs/security.md`), y fusiona `skills.lock`
+`docs/architecture.md`, `docs/security.md`, `.editorconfig`, `.oxfmtrc.json`), y fusiona `skills.lock`
 conservando tus skills. Los proyectos instalados antes de que existiera el
 manifiesto también se pueden actualizar: cualquier diferencia se trata como
 conflicto.
@@ -140,6 +143,8 @@ idea o proyecto ──► harness-stack-advisor ──► docs/stack.md ──�
   ante `npm install`, `yarn add` o `bun add`.
 - **C9** obliga a que cada dependencia nueva entre con el gestor del proyecto,
   sea estable y mantenida, no duplique otra y no añada avisos de `stack-check`.
+- **C10** obliga a que el código de cada feature quede con formato (ver
+  [Formato del código](#formato-del-código)).
 
 Criterios, señales de alerta y perfiles de partida (web con SEO, panel interno,
 API, datos/IA, móvil, CLI, escritorio):
@@ -155,7 +160,7 @@ pending ──────────► spec_ready ─────────
    │  spec_author       │  GATE HUMANO          │  implementer       │  reviewer
    │  escribe            │  aprueba requirements  │  TDD por R-id      │  valida
    │  requirements.md    │  .md (obligatorio)     │  actualiza          │  CHECKPOINTS
-   │                    │                       │  traceability.md   │  C1..C9
+   │                    │                       │  traceability.md   │  C1..C10
 ```
 
 - Ningún agente se auto-aprueba una spec: el humano marca la casilla
@@ -221,7 +226,7 @@ lo que la anterior no ve:
 | Capa | Qué hace | Límite |
 |---|---|---|
 | **1. Reglas de permisos** (`permissions`) | `deny`: leer `.env*` reales (a cualquier profundidad), `*.pem`, `*.key`, `~/.ssh`, `~/.aws`; instalar skills con `npx`, `pnpm dlx`, `bunx` o `yarn dlx`; `git push --force`; `npm audit fix --force`. `ask`: `git push`, `git reset --hard`, `git clean`, `git rebase`, cualquier llamada directa a `scripts/skills-lock`, instalar con `npm`, `yarn` o `bun` | Los comandos se comparan por su texto: `grep . .env` o `python3 -c "open('.env')"` no coinciden con `cat .env` |
-| **2. Hook guardián** (`hooks` → `.claude/hooks/guard`) | Revisa **cada** llamada antes de ejecutarla, con el comando completo y las rutas. Bloquea leer o enviar secretos con cualquier comando (`grep`, `python3`, `curl -F @.env`, `< .env`, `. ./.env`) o herramienta (Read, Grep, Edit), e instalar skills con el CLI aunque se escriba con comillas o en un comando compuesto. Pide confirmación para otros usos de `.env` (`cp .env.example .env`), copiar o clonar en `.claude/skills/`, crear una skill nueva y tocar `skills.lock`, los permisos o los hooks | Analiza el texto: un comando ofuscado (base64, variables) puede pasar |
+| **2. Hook guardián** (`hooks` → `.claude/hooks/guard`) | Revisa **cada** llamada antes de ejecutarla, con el comando completo y las rutas. Bloquea leer o enviar secretos con cualquier comando (`grep`, `python3`, `curl -F @.env`, `< .env`, `. ./.env`) o herramienta (Read, Grep, Edit), e instalar skills con el CLI aunque se escriba con comillas o en un comando compuesto. Pide confirmación para otros usos de `.env` (`cp .env.example .env`), copiar o clonar en `.claude/skills/` (copiar desde una skill, como sus plantillas, no pregunta), crear una skill nueva, tocar `skills.lock`, los permisos o los hooks, y publicar en la galería pública de stack-diagram | Analiza el texto: un comando ofuscado (base64, variables) puede pasar |
 | **3. Sandbox** (`sandbox`) | El sistema operativo aísla los comandos de Bash: no pueden leer `.env` (`denyRead`) ni escribir fuera del proyecto (salvo las cachés de pnpm y uv) ni tocar `.claude/settings*` ni `.claude/hooks`, y la red solo llega a npm, GitHub, PyPI y OSV (otro dominio te pide permiso). No depende de cómo se escriba el comando | Necesita Seatbelt (macOS, incluido) o `bubblewrap` + `socat` (Linux y WSL2). En Windows nativo no existe. Las herramientas Read, Edit y Write, los hooks y WebFetch corren fuera del sandbox: por eso existen las capas 1 y 2 |
 
 Detalles del sandbox:
@@ -233,9 +238,9 @@ Detalles del sandbox:
   Windows y en máquinas sin esas herramientas. `./init.sh` avisa de lo que falta
   (`sudo apt install bubblewrap socat` en Debian y Ubuntu), y `/sandbox` dentro
   de Claude Code muestra su estado.
-- **`project-maps render` corre fuera del sandbox** (`excludedCommands`): Chrome
-  no puede arrancar dentro del sandbox de Linux, y archify lo necesita para
-  verificar los diagramas.
+- **`project-maps render` y `project-maps stack` corren fuera del sandbox** (`excludedCommands`): Chrome
+  no puede arrancar dentro del sandbox de Linux, y archify y stack-diagram lo
+  necesitan para verificar los diagramas.
 - **Si un comando legítimo falla por el sandbox** (otro registro de paquetes,
   una caché en otra ruta), añade el dominio a `network.allowedDomains` o la
   ruta a `filesystem.allowWrite`, en vez de desactivarlo.
@@ -344,23 +349,83 @@ las instrucciones para activar `claude-mem` si se desea memoria entre sesiones.
 
 ---
 
+## Herramientas que faltan
+
+`./init.sh` avisa de lo que falta en la máquina para el harness y el proyecto:
+git, node o python3, el sandbox de Claude Code en Linux (bubblewrap y socat),
+`REQUIRED_TOOLS`, pnpm o uv según el proyecto y el formateador de cada
+lenguaje que usa. `bash scripts/setup-tools` explica para qué sirve cada cosa
+y cómo instalarla en tu sistema; `--install` la instala (todo, o solo lo que
+nombres):
+
+| Dónde | Con qué | Permisos de administrador |
+|---|---|---|
+| Proyecto o usuario | `pnpm add -D`, `uv add --dev`, `uv tool install`, `pipx`, `rustup`, `corepack` | No hacen falta |
+| Linux | apt, dnf, pacman, zypper o apk | Ventana de contraseña del sistema (pkexec). Sin escritorio, sudo en la terminal o el comando exacto para ejecutarlo tú |
+| macOS | Homebrew | No los pide. Si algo los necesita, sale la ventana de contraseña de macOS |
+| Windows | winget | Ventana de "¿Permitir que esta aplicación haga cambios?" (UAC): pulsa Sí |
+
+- El agente nunca ve ni escribe la contraseña: la pide el sistema al humano,
+  y el agente avisa en el chat antes de que salga la ventana.
+- Solo usa gestores de paquetes. Nunca ejecuta scripts descargados de
+  internet (`curl … | sh`); si es la única vía, explica cómo hacerlo a mano.
+- `--install` corre fuera del sandbox de Claude Code (necesita red y
+  permisos), como `project-maps render`.
+
+---
+
+## Formato del código
+
+Todo lo que escribe el agente queda con formato, en tres niveles:
+
+| Nivel | Lenguajes | Quién da el formato |
+|---|---|---|
+| 1 | JS, TS, JSX, TSX, JSON, CSS, SCSS, Less, HTML, Vue, Svelte, Astro, GraphQL, YAML, TOML, Markdown | [oxfmt](https://oxc.rs/docs/guide/usage/formatter.html) (`pnpm add -D --save-exact oxfmt`) |
+| 2 | Python, Go, Rust, Shell, C/C++, Java, Kotlin, Dart, Swift, Elixir, Terraform, Lua, Zig, PHP, Ruby, C# | Su formateador oficial, si está instalado (ruff, gofmt, rustfmt, shfmt, clang-format…) |
+| 3 | SQL, R, Scala, XML, Dockerfile… o un lenguaje cuyo formateador falta | El agente, con las reglas de la skill `harness-code-format` |
+
+- **Automático:** el hook `PostToolUse` `.claude/hooks/format` formatea cada
+  archivo justo después de que el agente lo escribe. Es la integración que
+  recomienda la documentación de oxc para agentes. Si el lenguaje no tiene
+  formateador, o tiene un error de sintaxis, se lo dice al agente. Si el
+  formateador no está instalado, le pide instalarlo con `scripts/setup-tools`.
+- **A mano y en CI:** `bash scripts/format` formatea el proyecto,
+  `--check` solo comprueba y `--tools` dice qué formateadores hay. Con
+  `FORMAT_CMD="bash scripts/format --check"` en `init.config.sh`, `./init.sh`
+  y el CI fallan si queda código sin formato (C10).
+- **No toca el harness:** quedan fuera los archivos instalados por el harness,
+  `docs/`, `specs/`, `progress/`, `.claude/` y los mapas generados, así
+  `--upgrade` no los ve como modificados. Para excluir más, `FORMAT_EXCLUDE`.
+- **Nunca descarga nada:** usa oxfmt de `node_modules/.bin` o el del PATH,
+  nunca `npx`. Un formateador que falta se avisa, no se instala solo.
+- Configuración en `.oxfmtrc.json` y `.editorconfig`, nunca como parámetros.
+
+---
+
 ## Mapas del proyecto: grafo para la IA y diagramas para personas
 
-La skill `docs-project-maps` y `scripts/project-maps` mantienen dos mapas que
-crecen con el proyecto. Los dos son opcionales y se proponen en el perfil de
+La skill `docs-project-maps` y `scripts/project-maps` mantienen tres mapas que
+crecen con el proyecto. Los tres son opcionales y se proponen en el perfil de
 `harness-stack-skills`.
 
-| | Grafo (IA) | Diagramas (personas) |
-|---|---|---|
-| Herramienta | [graphify](https://github.com/Graphify-Labs/graphify) (`uv tool install graphifyy`) | [archify](https://github.com/tt-a1i/archify), instalada con `skills-lock` fijando el commit |
-| Salida | `graphify-out/GRAPH_REPORT.md` + `graph.json` (versionados) | `docs/maps/<nombre>.html` desde `docs/maps/src/<nombre>.<tipo>.json`, con índice en `docs/maps/README.md` |
-| Privacidad | Por defecto solo código, sin modelos: nada sale de la máquina | Sin llamadas de red (se desactiva la comprobación de actualizaciones) |
-| Actualización | `project-maps graph` al cerrar cada feature; opcional `graphify hook install` para cada commit | El agente **edita** la fuente JSON cuando una feature cambia la arquitectura y ejecuta `project-maps render` |
-| Quién lo usa | `explorer` e `implementer` consultan el grafo (`graphify query`, `callers`, `importers`) antes de buscar a mano | Cualquiera: los HTML se abren sin instalar nada |
+| | Grafo (IA) | Diagramas (personas) | Diagrama del stack (personas) |
+|---|---|---|---|
+| Herramienta | [graphify](https://github.com/Graphify-Labs/graphify) (`uv tool install graphifyy`) | [archify](https://github.com/tt-a1i/archify), instalada con `skills-lock` fijando el commit | [stack-diagram](https://github.com/caru-ini/stack-diagram), instalada con `skills-lock` fijando el commit revisado |
+| Qué muestra | Módulos, símbolos y relaciones del código | Estructura del código: capas, módulos, flujos, datos | Tecnologías y servicios del proyecto y cómo se conectan, con logotipos oficiales |
+| Salida | `graphify-out/GRAPH_REPORT.md` + `graph.json` (versionados) | `docs/maps/<nombre>.html` desde `docs/maps/src/<nombre>.<tipo>.json`, con índice en `docs/maps/README.md` | `docs/maps/<nombre>.html` desde `docs/maps/src/<nombre>.stack.html` + `<nombre>.icons`, en el mismo índice |
+| Privacidad | Por defecto solo código, sin modelos: nada sale de la máquina | Sin llamadas de red (se desactiva la comprobación de actualizaciones) | Solo descarga logotipos. Su galería pública no se ofrece, y publicar en ella pide tu confirmación |
+| Actualización | `project-maps graph` al cerrar cada feature; opcional `graphify hook install` para cada commit | El agente **edita** la fuente JSON cuando una feature cambia la arquitectura y ejecuta `project-maps render` | El agente **edita** el borrador cuando cambia el stack y ejecuta `project-maps stack`, que genera capturas en tema claro y oscuro para revisarlo |
+| Quién lo usa | `explorer` e `implementer` consultan el grafo (`graphify query`, `callers`, `importers`) antes de buscar a mano | Cualquiera: los HTML se abren sin instalar nada | Cualquiera, y quien decide el stack o una migración (diagrama actual y de destino) |
 
 `./init.sh` avisa (sin bloquear) cuando el código cambió después del grafo o
 cuando los diagramas pueden haber quedado desfasados (cambió el stack,
-`docs/architecture.md`, o se cerraron features desde la última revisión).
+`docs/architecture.md`, `docs/stack.md`, o se cerraron features desde la
+última revisión). `.graphifyignore` evita que el código de las skills
+instaladas en `.claude/` entre en el grafo.
+
+stack-diagram puntúa 43/100 con la tabla del harness, por debajo del mínimo de
+60 para proponerla sola. Por eso solo se instala si la aceptas expresamente; la
+revisión y los motivos están en la skill `docs-project-maps`.
 
 Por defecto **no** se ejecuta `graphify install`, porque escribe en
 `CLAUDE.md`/`AGENTS.md` y añade hooks a `.claude/settings.json`. Si quieres sus

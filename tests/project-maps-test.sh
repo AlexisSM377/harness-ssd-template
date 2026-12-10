@@ -58,6 +58,8 @@ bash "$ROOT_DIR/apply-template.sh" "$APP" app >/dev/null 2>&1
 maps status || fail "sin herramientas, status no debe avisar"
 assert_contains "$OUTPUT_FILE" 'OK grafo no configurado'
 assert_contains "$OUTPUT_FILE" 'OK diagramas no configurados'
+assert_contains "$OUTPUT_FILE" 'OK diagrama del stack no configurado'
+assert_contains "$APP/.graphifyignore" '.claude/'
 
 if maps graph; then fail "graph sin graphify debe fallar"; fi
 assert_contains "$OUTPUT_FILE" 'uv tool install graphifyy'
@@ -141,7 +143,15 @@ JS
 export ARCHIFY_LOG="$TMP_DIR/archify.log"
 mkdir -p "$ARCHIFY_DIR/modules/code-analysis/config"
 printf '{"exclude":["**/node_modules/**","**/default-de-archify/**"]}\n' >"$ARCHIFY_DIR/modules/code-analysis/config/defaults.json"
-printf '#!/bin/sh\nexit 0\n' >"$FAKE_BIN/chrome"
+# Chrome falso: archify solo comprueba que existe; stack-diagram le pide capturas
+cat >"$FAKE_BIN/chrome" <<'SH'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in --screenshot=*) printf 'PNG' >"${a#--screenshot=}" ;; esac
+done
+printf '%s\n' "$*" >>"${CHROME_LOG:-/dev/null}"
+exit 0
+SH
 chmod +x "$FAKE_BIN/chrome"
 export ARCHIFY_CHROME="$FAKE_BIN/chrome"
 (cd "$APP" && bash scripts/skills-lock adopt archify github:tt-a1i/archify test) >/dev/null ||
@@ -249,6 +259,191 @@ assert_contains "$OUTPUT_FILE" 'MAPS_ANALYSIS_CONFIG'
 rm "$APP/docs/maps/analysis.config.json"
 sed '/MAPS_ANALYSIS_CONFIG/d' "$APP/init.config.sh" >"$TMP_DIR/cfg" && mv "$TMP_DIR/cfg" "$APP/init.config.sh"
 
+# ── stack-diagram falso instalado como skill (sin red: los "logotipos" se inventan)
+SD="$APP/.claude/skills/stack-diagram"
+DRAFT="$APP/docs/maps/src/stack.stack.html"
+ICONS="$APP/docs/maps/src/stack.icons"
+export STACK_LOG="$TMP_DIR/stack.log" CHROME_LOG="$TMP_DIR/chrome.log"
+: >"$STACK_LOG"
+: >"$CHROME_LOG"
+# Playwright simulado con PYTHONPATH, para no depender de si la máquina lo tiene
+mkdir -p "$TMP_DIR/pw-no/playwright" "$TMP_DIR/pw-yes/playwright"
+printf 'raise ImportError("sin playwright")\n' >"$TMP_DIR/pw-no/playwright/__init__.py"
+: >"$TMP_DIR/pw-yes/playwright/__init__.py"
+: >"$TMP_DIR/pw-yes/playwright/sync_api.py"
+export PYTHONPATH="$TMP_DIR/pw-no"
+
+if maps stack; then fail "stack sin la skill debe fallar"; fi
+assert_contains "$OUTPUT_FILE" 'stack-diagram no está instalado'
+
+mkdir -p "$SD/scripts" "$SD/assets/generic" "$SD/assets/fonts"
+printf -- '---\nname: stack-diagram\ndescription: test\n---\n' >"$SD/SKILL.md"
+cat >"$SD/scripts/fetch_icons.py" <<'PY'
+import os, pathlib, sys, urllib.request
+out = pathlib.Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+with open(os.environ["STACK_LOG"], "a") as log:
+    log.write("fetch " + " ".join(sys.argv[2:]) + "\n")
+failed = []
+for spec in sys.argv[2:]:
+    name, url = (spec.split("=", 1) if "=" in spec else (spec.split(":", 1)[0], None))
+    if name == "nope":
+        failed.append(name)
+        continue
+    # Como el real: lee "name=URL" (aquí, file:// de los glifos genéricos)
+    data = urllib.request.urlopen(url).read() if url else b"<svg>" + name.encode() + b"</svg>"
+    (out / (name + ".svg")).write_bytes(data)
+    print("OK  ", name)
+for name in failed:
+    print("FAIL", name, "no source has it")
+sys.exit(1 if failed else 0)
+PY
+cat >"$SD/scripts/build.py" <<'PY'
+import base64, pathlib, re, sys
+args = sys.argv[1:]
+i = args.index("--fonts")
+fonts = pathlib.Path(args[i + 1])
+del args[i:i + 2]
+draft, icons, out = map(pathlib.Path, args)
+html = draft.read_text()
+html = html.replace("%%FONT_DISPLAY%%", base64.b64encode((fonts / "Geist.woff2").read_bytes()).decode())
+for f in sorted(icons.iterdir()):
+    if f.suffix == ".svg":
+        html = html.replace("%%ICON_" + f.stem + "%%", "data:image/svg+xml;base64," + base64.b64encode(f.read_bytes()).decode())
+left = sorted(set(re.findall(r"%%[A-Za-z0-9_-]+%%", html)))
+if left:
+    sys.exit("unresolved tokens: " + ", ".join(left))
+out.write_text(html)
+print("built", out)
+PY
+cat >"$SD/scripts/render_png.py" <<'PY'
+import os, pathlib, sys
+if os.environ.get("FAKE_PLAYWRIGHT_BROKEN"):
+    sys.exit("BrowserType.launch: Executable doesn't exist. Run: python3 -m playwright install chromium")
+with open(os.environ["STACK_LOG"], "a") as log:
+    log.write("render " + " ".join(sys.argv[1:]) + "\n")
+out = pathlib.Path(sys.argv[2])
+out.write_bytes(b"PNG")
+out.with_name(out.stem + "-dark" + out.suffix).write_bytes(b"PNG")
+PY
+printf '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>\n' >"$SD/assets/generic/user.svg"
+printf 'woff2' >"$SD/assets/fonts/Geist.woff2"
+printf 'woff2' >"$SD/assets/fonts/JetBrainsMono.woff2"
+(cd "$APP" && bash scripts/skills-lock adopt stack-diagram github:caru-ini/stack-diagram test) >/dev/null ||
+  fail "skills-lock adopt stack-diagram falló"
+
+maps status || true
+assert_contains "$OUTPUT_FILE" 'stack-diagram está instalado pero no hay fuente'
+if maps stack; then fail "stack sin fuentes debe fallar"; fi
+assert_contains "$OUTPUT_FILE" 'no hay fuentes en docs/maps/src'
+
+cat >"$DRAFT" <<'HTML'
+<!DOCTYPE html>
+<html lang="es">
+<head><title>Stack de la app</title>
+<style>
+.canvas { position: relative; width: 900px; height: 400px; background: #fff; }
+@font-face { src:url(data:font/woff2;base64,%%FONT_DISPLAY%%) format("woff2"); }
+</style></head>
+<body><div class="canvas"><img src="%%ICON_nextjs%%" alt=""><img src="%%ICON_user%%" alt=""></div></body>
+</html>
+HTML
+printf '# Logotipos del diagrama\nnextjs\nuser:generic/user   # glifo de la skill\n' >"$ICONS"
+
+# Sin Playwright ni Chrome: se detiene antes de descargar nada
+if ARCHIFY_CHROME="$TMP_DIR/no-existe" maps stack; then fail "stack sin con qué hacer capturas debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'no hay con qué hacerlas'
+[ ! -s "$STACK_LOG" ] || fail "sin capturas posibles no debía descargarse nada"
+
+# Con Chrome y sin Playwright: HTML autocontenido, capturas clara y oscura, índice y estado
+maps stack || fail "stack con Chrome falló"
+assert_contains "$OUTPUT_FILE" 'docs/maps/stack.html listo'
+assert_contains "$STACK_LOG" 'fetch nextjs user=file://'
+refute_contains "$APP/docs/maps/stack.html" '%%'
+assert_contains "$APP/docs/maps/stack.html" 'data:image/svg+xml;base64,'
+for png in stack.png stack-dark.png; do
+  [ -s "$APP/.stack-diagram/check/$png" ] || fail "falta la captura $png"
+done
+assert_contains "$CHROME_LOG" '--window-size=1060,860'
+assert_contains "$CHROME_LOG" '.stack-diagram/chrome-profile'
+assert_contains "$APP/.stack-diagram/check/stack.dark.html" '<html data-theme="dark" lang="es">'
+assert_contains "$APP/docs/maps/README.md" '| Stack de la app | stack | [stack.html](stack.html) |'
+assert_contains "$APP/docs/maps/README.md" '| Arquitectura general | architecture |'
+[ "$(grep -c '^stack	' "$APP/docs/maps/stack-state.tsv")" = 1 ] || fail "no se guardó el estado del diagrama del stack"
+maps status || true
+assert_contains "$OUTPUT_FILE" 'OK diagrama del stack al día'
+
+# Repetir no vuelve a descargar; cambiar una especificación descarga solo esa
+fetches="$(grep -c '^fetch' "$STACK_LOG")"
+maps stack || fail "stack falló al repetir"
+[ "$(grep -c '^fetch' "$STACK_LOG")" = "$fetches" ] || fail "no debía volver a descargar logotipos ya descargados"
+[ "$(grep -c '^stack	' "$APP/docs/maps/stack-state.tsv")" = 1 ] || fail "el estado debía tener una sola línea por diagrama"
+printf '# Logotipos del diagrama\nnextjs:next.js\nuser:generic/user\n' >"$ICONS"
+maps stack || fail "stack falló tras cambiar una especificación"
+[ "$(tail -n 1 "$STACK_LOG")" = 'fetch nextjs:next.js' ] || fail "solo debía descargarse el logotipo que cambió"
+
+# Cambios que piden revisar el diagrama
+printf '\nNota nueva en la decisión\n' >>"$APP/docs/stack.md"
+maps status || true
+assert_contains "$OUTPUT_FILE" 'docs/stack.md cambió desde stack'
+touch -t 203001010000 "$DRAFT"
+maps status || true
+assert_contains "$OUTPUT_FILE" 'stack tiene la fuente más nueva que el HTML'
+touch "$DRAFT"
+maps stack stack || fail "stack de un solo diagrama falló"
+maps status || true
+assert_contains "$OUTPUT_FILE" 'OK diagrama del stack al día'
+if maps stack nada; then fail "una fuente inexistente debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'no existe la fuente docs/maps/src/nada.stack.html'
+
+# Playwright: lo prefiere; si está pero no arranca (falta su Chromium), usa Chrome
+PYTHONPATH="$TMP_DIR/pw-yes" maps stack || fail "stack con Playwright falló"
+assert_contains "$STACK_LOG" 'render docs/maps/stack.html .stack-diagram/check/stack.png --selector .canvas --scale 2'
+chrome_calls="$(wc -l <"$CHROME_LOG")"
+PYTHONPATH="$TMP_DIR/pw-yes" FAKE_PLAYWRIGHT_BROKEN=1 maps stack || fail "si Playwright no arranca debía usarse Chrome"
+assert_contains "$OUTPUT_FILE" 'Playwright no pudo arrancar'
+[ "$(wc -l <"$CHROME_LOG")" -gt "$chrome_calls" ] || fail "no se usó Chrome tras fallar Playwright"
+
+# Errores con mensaje claro
+cp "$DRAFT" "$TMP_DIR/draft.bak"
+printf '%s\n' '<img src="%%ICON_falta%%">' >>"$DRAFT"
+fetches="$(grep -c '^fetch' "$STACK_LOG")"
+if maps stack; then fail "un icono sin especificación debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'el borrador usa iconos que no están en docs/maps/src/stack.icons: falta'
+[ "$(grep -c '^fetch' "$STACK_LOG")" = "$fetches" ] || fail "con un icono sin especificar no debía descargarse nada"
+cp "$TMP_DIR/draft.bak" "$DRAFT"
+printf '%s\n' '<img src="%%ICON_nextjs_dark%%">' >>"$DRAFT"
+if maps stack; then fail "un token sin resolver debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'unresolved tokens: %%ICON_nextjs_dark%%'
+cp "$TMP_DIR/draft.bak" "$DRAFT"
+printf 'nextjs:next.js\nuser:generic/user\nnope\n' >"$ICONS"
+printf '%s\n' '<img src="%%ICON_nope%%">' >>"$DRAFT"
+if maps stack; then fail "un logotipo que no existe debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'FAIL nope'
+assert_contains "$OUTPUT_FILE" 'name=URL del archivo oficial'
+cp "$TMP_DIR/draft.bak" "$DRAFT"
+printf 'nextjs:next.js\nuser:generic/robot\n' >"$ICONS"
+if maps stack; then fail "un glifo genérico inexistente debía fallar"; fi
+assert_contains "$OUTPUT_FILE" "no existe el icono genérico 'robot' (hay: user )"
+printf 'next js\n' >"$ICONS"
+if maps stack; then fail "un nombre de icono con espacios debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'nombre de icono inválido'
+printf 'nextjs:next.js\nuser:generic/user\n' >"$ICONS"
+printf '{"diagram_type":"architecture","meta":{"title":"x","output":"docs/maps/stack.html"}}\n' >"$APP/docs/maps/src/stack.architecture.json"
+if maps stack; then fail "el mismo nombre que un diagrama de archify debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'ya lo genera un diagrama de archify'
+mv "$APP/docs/maps/src/stack.architecture.json" "$TMP_DIR/"
+maps stack || fail "stack falló tras corregir los errores"
+
+# Las dependencias reales cambian
+printf '{\n  "dependencies": { "express": "4.0.0", "hono": "4.0.0" }\n}\n' >"$APP/package.json"
+maps status || true
+assert_contains "$OUTPUT_FILE" 'las dependencias cambiaron desde stack'
+
+maps doctor || fail "doctor falló"
+assert_contains "$OUTPUT_FILE" 'OK stack-diagram en .claude/skills/stack-diagram'
+assert_contains "$OUTPUT_FILE" "OK capturas del diagrama del stack: $FAKE_BIN/chrome (sin Playwright)"
+
 # ── init.sh: muestra el estado de los mapas sin bloquear, y las skills siguen verificadas
 touch -t 200001010000 "$APP/graphify-out/graph.json"
 (cd "$APP" && PATH="$SAFE_PATH" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 ||
@@ -269,11 +464,13 @@ if command -v git >/dev/null 2>&1; then
   for ignored in graphify-out/manifest.json graphify-out/.graphify_build.json \
     graphify-out/cache/x graphify-out/graph.html graphify-out/2026-12-10/graph.json \
     .archify/x docs/maps/arquitectura.finalize-summary.json docs/maps/arquitectura.finalize.json \
-    docs/maps/arquitectura.delivery.json docs/maps/arquitectura.browser-check.json; do
+    docs/maps/arquitectura.delivery.json docs/maps/arquitectura.browser-check.json \
+    .stack-diagram/icons/stack/nextjs.svg .stack-diagram/check/stack.png; do
     (cd "$APP" && git check-ignore -q "$ignored") || fail ".gitignore debía ignorar $ignored"
   done
   for kept in graphify-out/graph.json graphify-out/GRAPH_REPORT.md docs/maps/arquitectura.html \
-    docs/maps/src/arquitectura.architecture.json docs/maps/maps-state.tsv; do
+    docs/maps/src/arquitectura.architecture.json docs/maps/maps-state.tsv \
+    docs/maps/stack.html docs/maps/src/stack.stack.html docs/maps/src/stack.icons docs/maps/stack-state.tsv; do
     if (cd "$APP" && git check-ignore -q "$kept"); then fail ".gitignore no debía ignorar $kept"; fi
   done
   rm -rf "$APP/.git"
@@ -284,4 +481,4 @@ cp "$APP/docs/maps/README.md" "$TMP_DIR/index.before"
 bash "$ROOT_DIR/apply-template.sh" --upgrade "$APP" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade falló"
 cmp -s "$TMP_DIR/index.before" "$APP/docs/maps/README.md" || fail "--upgrade modificó docs/maps/README.md"
 
-printf 'PASS: grafo (graphify), diagramas (archify), índice, avisos y skill adoptada verificados\n'
+printf 'PASS: grafo (graphify), diagramas (archify), diagrama del stack (stack-diagram), índice, avisos y skills adoptadas verificados\n'

@@ -98,6 +98,17 @@ expect ask  Bash command 'git clone https://github.com/a/b .claude/skills/b'
 expect ask  Bash command 'cp -r /tmp/x .claude/skills/x'
 expect ask  Bash command 'echo x > .claude/skills/x/SKILL.md'
 expect pass Bash command 'ls .claude/skills'
+expect ask  Bash command 'cp /tmp/x .claude/skills/x 2>/dev/null'
+expect ask  Bash command 'cp -t .claude/skills/x a b'
+expect ask  Bash command 'cd .claude/skills && git clone https://github.com/a/b b'
+expect ask  Bash command 'tar -xzf a.tgz -C .claude/skills'
+# Copiar DESDE una skill (plantillas, iconos) o ejecutar sus scripts no escribe en ella
+expect pass Bash command 'cp .claude/skills/stack-diagram/assets/template.html docs/maps/src/stack.stack.html'
+expect pass Bash command 'python3 .claude/skills/stack-diagram/scripts/fetch_icons.py .stack-diagram/icons nextjs'
+expect pass Bash command 'sed -n 1,40p .claude/skills/stack-diagram/SKILL.md | tee /tmp/o'
+# Galería pública de stack-diagram: publicar pide confirmación; listar, no
+expect ask  Bash command 'python3 .claude/skills/stack-diagram/scripts/share.py submit out.png out-dark.png --title x'
+expect pass Bash command 'python3 .claude/skills/stack-diagram/scripts/share.py list'
 expect ask  Bash command 'sed -i s/deny/allow/ .claude/settings.json'
 expect ask  Bash command 'rm .claude/hooks/guard'
 

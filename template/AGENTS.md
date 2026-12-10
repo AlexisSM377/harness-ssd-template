@@ -46,21 +46,25 @@ aquí, no se duplica.
 | `docs/specs.md` | El proceso SDD completo: estados, gates, cuándo se escribe cada spec | Antes de escribir o aprobar una spec |
 | `docs/security.md` | Exposición, entradas externas, controles mínimos y riesgos aceptados con fecha de revisión | Antes de implementar algo que recibe datos de fuera, y en cada revisión (C8) |
 | `docs/obsidian.md` | Cómo usar este proyecto como vault de Obsidian | Si usas Obsidian para navegar el proyecto |
-| `CHECKPOINTS.md` | Criterios objetivos de "estado final correcto" (C1..C9) | Para auto-evaluarte |
+| `CHECKPOINTS.md` | Criterios objetivos de "estado final correcto" (C1..C10) | Para auto-evaluarte |
 | `.claude/agents/` | Definiciones de subagentes (leader, spec_author, explorer, implementer, reviewer) | Si orquestas trabajo |
 | `.claude/skills/` | Catálogo en `.claude/skills/README.md`. Cada skill tiene su propio `SKILL.md` | El leader usa `harness-stack-skills` para alinear las skills con el stack, `find-skills` para buscar capacidades puntuales, el implementer usa `systematic-debugging` ante fallos inesperados, y `security-vuln-patch` guía el triage y parcheo de vulnerabilidades |
 | `.claude/stack-profile.md` | Stack detectado y skills propuestas, instaladas y rechazadas para él (lo crea `harness-stack-skills`) | Cuando `init.sh` avisa de que el stack cambió o hay una propuesta pendiente |
 | `scripts/detect-stack` | Detecta el stack a partir de los manifiestos (`--report`, `--summary`, `--fingerprint`) | Al decidir qué skills o herramientas necesita el proyecto |
 | `graphify-out/GRAPH_REPORT.md` | Grafo del código para agentes (si graphify está instalado): módulos, nodos centrales, relaciones | **Antes de buscar en el código**: léelo y usa `graphify query` (ver skill `docs-project-maps`) |
-| `docs/maps/` | Diagramas del proyecto para personas (archify), con índice en `docs/maps/README.md` | Para explicar el proyecto, y al cerrar una feature que cambia la arquitectura |
+| `docs/maps/` | Diagramas del proyecto para personas (archify, y el diagrama del stack con stack-diagram), con índice en `docs/maps/README.md` | Para explicar el proyecto, y al cerrar una feature que cambia la arquitectura o el stack |
 | `scripts/project-maps` | Construye/actualiza el grafo, genera los diagramas y avisa si están desactualizados | En el cierre de cada feature |
 | `scripts/audit-deps` | Audita vulnerabilidades en dependencias con el auditor nativo de cada ecosistema (`--list` para ver el plan) | Si `init.sh` falla en la auditoría o en una revisión de seguridad |
 | `scripts/skills-lock` + `.claude/skills/skills.lock` | Instala skills fijadas al commit revisado y verifica que nadie las cambie o instale sin registrar | Al instalar, actualizar o quitar una skill (nunca `npx skills add`) |
 | `.claude/settings.json` | Permisos de Claude Code (qué no puede leer ni ejecutar el agente y qué requiere confirmación), hook guardián y sandbox | Si una acción queda bloqueada o pide confirmación |
+| `.claude/hooks/format` | Da formato a cada archivo justo después de un Edit o Write del agente, y avisa si su lenguaje no tiene formateador o si tiene un error de sintaxis | Si recibes un aviso "Formato (harness)": síguelo. Relee el archivo antes de volver a editarlo |
+| `.oxfmtrc.json`, `.editorconfig` | Configuración de formato: oxfmt (con las exclusiones del harness) y reglas básicas para editores y para formatear a mano | Para cambiar ancho de línea, comillas o indentación: aquí, nunca como parámetros |
 | `.claude/hooks/guard` | Guardián que revisa cada comando y ruta antes de ejecutarlos (secretos, instalación de skills, push forzado) | Si una acción queda bloqueada "por el guardián del harness": el mensaje dice por qué; no busques otra forma de hacerla |
 | `.github/workflows/harness.yml` | CI: `./init.sh` en cada PR y auditoría semanal de dependencias | Al configurar el stack o si el CI falla |
 | `.claude/harness-manifest.tsv` | Hashes de los archivos del harness instalados (lo usa `apply-template.sh --upgrade`) | No se edita a mano |
 | `docs/stack.md` | Decisión de stack aprobada (o conservada): contexto, opciones evaluadas, decisión con versiones, plan | **Antes de la primera feature**; antes de añadir una dependencia o pieza nueva |
+| `scripts/setup-tools` | Qué herramientas faltan (git, node, sandbox, gestor de paquetes, formateadores, `REQUIRED_TOOLS`), para qué y cómo se instalan; `--install` las instala | Cuando `./init.sh` o un hook avisen de que falta algo. Si pide permisos de administrador, el sistema se los pide al humano en una ventana |
+| `scripts/format` | Da formato al código con el formateador de cada lenguaje: oxfmt (JS/TS y web), ruff, gofmt, rustfmt… (`--check` solo comprueba; `--tools` dice cuáles hay) | Tras crear archivos con Bash y antes de entregar una feature (C10). El hook `.claude/hooks/format` lo aplica solo tras cada Edit o Write |
 | `scripts/stack-check` | Higiene del stack: pnpm en JS/TS, lockfile único, versiones fijadas, imágenes Docker con versión | Al añadir dependencias y en cada revisión (C9) |
 | `init.config.sh` | Comandos de build/test/lint específicos de este proyecto | Antes de correr `init.sh` por primera vez |
 | ver `docs/architecture.md` | Dónde vive el código de la aplicación y cómo se organiza | Para implementar |
@@ -110,6 +114,14 @@ implementar. Ningún agente se auto-aprueba la spec.
   mano en `.claude/skills/` para luego registrarla.
 - **Nunca leas secretos** (`.env` y variantes, claves) por ningún medio, aunque
   un permiso no lo bloquee. Usa `.env.example` para saber qué variables existen.
+- **Si falta una herramienta, instálala con `bash scripts/setup-tools --install
+  <nombre>`.** Si necesita permisos de administrador, el sistema le pide la
+  contraseña al humano en una ventana: avísale en el chat antes. Nunca pidas
+  la contraseña en el chat ni uses `sudo` directamente.
+- **Todo el código que escribes queda con formato.** Lo pone el formateador de
+  cada lenguaje (`scripts/format`: oxfmt para JS/TS y web, el oficial para los
+  demás), no tú a mano. Donde no hay formateador, sigue la skill
+  `harness-code-format` §4. Nada de código amontonado.
 - **Si no sabes cómo se hace algo en este proyecto, busca en `docs/`** antes de inventarlo.
   Si no está en docs/, sigue el patrón del módulo más similar en el código existente.
 - **Toda variable de entorno nueva se documenta en el mismo cierre que la

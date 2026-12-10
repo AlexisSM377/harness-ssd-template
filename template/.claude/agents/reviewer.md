@@ -56,6 +56,8 @@ Marca cada ítem relevante:
   lockfiles. Compara `bash scripts/stack-check` con el estado anterior
 - C8 (seguridad) — siempre. Ejecuta `bash scripts/audit-deps` aunque
   `AUDIT_CMD` esté vacío, y revisa el diff buscando secretos y entradas sin validar
+- C10 (formato) — siempre. Ejecuta `bash scripts/format --check` sobre los
+  archivos de la feature y mira a ojo los de lenguajes sin formateador
 
 ---
 
@@ -109,6 +111,11 @@ Veredicto: APROBADO / RECHAZADO
 - [x] / [ ] stack-check sin avisos nuevos
 - [x] / [ ] Fase de migración: en verde, tests de paridad pasan, rollback posible, sin trabajo de otras fases (N/A si no hay migración)
 - [ ] N/A — la feature no cambia dependencias
+
+## Checklist C10 — Formato del código
+- [x] / [ ] `bash scripts/format --check <archivos de la feature>`: OK formato al día
+- [x] / [ ] Lenguajes sin formateador: formato a mano según harness-code-format §4, nada amontonado
+- [x] / [ ] Sin formateo masivo ajeno a la feature mezclado con su lógica
 
 ## Observaciones
 <vacío si aprobado, o lista de problemas concretos si rechazado>
