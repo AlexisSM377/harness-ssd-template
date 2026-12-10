@@ -19,8 +19,25 @@ proyecto y la disciplina TDD.
    repórtalo al leader** — no implementes sobre una spec sin aprobar.
 2. Lee `docs/architecture.md` — entiende las capas y sus responsabilidades
 3. Lee `docs/conventions.md` — convenciones de nombres, patrones del proyecto
-4. Identifica el módulo/feature más parecido ya implementado y estúdialo
+4. Identifica el módulo/feature más parecido ya implementado y estúdialo.
+   Si hay grafo (graphify-out/), úsalo para encontrarlo y para ver quién llama
+   a lo que vas a cambiar (graphify callers / importers)
 5. Lee `specs/<feature>/design.md` y `specs/<feature>/tasks.md`
+6. Lee `docs/stack.md` §5: es el stack aprobado. No introduzcas un framework,
+   base de datos, servicio o runtime que no esté ahí; si lo necesitas, para y
+   repórtalo al leader (requiere actualizar la decisión con aprobación humana)
+
+### Dependencias
+
+- Antes de añadir una, comprueba si el proyecto ya tiene algo que lo resuelve.
+- Añádelas solo con el gestor del proyecto. En JS/TS, siempre pnpm:
+  `pnpm add <paquete>` / `pnpm add -D <paquete>`; `pnpm dlx` en vez de `npx`.
+  Nunca `npm install`, `yarn add` ni `bun add`.
+- Versión estable (no beta, rc ni canary), mantenida y con licencia; evita las
+  que compilan código nativo si hay alternativa precompilada (criterios en
+  `.claude/skills/harness-stack-advisor/criteria.md`).
+- Manifiesto y lockfile en el mismo commit. Justifica cada dependencia nueva
+  en `progress/impl_<feature>.md`.
 
 ---
 

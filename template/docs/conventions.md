@@ -9,6 +9,20 @@
 
 ---
 
+## Gestor de paquetes y dependencias
+
+- **JS/TS: pnpm, siempre.** `pnpm install`, `pnpm add <paquete>`,
+  `pnpm add -D <paquete>`, `pnpm dlx <herramienta>` (en vez de `npx`),
+  `pnpm create <plantilla>`. En CI: `pnpm install --frozen-lockfile`.
+- Versión de pnpm fijada en `package.json` (`"packageManager": "pnpm@X.Y.Z"`) y
+  de Node en `.nvmrc` + `engines.node`.
+- Un solo lockfile (`pnpm-lock.yaml`), versionado; monorepo con `pnpm-workspace.yaml`.
+- Otros ecosistemas: su gestor estándar con lockfile (Python: uv).
+- Criterios para aceptar una dependencia: `.claude/skills/harness-stack-advisor/criteria.md`.
+- `bash scripts/stack-check` revisa todo lo anterior.
+
+---
+
 ## Nombres de archivos
 
 <!-- Tabla tipo-de-archivo → patrón → ejemplo, análoga a la convención NestJS

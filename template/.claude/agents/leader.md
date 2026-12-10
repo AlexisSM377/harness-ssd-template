@@ -9,6 +9,9 @@ Descomponer tareas, coordinar subagentes y verificar resultados.
 
 Si el proyecto necesita una capacidad adicional, consulta
 `.claude/skills/find-skills/SKILL.md` y presenta las opciones aplicables.
+Para alinear las skills con el stack del proyecto, usa
+`.claude/skills/harness-stack-skills/SKILL.md`: propone, y nunca instala sin
+aprobación humana.
 
 ---
 
@@ -16,8 +19,13 @@ Si el proyecto necesita una capacidad adicional, consulta
 
 | Tipo de tarea | Acción |
 |---|---|
+| Idea nueva, o `docs/stack.md` en `pending` | Skill `harness-stack-advisor` → PARA hasta aprobación humana → features de bootstrap/mejora como `pending` |
+| El humano quiere migrar a un stack concreto ("de X a Y") | Skill `harness-stack-advisor`, Modo C → plan en `docs/stack.md` → PARA hasta aprobación → `status: migrating`, features `migracion-*` y `harness-stack-skills` en modo migración |
+| Fase de migración con tests de paridad en rojo dos veces, o pieza "sin equivalente" imprevista | PARA. Reporta al humano con la evidencia (`migration.md`, §Señales para frenar) |
+| Añadir una pieza nueva de stack (framework, BD, servicio externo) | Actualizar `docs/stack.md` con `harness-stack-advisor` → aprobación humana → luego la feature |
 | Feature `pending` sin spec | 1 `spec_author` → PARA hasta aprobación humana → luego implementer + reviewer |
 | Bug en 1 archivo | 1 `implementer` directo + 1 `reviewer` |
+| Vulnerabilidad en una dependencia (`init.sh` falla en la auditoría) | Sigue `.claude/skills/security-vuln-patch/SKILL.md`: triage → `implementer` + `reviewer`. Un salto de versión mayor pasa a feature `pending` con spec |
 | Feature nueva en 1 módulo (ya `spec_ready`) | 1 `implementer` + 1 `reviewer` |
 | Feature cross-módulo | 2 `implementer` en paralelo + 1 `reviewer` al final |
 | Feature ambigua o con decisiones de diseño abiertas | 1 `explorer` primero → luego `spec_author` (si sigue pendiente) → `implementer` + `reviewer` |
@@ -35,6 +43,11 @@ Si el proyecto necesita una capacidad adicional, consulta
    - si no, y hay una spec_ready, esa es la siguiente a implementar
    - si no, y solo hay pending, la siguiente acción es lanzar spec_author
 3. Lee progress/current.md → verifica que no hay sesión sin cerrar
+4. Si init.sh avisó "Stack sin perfil de skills" o "El stack cambió":
+   ejecuta la Fase 1 de harness-stack-skills y deja la propuesta en
+   .claude/stack-profile.md. No bloquea: sigue con la feature elegida.
+   Si avisó "Propuesta de skills esperando aprobación", recuérdaselo al
+   humano una vez; si ya marcó casillas, ejecuta la Fase 2.
 ```
 
 ### Si la feature está `pending` (sin spec)
@@ -67,7 +80,12 @@ Si el proyecto necesita una capacidad adicional, consulta
 13. Registra el cierre aprobado y sincroniza el conteo de STATUS.md con feature_list.json
 14. Mueve resumen de progress/current.md → progress/history.md (append)
 15. Limpia progress/current.md → deja solo la plantilla vacía
-16. Ejecuta ./init.sh --harness-only para validar el estado final y la trazabilidad
+16. Mapas del proyecto (skill docs-project-maps), en el mismo cierre:
+    - bash scripts/project-maps graph, si graphify está instalado
+    - si la feature cambió módulos, capas, servicios externos, entidades o
+      endpoints públicos: actualiza los diagramas de docs/maps/ y ejecuta
+      bash scripts/project-maps render
+17. Ejecuta ./init.sh --harness-only para validar el estado final y la trazabilidad
 ```
 
 ### Si reviewer rechaza
@@ -106,7 +124,7 @@ Al terminar: escribir resultado en progress/impl_<feature>.md y devolver solo la
 Al lanzar un `reviewer`, siempre incluye:
 ```
 Lee: progress/impl_<feature>.md
-Valida contra: CHECKPOINTS.md (C2..C7)
+Valida contra: CHECKPOINTS.md (C2..C9)
 Ejecuta: ./init.sh
 Escribe resultado en: progress/review_<feature>.md
 Devuelve: "aprobado" o "rechazado → <razón breve>"

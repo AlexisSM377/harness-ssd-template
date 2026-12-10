@@ -9,7 +9,7 @@
 ## C1 — El arnés está completo
 
 - [ ] Existen los archivos base: `CLAUDE.md`, `AGENTS.md`, `CHECKPOINTS.md`, `STATUS.md`, `init.sh`, `init.config.sh`, `feature_list.json`
-- [ ] Existen los 5 docs: `docs/architecture.md`, `docs/conventions.md`, `docs/verification.md`, `docs/specs.md`, `docs/obsidian.md`
+- [ ] Existen los 7 docs: `docs/architecture.md`, `docs/conventions.md`, `docs/verification.md`, `docs/specs.md`, `docs/obsidian.md`, `docs/security.md`, `docs/stack.md`
 - [ ] Existe `specs/` con al menos la plantilla `_template/`
 - [ ] Existen los 5 agentes: `.claude/agents/leader.md`, `spec_author.md`, `explorer.md`, `implementer.md`, `reviewer.md`
 - [ ] `./init.sh` termina con exit code 0
@@ -74,6 +74,46 @@
 
 ---
 
+## C8 — Seguridad
+
+- [ ] `bash scripts/audit-deps` no reporta hallazgos sobre `AUDIT_LEVEL`, o
+      cada hallazgo está en `docs/security.md` §Riesgos aceptados con fecha de
+      revisión vigente
+- [ ] El diff de la feature no contiene secretos (claves, tokens, contraseñas,
+      archivos `.env`); si `gitleaks` está instalado, `gitleaks detect` sale limpio
+- [ ] Toda entrada externa nueva (endpoint, formulario, webhook, archivo
+      subido, argumento de CLI) se valida en el borde y tiene al menos un test
+      que rechaza una entrada malformada o maliciosa
+- [ ] Toda operación nueva que lee o modifica datos de un usuario comprueba la
+      autorización y tiene un test de acceso denegado
+- [ ] No se desactivó ningún control de seguridad: verificación TLS, CSRF,
+      escapado de HTML, CORS `*` con credenciales, SQL por concatenación
+- [ ] Las entradas nuevas están en la tabla "Entradas externas" de `docs/security.md`
+- [ ] Si la exposición es `public`, los errores no exponen trazas ni detalles
+      internos al cliente
+
+---
+
+## C9 — Stack y dependencias
+
+- [ ] `docs/stack.md` tiene `status: approved` o `kept` con aprobación humana, y
+      el stack usado coincide con él. Si la feature añade una pieza nueva de
+      stack (framework, base de datos, servicio externo, runtime), `docs/stack.md`
+      se actualizó y un humano lo aprobó
+- [ ] Toda dependencia nueva se añadió con el gestor del proyecto (en JS/TS,
+      `pnpm add` o `pnpm add -D`) y el lockfile va en el mismo commit
+- [ ] Cada dependencia nueva cumple `.claude/skills/harness-stack-advisor/criteria.md`:
+      versión estable (no beta, rc ni canary), mantenida, licencia compatible y
+      sin compilación nativa si hay alternativa precompilada
+- [ ] No se añadió una segunda librería para algo que ya resuelve otra del proyecto
+- [ ] `bash scripts/stack-check` no muestra avisos nuevos respecto a antes de la feature
+- [ ] Si es una fase de migración (`docs/stack.md` en `migrating`): el proyecto
+      queda en verde (build y tests), los tests de paridad de §6.3 pasan, el
+      rollback de §6.5 para esta fase sigue siendo posible, y no se adelantó
+      trabajo de otra fase
+
+---
+
 **Cómo usar este archivo:**
 El agente `reviewer` recorre cada checkbox relevante a la feature trabajada,
-marca `[x]` o `[ ]`, y rechaza el cierre si queda alguno vacío en C1–C7.
+marca `[x]` o `[ ]`, y rechaza el cierre si queda alguno vacío en C1–C9.

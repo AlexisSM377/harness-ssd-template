@@ -18,8 +18,26 @@ REQUIRED_ENV_VARS=()
 #   TEST_CMD="pnpm test -- --passWithNoTests"
 #   LINT_CMD="pnpm run lint"
 #   TYPECHECK_CMD="pnpm exec tsc --noEmit"
+#   AUDIT_CMD="bash scripts/audit-deps"   # usa red; ver scripts/audit-deps --help
 INSTALL_CMD=""
 BUILD_CMD=""
 TEST_CMD=""
 LINT_CMD=""
 TYPECHECK_CMD=""
+
+# Mapas del proyecto (skill docs-project-maps). Opcional: si no se definen,
+# scripts/project-maps usa estos valores. Cambiar GRAPH_BUILD_CMD para incluir
+# docs o PDFs ENVÍA ese contenido a un modelo; por defecto solo se lee código.
+# GRAPH_BUILD_CMD="GRAPHIFY_BACKEND=none graphify extract . --code-only && GRAPHIFY_BACKEND=none graphify cluster-only ."
+# GRAPH_UPDATE_CMD="GRAPHIFY_BACKEND=none graphify update ."
+# Archivos que parecen secretos pero se versionan por convención del framework
+# y no contienen credenciales reales (rutas exactas, separadas por espacios):
+# SECRETS_ALLOW=".env .env.test"
+
+# MAPS_ANALYSIS_LANGUAGE="ts"   # ts|py|java|go|rust|c|cpp (si no, se deduce del stack)
+# MAPS_ANALYSIS_CONFIG="docs/maps/analysis.config.json"  # umbrales y reglas de archify code-analysis
+
+# Auditoría de vulnerabilidades en dependencias. Vacío = saltar con aviso.
+# Si se rellena, una vulnerabilidad sobre AUDIT_LEVEL bloquea ./init.sh
+# (y por tanto la entrega y la revisión). AUDIT_LEVEL por defecto: high.
+AUDIT_CMD=""

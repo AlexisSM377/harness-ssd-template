@@ -52,6 +52,10 @@ Marca cada ítem relevante:
 - C6 (spec aprobada) — siempre
 - C7 (sin código huérfano de una feature reemplazada) — siempre que la spec
   o el reporte del implementer mencionen reemplazar/deprecar algo existente
+- C9 (stack y dependencias) — siempre que la feature cambie manifiestos o
+  lockfiles. Compara `bash scripts/stack-check` con el estado anterior
+- C8 (seguridad) — siempre. Ejecuta `bash scripts/audit-deps` aunque
+  `AUDIT_CMD` esté vacío, y revisa el diff buscando secretos y entradas sin validar
 
 ---
 
@@ -90,6 +94,22 @@ Veredicto: APROBADO / RECHAZADO
 - [x] / [ ] Sus tests también fueron eliminados
 - [ ] N/A — esta feature no reemplaza nada existente
 
+## Checklist C8 — Seguridad
+- [x] / [ ] audit-deps limpio o hallazgos en docs/security.md con revisión vigente
+- [x] / [ ] Sin secretos en el diff
+- [x] / [ ] Entradas externas nuevas validadas, con test de rechazo, y anotadas en docs/security.md
+- [x] / [ ] Operaciones nuevas con autorización y test de acceso denegado
+- [x] / [ ] Ningún control de seguridad desactivado
+
+## Checklist C9 — Stack y dependencias
+- [x] / [ ] Stack conforme a docs/stack.md (approved/kept); piezas nuevas aprobadas
+- [x] / [ ] Dependencias nuevas añadidas con el gestor del proyecto (pnpm en JS/TS), lockfile en el mismo commit
+- [x] / [ ] Dependencias nuevas estables, mantenidas, con licencia y sin compilación nativa evitable
+- [x] / [ ] Sin librerías duplicadas
+- [x] / [ ] stack-check sin avisos nuevos
+- [x] / [ ] Fase de migración: en verde, tests de paridad pasan, rollback posible, sin trabajo de otras fases (N/A si no hay migración)
+- [ ] N/A — la feature no cambia dependencias
+
 ## Observaciones
 <vacío si aprobado, o lista de problemas concretos si rechazado>
 
@@ -114,5 +134,7 @@ Luego devuelve al leader:
   nuevo pasan".
 - **No apruebas si `traceability.md` tiene alguna fila "pendiente".**
 - **No apruebas si algún test no nombra su R-id.**
+- **No apruebas con una entrada externa nueva sin validar ni con un secreto en
+  el diff**, aunque todo lo demás esté verde.
 - **Sé específico al rechazar.** "El requisito R2 no tiene test que lo nombre
   en booking.spec.ts" es útil. "El código no es correcto" no lo es.

@@ -21,6 +21,13 @@ subagents — repo is small enough for a direct pass).
 | 007  | Document feature_list.json's schema with a worked example | P1 | S | — | DONE (merged to `main`, commit `347ec75`, merge `d5579fb`) |
 | 008  | Make apply-template.sh's placeholder substitution portable across GNU/BSD sed | P1 | S | — | DONE (merged to `main`, commit `e9c99c5` — GNU-sed path verified end-to-end; BSD-sed `-i ''` path structurally correct but not executed, no BSD sed available to test with) |
 | 009  | Ship a seeded .gitignore instead of only instructing users to create one | P2 | S | — | DONE (merged to `main`, commit `145ee6d` — minor cosmetic nit: README/apply-template.sh item 5 now imperative "Revisa/añade" vs items 1-4's infinitive "Editar/Rellenar/Añadir", pre-existing in the plan's prescribed text, not functional) |
+| 017  | Guard PreToolUse hook + Claude Code sandbox (closes prefix-matching gaps) | P0 | S | 016 | DONE locally (uncommitted) — see `plans/017-guard-hook-and-sandbox.md` |
+| 016  | Code-review fixes for 011–015 (8 confirmed issues, each with a test) | P0 | S | 011–015 | DONE locally (uncommitted) — see `plans/016-review-fixes.md` |
+| 015  | Directed stack migration (plan, parity, phases, `migrating`) and skill scoring from skills.sh signals | P1 | M | 014 | DONE locally (uncommitted) — see `plans/015-migration-and-skill-scoring.md` |
+| 014  | Stack advisor: recommend from an idea or diagnose an existing stack, pnpm hygiene, C9 | P1 | M | 011, 012 | DONE locally (uncommitted) — see `plans/014-stack-advisor.md` |
+| 013  | Project maps: graphify graph for agents, archify diagrams for people | P2 | M | 011, 012 | DONE locally (uncommitted) — see `plans/013-project-maps.md` |
+| 012  | Harden secrets, pin skills, agent permissions, C8, `--upgrade`, project CI, GEMINI.md | P1 | L | 011 | DONE locally (uncommitted) — see `plans/012-hardening-and-upgrade.md` |
+| 011  | Detect the stack and propose reviewed skills for it, behind a human gate | P1 | M | — | DONE locally (uncommitted) — see `plans/011-stack-aware-skills.md` |
 | 010  | Close the gap between init.sh's harness-coherence check and CHECKPOINTS.md's C1 list | P2 | S | — | DONE (merged to `main`, commit `b666f50` — positive and negative smoke tests both re-verified independently, and re-confirmed again post-merge via full apply-template.sh + init.sh integration smoke test) |
 
 ## Dependency notes

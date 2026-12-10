@@ -1,0 +1,386 @@
+#!/usr/bin/env bash
+# project-maps — Mantiene los dos mapas del proyecto a medida que evoluciona:
+#
+#   Grafo para la IA (graphify)       graphify-out/GRAPH_REPORT.md + graph.json
+#   Diagramas para personas (archify) docs/maps/<nombre>.html, generados desde
+#                                     docs/maps/src/<nombre>.<tipo>.json
+#
+# Uso:
+#   project-maps status          Estado de ambos. Sale con 1 si algo está desactualizado.
+#   project-maps graph           Construye o actualiza el grafo (solo código, sin LLM).
+#   project-maps render [nombre] Regenera los diagramas HTML desde sus JSON fuente.
+#   project-maps analysis        Análisis de código de archify (local, no se versiona).
+#   project-maps doctor          Comprueba qué herramientas están disponibles.
+#
+# Configuración opcional en init.config.sh (si no existe, se usan estos valores):
+#   GRAPH_BUILD_CMD   primera construcción. Por defecto, dos pasos: "extract --code-only"
+#                     (escribe graph.json) y "cluster-only" (escribe GRAPH_REPORT.md)
+#   GRAPH_UPDATE_CMD  actualizaciones       (GRAPHIFY_BACKEND=none graphify update .)
+#   MAPS_ANALYSIS_LANGUAGE  ts|py|java|go|rust|c|cpp (por defecto, según detect-stack)
+#   MAPS_ANALYSIS_CONFIG    JSON de configuración de archify code-analysis (umbrales,
+#                           reglas); se le añaden siempre las exclusiones del harness
+#
+# Privacidad: el grafo se construye solo con el código y sin modelos (nada sale
+# de la máquina). Archify corre con ARCHIFY_UPDATE_CHECK_DISABLED=1.
+#
+# Archify verifica cada diagrama en un navegador sin ventana: necesita Chrome o
+# Chromium (o su ruta en ARCHIFY_CHROME). Cada JSON fuente debe declarar
+# "meta": {"output": "docs/maps/<nombre>.html"}. La evidencia de cada
+# verificación queda en .archify/render/<nombre>/ (ignorado por git).
+set -euo pipefail
+
+ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+cd "$ROOT"
+
+if [ -f init.config.sh ]; then
+  # shellcheck source=/dev/null
+  source ./init.config.sh
+fi
+
+GRAPH_DIR="${GRAPHIFY_OUT:-graphify-out}"
+# extract solo escribe graph.json; GRAPH_REPORT.md lo genera cluster-only
+# (comprobado con graphify real). BACKEND=none en todos: ningún paso usa modelos.
+GRAPH_BUILD_CMD="${GRAPH_BUILD_CMD:-GRAPHIFY_BACKEND=none graphify extract . --code-only && GRAPHIFY_BACKEND=none graphify cluster-only .}"
+GRAPH_UPDATE_CMD="${GRAPH_UPDATE_CMD:-GRAPHIFY_BACKEND=none graphify update .}"
+ARCHIFY="${ARCHIFY_BIN:-.claude/skills/archify/bin/archify.mjs}"
+MAPS_DIR="docs/maps"
+SRC_DIR="$MAPS_DIR/src"
+STATE="$MAPS_DIR/maps-state.tsv"
+EVIDENCE_DIR=".archify/render"
+# El análisis incluye extractos del código y rutas locales: archify pide no
+# compartir su salida, así que vive en .archify/ (ignorado por git).
+ANALYSIS_DIR=".archify/analysis"
+ANALYSIS_CONFIG=".archify/analysis.config.json"
+DIAGRAM_TYPES="architecture workflow sequence dataflow lifecycle erd class tree timeline waterfall"
+
+export ARCHIFY_UPDATE_CHECK_DISABLED=1
+
+say() { printf '%s\n' "$1"; }
+die() { printf 'project-maps: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+have_graphify() { command -v graphify >/dev/null 2>&1; }
+have_archify() { command -v node >/dev/null 2>&1 && [ -f "$ARCHIFY" ]; }
+
+# El navegador que usará archify: misma búsqueda que su visual-check-browser.mjs
+# (si ARCHIFY_CHROME está definida, solo esa ruta).
+find_browser() {
+  local c
+  if [ -n "${ARCHIFY_CHROME+x}" ]; then
+    [ -n "$ARCHIFY_CHROME" ] && [ -x "$ARCHIFY_CHROME" ] && { printf '%s\n' "$ARCHIFY_CHROME"; return 0; }
+    return 1
+  fi
+  for c in chrome google-chrome google-chrome-stable chromium chromium-browser; do
+    command -v "$c" 2>/dev/null && return 0
+  done
+  if [ -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" ]; then
+    printf '%s\n' "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    return 0
+  fi
+  return 1
+}
+
+# Campo de "meta" del JSON fuente (vacío si falta; sale con 1 si no es JSON).
+# meta.output lo exige archify aunque la salida vaya por CLI, y --quality debe
+# coincidir con meta.quality_profile.
+meta_field() {
+  node -e 'try { const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).meta || {}; const v = m[process.argv[2]]; process.stdout.write(typeof v === "string" ? v : ""); } catch (e) { process.exit(1); }' "$1" "$2"
+}
+
+source_maps() {
+  [ -d "$SRC_DIR" ] || return 0
+  find "$SRC_DIR" -maxdepth 1 -type f -name '*.*.json' | LC_ALL=C sort
+}
+
+done_count() {
+  bash scripts/feature-list-query count "done" 2>/dev/null || echo "?"
+}
+
+current_fingerprint() {
+  bash scripts/detect-stack --fingerprint 2>/dev/null || echo "?"
+}
+
+architecture_hash() {
+  if [ -f docs/architecture.md ]; then sha256_file docs/architecture.md; else echo "-"; fi
+}
+
+state_value() {
+  [ -f "$STATE" ] || return 0
+  awk -F '\t' -v k="$1" '$1 == k {print $2}' "$STATE"
+}
+
+# Archivos de código más nuevos que el grafo (se ignoran docs, estado y salidas).
+files_newer_than_graph() {
+  find . \( -name .git -o -name node_modules -o -name "$GRAPH_DIR" -o -name .claude \
+       -o -name docs -o -name specs -o -name progress -o -name dist -o -name build \
+       -o -name target -o -name .venv -o -name venv -o -name vendor -o -name .archify \
+       -o -name __pycache__ -o -name .next \) -prune \
+    -o -type f ! -name '*.md' ! -name '*.lock' ! -name '*-lock.*' ! -name '.*' \
+       -newer "$GRAPH_DIR/graph.json" -print 2>/dev/null | wc -l | tr -d ' '
+}
+
+cmd_status() {
+  local stale=0 newer reasons recorded
+
+  # ── Grafo ──
+  if [ -f "$GRAPH_DIR/graph.json" ]; then
+    newer="$(files_newer_than_graph)"
+    if [ "$newer" -gt 0 ]; then
+      say "AVISO grafo: ${newer} archivo(s) de código cambiaron después del grafo. Ejecuta: bash scripts/project-maps graph"
+      stale=1
+    else
+      say "OK grafo al día ($GRAPH_DIR/GRAPH_REPORT.md)"
+    fi
+  elif have_graphify; then
+    say "AVISO grafo: graphify está instalado pero no hay grafo. Ejecuta: bash scripts/project-maps graph"
+    stale=1
+  else
+    say "OK grafo no configurado (opcional; ver skill docs-project-maps)"
+  fi
+
+  # ── Diagramas ──
+  if [ -n "$(source_maps)" ]; then
+    if [ ! -f "$STATE" ]; then
+      say "AVISO diagramas: nunca se generaron. Ejecuta: bash scripts/project-maps render"
+      stale=1
+    else
+      reasons=""
+      recorded="$(state_value fingerprint)"
+      [ "$recorded" = "$(current_fingerprint)" ] || reasons="${reasons}el stack cambió; "
+      recorded="$(state_value architecture)"
+      [ "$recorded" = "$(architecture_hash)" ] || reasons="${reasons}docs/architecture.md cambió; "
+      recorded="$(state_value "done")"
+      [ "$recorded" = "$(done_count)" ] || reasons="${reasons}se cerraron features desde la última versión; "
+      for f in $(source_maps); do
+        name="$(basename "$f")"
+        name="${name%.*.json}"
+        if [ ! -f "$MAPS_DIR/$name.html" ]; then
+          reasons="${reasons}${name} no tiene HTML; "
+        elif [ "$f" -nt "$MAPS_DIR/$name.html" ]; then
+          reasons="${reasons}${name} tiene la fuente más nueva que el HTML; "
+        fi
+      done
+      if [ -n "$reasons" ]; then
+        say "AVISO diagramas: revisa si siguen siendo fieles al código (${reasons%; }). Usa la skill docs-project-maps"
+        stale=1
+      else
+        say "OK diagramas al día ($MAPS_DIR/README.md)"
+      fi
+    fi
+  elif have_archify; then
+    say "AVISO diagramas: archify está instalado pero no hay diagramas en $SRC_DIR. Usa la skill docs-project-maps"
+    stale=1
+  else
+    say "OK diagramas no configurados (opcional; ver skill docs-project-maps)"
+  fi
+
+  return "$stale"
+}
+
+cmd_graph() {
+  have_graphify || die "graphify no está instalado. Repositorio oficial: Graphify-Labs/graphify. Instálalo con: uv tool install graphifyy (o pipx install graphifyy)" 3
+  if [ -f "$GRAPH_DIR/graph.json" ]; then
+    say "→ Actualizando grafo: $GRAPH_UPDATE_CMD"
+    (eval "$GRAPH_UPDATE_CMD") || die "falló la actualización del grafo"
+  else
+    say "→ Construyendo grafo (solo código, sin LLM): $GRAPH_BUILD_CMD"
+    (eval "$GRAPH_BUILD_CMD") || die "falló la construcción del grafo"
+  fi
+  [ -f "$GRAPH_DIR/graph.json" ] || die "graphify terminó pero no existe $GRAPH_DIR/graph.json"
+  [ -f "$GRAPH_DIR/GRAPH_REPORT.md" ] ||
+    die "graphify no generó $GRAPH_DIR/GRAPH_REPORT.md (el resumen para los agentes). Ejecuta: GRAPHIFY_BACKEND=none graphify cluster-only ."
+  touch "$GRAPH_DIR/graph.json"
+  say "OK grafo listo: $GRAPH_DIR/GRAPH_REPORT.md (resumen para la IA) y $GRAPH_DIR/graph.json"
+}
+
+diagram_title() {
+  sed -n 's/.*"title"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" | head -n 1
+}
+
+write_index() {
+  local index="$MAPS_DIR/README.md" tmp list f name type title
+  [ -f "$index" ] || return 0
+  grep -q '<!-- maps:index -->' "$index" || return 0
+  list="$(mktemp "${TMPDIR:-/tmp}/project-maps-index.XXXXXX")"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/project-maps-readme.XXXXXX")"
+  {
+    printf '| Diagrama | Tipo | Archivo |\n|---|---|---|\n'
+    for f in $(source_maps); do
+      name="$(basename "$f")"
+      type="${name%.json}"
+      type="${type##*.}"
+      name="${name%.*.json}"
+      title="$(diagram_title "$f")"
+      printf '| %s | %s | [%s.html](%s.html) |\n' "${title:-$name}" "$type" "$name" "$name"
+    done
+  } >"$list"
+  awk -v list="$list" '
+    /<!-- maps:index -->/ { print; while ((getline line < list) > 0) print line; skip = 1; next }
+    /<!-- \/maps:index -->/ { skip = 0 }
+    !skip { print }
+  ' "$index" >"$tmp"
+  mv "$tmp" "$index"
+  rm -f "$list"
+}
+
+write_state() {
+  {
+    printf 'date\t%s\n' "$(date +%Y-%m-%d)"
+    printf 'fingerprint\t%s\n' "$(current_fingerprint)"
+    printf 'architecture\t%s\n' "$(architecture_hash)"
+    printf 'done\t%s\n' "$(done_count)"
+  } >"$STATE"
+}
+
+cmd_render() {
+  local only="${1:-}" f base type name out declared quality evid old failed=0 rendered=0
+  have_archify || die "archify no está instalado en ${ARCHIFY%/bin/*} (o falta node). Instálalo con scripts/skills-lock (ver skill docs-project-maps)" 3
+  find_browser >/dev/null ||
+    die "archify verifica cada diagrama en Chrome o Chromium y no se encontró ninguno. Instala uno o define ARCHIFY_CHROME con su ruta" 3
+  [ -n "$(source_maps)" ] || die "no hay fuentes en $SRC_DIR (<nombre>.<tipo>.json)"
+
+  for f in $(source_maps); do
+    base="$(basename "$f" .json)"
+    type="${base##*.}"
+    name="${base%.*}"
+    [ -z "$only" ] || [ "$only" = "$name" ] || continue
+    case " $DIAGRAM_TYPES " in
+      *" $type "*) ;;
+      *) say "✗ $f: tipo '$type' desconocido ($DIAGRAM_TYPES)"; failed=$((failed + 1)); continue ;;
+    esac
+    out="$MAPS_DIR/$name.html"
+    if ! declared="$(meta_field "$f" output)"; then
+      say "✗ $f: no es JSON válido"; failed=$((failed + 1)); continue
+    fi
+    if [ "$declared" != "$out" ]; then
+      say "✗ $f: \"meta.output\" debe ser \"$out\" (ahora: \"${declared:-falta}\")"
+      failed=$((failed + 1)); continue
+    fi
+    quality="$(meta_field "$f" quality_profile)"
+    case "${quality:=showcase}" in
+      showcase|standard) ;;
+      *) say "✗ $f: \"meta.quality_profile\" debe ser showcase o standard (ahora: \"$quality\")"
+         failed=$((failed + 1)); continue ;;
+    esac
+    # La evidencia del navegador queda ligada a los bytes de cada HTML: cada
+    # ejecución usa una carpeta nueva para no chocar con la anterior.
+    evid="$EVIDENCE_DIR/$name/$(date +%Y%m%d-%H%M%S)-$$"
+    mkdir -p "$evid"
+    say "→ $name ($type)"
+    if node "$ARCHIFY" finalize "$type" "$f" "$out" --repo-root . --quality "$quality" --json \
+      --out-dir "$evid" >"$MAPS_DIR/.last-render.log" 2>&1; then
+      rendered=$((rendered + 1))
+      for old in "$EVIDENCE_DIR/$name"/*; do
+        [ "$old" = "$evid" ] || rm -rf "$old"
+      done
+    else
+      say "✗ $name: archify rechazó el diagrama. Diagnóstico: $evid/$name.finalize-summary.json (salida en $MAPS_DIR/.last-render.log). Corrige el JSON y repite"
+      failed=$((failed + 1))
+    fi
+  done
+
+  [ "$rendered" -gt 0 ] || [ "$failed" -gt 0 ] || die "no existe la fuente '$only' en $SRC_DIR"
+  write_index
+  [ "$failed" -eq 0 ] || die "$failed diagrama(s) con errores"
+  [ -n "$only" ] || write_state
+  rm -f "$MAPS_DIR/.last-render.log"
+  say "OK $rendered diagrama(s) en $MAPS_DIR/ (índice: $MAPS_DIR/README.md)"
+}
+
+analysis_language() {
+  if [ -n "${MAPS_ANALYSIS_LANGUAGE:-}" ]; then
+    echo "$MAPS_ANALYSIS_LANGUAGE"
+    return
+  fi
+  bash scripts/detect-stack --tags 2>/dev/null | awk '
+    $0 == "typescript" || $0 == "javascript" { print "ts"; exit }
+    $0 == "python" { print "py"; exit }
+    $0 == "java" || $0 == "kotlin" { print "java"; exit }
+    $0 == "go" { print "go"; exit }
+    $0 == "rust" { print "rust"; exit }
+  '
+}
+
+# Configuración efectiva del análisis. En archify una lista "exclude" sustituye
+# a la de sus valores por defecto (no se suma), así que se parte de la suya
+# (o de la de MAPS_ANALYSIS_CONFIG) y se añaden las carpetas del harness: sin
+# ellas se analizaría el propio código de archify en .claude/skills/
+# (comprobado: 312 archivos y 797 hallazgos en un proyecto de 3 archivos).
+write_analysis_config() {
+  node -e '
+const fs = require("fs");
+const [defaultsPath, userPath, out] = process.argv.slice(1);
+const read = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
+let base = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/target/**/*.java", "**/coverage/**",
+  "**/*.d.ts", "**/venv/**", "**/venv-*/**", "**/.venv/**", "**/site-packages/**", "**/__pycache__/**",
+  "**/.pytest_cache/**", "**/.git/**", "**/_archive/**"];
+try { const d = read(defaultsPath); if (Array.isArray(d.exclude)) base = d.exclude; } catch (e) {}
+let config = {};
+if (userPath) {
+  try { config = read(userPath); } catch (e) { console.error(`MAPS_ANALYSIS_CONFIG: ${userPath}: ${e.message}`); process.exit(1); }
+  if (Array.isArray(config.exclude)) base = config.exclude;
+}
+const harness = ["**/.claude/**", "**/graphify-out/**", "**/.archify/**", "docs/maps/**"];
+config.exclude = [...new Set([...base, ...harness])];
+fs.writeFileSync(out, JSON.stringify(config, null, 2) + "\n");
+' "${ARCHIFY%/bin/*}/modules/code-analysis/config/defaults.json" "${MAPS_ANALYSIS_CONFIG:-}" "$ANALYSIS_CONFIG"
+}
+
+cmd_analysis() {
+  local lang
+  have_archify || die "archify no está instalado en ${ARCHIFY%/bin/*} (o falta node)" 3
+  lang="$(analysis_language)"
+  [ -n "$lang" ] || die "no se pudo deducir el lenguaje; define MAPS_ANALYSIS_LANGUAGE en init.config.sh (ts|py|java|go|rust|c|cpp)"
+  mkdir -p "$ANALYSIS_DIR"
+  write_analysis_config || die "no se pudo preparar la configuración del análisis"
+  say "→ Análisis de código ($lang)"
+  node "$ARCHIFY" code-analysis prepare . --out "$ANALYSIS_DIR" --config "$ANALYSIS_CONFIG" \
+    --language "$lang" --locale en >"$ANALYSIS_DIR.log" 2>&1 ||
+    die "falló el análisis de código (detalle en $ANALYSIS_DIR.log)"
+  say "OK análisis local (no se versiona): $ANALYSIS_DIR/analysis/repo.analysis.html"
+  say "   Ábrelo en el navegador. Resumen y hallazgos principales: $ANALYSIS_DIR.log"
+}
+
+cmd_doctor() {
+  local browser
+  if have_graphify; then
+    say "OK graphify: $(graphify --version 2>/dev/null || echo 'versión desconocida')"
+  else
+    say "-- graphify no instalado (opcional): uv tool install graphifyy"
+  fi
+  if command -v node >/dev/null 2>&1; then
+    say "OK node: $(node --version)"
+  else
+    say "-- node no instalado (archify necesita Node.js 18+)"
+  fi
+  if [ -f "$ARCHIFY" ]; then
+    say "OK archify en ${ARCHIFY%/bin/*}"
+    if browser="$(find_browser)"; then
+      say "OK navegador para verificar diagramas: $browser"
+    else
+      say "-- sin Chrome ni Chromium: archify no podrá verificar diagramas (o define ARCHIFY_CHROME)"
+    fi
+  else
+    say "-- archify no instalado (opcional): ver skill docs-project-maps"
+  fi
+}
+
+[ $# -ge 1 ] || { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+command="$1"
+shift
+case "$command" in
+  status) cmd_status ;;
+  graph) cmd_graph ;;
+  render) cmd_render "$@" ;;
+  analysis) cmd_analysis ;;
+  doctor) cmd_doctor ;;
+  -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "comando desconocido: $command" 2 ;;
+esac

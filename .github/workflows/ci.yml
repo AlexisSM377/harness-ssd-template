@@ -32,7 +32,7 @@ jobs:
 
       - name: Check Bash syntax
         shell: bash
-        run: bash -n apply-template.sh template/*.sh template/scripts/* tests/*.sh
+        run: bash -n apply-template.sh template/*.sh template/scripts/* template/.claude/hooks/* tests/*.sh
 
       - name: Run regression tests
         shell: bash
@@ -61,4 +61,4 @@ jobs:
 
       - name: Lint maintained shell scripts
         shell: bash
-        run: shellcheck --severity=warning apply-template.sh template/scripts/* tests/*.sh
+        run: shellcheck --severity=warning apply-template.sh template/init.sh template/scripts/* template/.claude/hooks/* tests/*.sh

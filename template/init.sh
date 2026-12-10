@@ -99,6 +99,12 @@ echo "→ Verificando coherencia del harness..."
 [ -f init.config.sh ]        || fail "init.config.sh no encontrado"
 [ -f scripts/feature-list-query ] || fail "scripts/feature-list-query no encontrado"
 [ -f scripts/validate-feature-gates ] || fail "scripts/validate-feature-gates no encontrado"
+[ -f scripts/detect-stack ]  || fail "scripts/detect-stack no encontrado"
+[ -f scripts/audit-deps ]    || fail "scripts/audit-deps no encontrado"
+[ -f scripts/skills-lock ]   || fail "scripts/skills-lock no encontrado"
+[ -f scripts/project-maps ]  || fail "scripts/project-maps no encontrado"
+[ -f scripts/stack-check ]   || fail "scripts/stack-check no encontrado"
+[ -f .claude/hooks/guard ]   || fail ".claude/hooks/guard no encontrado (guardián de secretos y skills; ver README §Permisos)"
 [ -f progress/current.md ]   || fail "progress/current.md no encontrado"
 [ -d specs ]                 || fail "specs/ no encontrado"
 [ -d specs/_template ]       || fail "specs/_template/ no encontrado"
@@ -111,11 +117,31 @@ echo "→ Verificando coherencia del harness..."
 [ -f docs/verification.md ]  || fail "docs/verification.md no encontrado"
 [ -f docs/specs.md ]         || fail "docs/specs.md no encontrado"
 [ -f docs/obsidian.md ]      || fail "docs/obsidian.md no encontrado"
+[ -f docs/security.md ]      || fail "docs/security.md no encontrado"
+[ -f docs/stack.md ]         || fail "docs/stack.md no encontrado"
 
 for agent in leader spec_author explorer implementer reviewer; do
   [ -f ".claude/agents/${agent}.md" ] || fail ".claude/agents/${agent}.md no encontrado"
 done
 ok "Archivos del harness presentes"
+
+# Ningún secreto versionado: un .env o una clave en git es una fuga, aunque
+# después se borre del árbol de trabajo (queda en el historial).
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  # Plantillas sin valores (.env.example, .sample, .template, .dist, .defaults)
+  # y claves públicas (*.pub) no son secretos. SECRETS_ALLOW (init.config.sh)
+  # admite rutas concretas por convención del framework, p. ej. el .env de Symfony.
+  TRACKED_SECRETS=$(git ls-files -- '.env' '.env.*' '*/.env' '*/.env.*' '*.pem' '*.key' '*.p12' '*.pfx' 'id_rsa*' 'id_ed25519*' |
+    grep -Ev '\.env\.(example|sample|template|dist|defaults)$|\.pub$' |
+    grep -vxF -f <(printf '%s\n' "${SECRETS_ALLOW:-}" | tr ' ' '\n') || true)
+  if [ -n "$TRACKED_SECRETS" ]; then
+    fail "Secretos versionados en git: $(echo "$TRACKED_SECRETS" | tr '\n' ' ')— quítalos con 'git rm --cached', ROTA las credenciales (siguen en el historial) y confirma que .gitignore los cubre"
+  fi
+  if [ -f .env ] && ! git check-ignore -q .env; then
+    fail ".env existe pero .gitignore no lo ignora. Añade '.env' a .gitignore antes de continuar"
+  fi
+  ok "Sin secretos versionados"
+fi
 
 # Validar schema y seleccionar automáticamente node o python3 como runtime JSON
 FEATURE_QUERY=(bash scripts/feature-list-query)
@@ -144,7 +170,7 @@ while IFS='|' read -r name status; do
 done < <("${FEATURE_QUERY[@]}" active)
 
 # Verificar que STATUS.md refleja el conteo real de feature_list.json
-DONE_COUNT=$("${FEATURE_QUERY[@]}" count done)
+DONE_COUNT=$("${FEATURE_QUERY[@]}" count "done")
 TOTAL=$("${FEATURE_QUERY[@]}" count all)
 DECLARED_COUNTS=$(sed -n 's/.*Features completadas\*\*:[[:space:]]*\([0-9][0-9]*\)\/\([0-9][0-9]*\).*/\1\/\2/p' STATUS.md)
 
@@ -163,6 +189,155 @@ elif [ "$STATUS_SYNC" = "NO_MATCH" ]; then
 else
   fail "STATUS.md desactualizado (${STATUS_SYNC#MISMATCH:})"
 fi
+
+# Actualizaciones del harness pendientes de resolver (apply-template.sh --upgrade)
+PENDING_UPGRADES=$(find . -name node_modules -prune -o -name .git -prune -o -name '*.harness-new' -print | sed 's|^\./||')
+if [ -n "$PENDING_UPGRADES" ]; then
+  warn "Conflictos de actualización del harness sin resolver: $(echo "$PENDING_UPGRADES" | tr '\n' ' ')"
+fi
+
+# Riesgos de seguridad aceptados con fecha de revisión vencida
+TODAY=$(date +%Y-%m-%d)
+EXPIRED_RISKS=$(grep -oE 'revisar:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}' docs/security.md |
+  sed -E 's/revisar:[[:space:]]*//' | awk -v today="$TODAY" '$0 < today' | wc -l | tr -d ' ')
+if [ "$EXPIRED_RISKS" -gt 0 ]; then
+  if [ "$harness_only" = true ]; then
+    warn "${EXPIRED_RISKS} riesgo(s) aceptado(s) con revisión vencida en docs/security.md"
+  else
+    fail "${EXPIRED_RISKS} riesgo(s) aceptado(s) con revisión vencida en docs/security.md. Revísalos (renovar con nueva fecha, parchear o quitar) antes de entregar"
+  fi
+else
+  ok "Sin riesgos aceptados vencidos"
+fi
+
+# Toda skill instalada está registrada y las de terceros no cambiaron desde su revisión
+bash scripts/skills-lock verify ||
+  fail "Skills sin registrar o modificadas desde su revisión (ver .claude/skills/skills.lock)"
+
+# Sandbox de Claude Code: settings.json lo activa, pero sin sus requisitos
+# Claude Code arranca igual, sin aislamiento y sin avisar. Aquí se avisa.
+if [ -z "${CI:-}" ] && grep -q '"sandbox"' .claude/settings.json 2>/dev/null &&
+  grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' .claude/settings.json; then
+  case "$(uname -s)" in
+    Linux)
+      SANDBOX_MISSING=""
+      command -v bwrap >/dev/null 2>&1 || SANDBOX_MISSING="$SANDBOX_MISSING bubblewrap"
+      command -v socat >/dev/null 2>&1 || SANDBOX_MISSING="$SANDBOX_MISSING socat"
+      if [ -n "$SANDBOX_MISSING" ]; then
+        warn "Sandbox de Claude Code inactivo: falta${SANDBOX_MISSING}. Instálalo (p. ej. sudo apt install${SANDBOX_MISSING}) y comprueba con /sandbox en Claude Code"
+      else
+        ok "Sandbox de Claude Code: bubblewrap y socat disponibles"
+      fi
+      ;;
+    Darwin) ok "Sandbox de Claude Code: Seatbelt (incluido en macOS)" ;;
+    MINGW*|MSYS*|CYGWIN*) warn "Windows nativo: Claude Code no aplica el sandbox. Usa WSL2 para tener aislamiento" ;;
+  esac
+fi
+
+# Estado de la decisión de stack (docs/stack.md), usado abajo
+STACK_DECISION=$(awk '
+  NR == 1 && $0 == "---" { fm = 1; next }
+  fm && $0 == "---" { exit }
+  fm && /^status:[[:space:]]*/ { sub(/^status:[[:space:]]*/, ""); sub(/[[:space:]]*#.*/, ""); print; exit }
+' docs/stack.md)
+STACK_EXEMPT=$(awk '
+  NR == 1 && $0 == "---" { fm = 1; next }
+  fm && $0 == "---" { exit }
+  fm && /^exenta:[[:space:]]*/ { sub(/^exenta:[[:space:]]*/, ""); sub(/[[:space:]]*#.*/, ""); print; exit }
+' docs/stack.md)
+DECISION_FP=$(awk '
+  NR == 1 && $0 == "---" { fm = 1; next }
+  fm && $0 == "---" { exit }
+  fm && /^fingerprint:[[:space:]]*/ { sub(/^fingerprint:[[:space:]]*/, ""); sub(/[[:space:]]*#.*/, ""); print; exit }
+' docs/stack.md)
+# Verificar que el perfil de skills corresponde al stack actual (solo avisa:
+# las skills ayudan al agente, pero su ausencia no invalida el proyecto)
+STACK_PROFILE=".claude/stack-profile.md"
+STACK_FP=$(bash scripts/detect-stack --fingerprint 2>/dev/null || echo "error")
+
+if [ "$STACK_FP" = "error" ]; then
+  warn "No se pudo detectar el stack con scripts/detect-stack"
+elif [ ! -f "$STACK_PROFILE" ]; then
+  if [ "$STACK_FP" = "none" ]; then
+    ok "Sin manifiestos de stack todavía (perfil de skills no requerido)"
+  else
+    warn "Stack sin perfil de skills ($(bash scripts/detect-stack --summary)). Ejecuta la skill harness-stack-skills"
+  fi
+else
+  PROFILE_FP=$(sed -n 's/^fingerprint:[[:space:]]*\([A-Za-z0-9]*\).*/\1/p' "$STACK_PROFILE" | head -n 1)
+  PROFILE_STATUS=$(sed -n 's/^status:[[:space:]]*\([a-z]*\).*/\1/p' "$STACK_PROFILE" | head -n 1)
+  PROFILE_MODE=$(sed -n 's/^mode:[[:space:]]*\([a-z]*\).*/\1/p' "$STACK_PROFILE" | head -n 1)
+  if [ "$STACK_DECISION" = "migrating" ] && [ "$PROFILE_MODE" = "migration" ]; then
+    # Durante la migración el stack cambia en cada fase; el perfil cubre el destino
+    if [ "$PROFILE_STATUS" = "proposed" ]; then
+      warn "Propuesta de skills para la migración esperando aprobación humana en ${STACK_PROFILE}"
+    else
+      ok "Perfil de skills en modo migración (se revisa al cerrar migracion-limpieza)"
+    fi
+  elif [ "$STACK_DECISION" = "migrating" ]; then
+    warn "Migración aprobada sin skills para el stack destino. Ejecuta la skill harness-stack-skills (modo migración)"
+  elif [ "$PROFILE_FP" != "$STACK_FP" ]; then
+    warn "El stack cambió desde el último perfil de skills. Ejecuta la skill harness-stack-skills"
+  elif [ "$PROFILE_STATUS" = "proposed" ]; then
+    warn "Propuesta de skills esperando aprobación humana en ${STACK_PROFILE}"
+  else
+    ok "Perfil de skills al día con el stack"
+  fi
+fi
+
+# Decisión de stack (docs/stack.md): gate antes de implementar
+case "$STACK_DECISION" in
+  approved|kept|migrating)
+    grep -Eq '^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Aprobado por humano[[:space:]]+\(fecha:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}\)' docs/stack.md ||
+      fail "docs/stack.md tiene status: ${STACK_DECISION} pero falta la aprobación humana marcada con fecha AAAA-MM-DD"
+    if [ "$STACK_DECISION" = "migrating" ]; then
+      # El stack cambia en cada fase: no se compara la huella hasta terminar
+      ok "Migración de stack en curso (docs/stack.md §6). Al cerrar migracion-limpieza, harness-stack-advisor la da por terminada"
+    elif [ "$STACK_FP" != "error" ] && [ -n "$DECISION_FP" ] && [ "$DECISION_FP" != "$STACK_FP" ]; then
+      warn "El stack instalado cambió desde la decisión de docs/stack.md. Revísalo con la skill harness-stack-advisor"
+    else
+      ok "Stack decidido (docs/stack.md: ${STACK_DECISION})"
+    fi
+    ;;
+  proposed)
+    warn "Propuesta de stack esperando aprobación humana en docs/stack.md"
+    ;;
+  pending|"")
+    if [ "$STACK_FP" = "none" ]; then
+      warn "Sin stack decidido. Si partes de una idea, pide al leader la skill harness-stack-advisor"
+    else
+      warn "Stack sin diagnosticar: ejecuta la skill harness-stack-advisor, o marca status: kept con aprobación para conservarlo tal cual"
+    fi
+    ;;
+  *)
+    fail "docs/stack.md: status '${STACK_DECISION}' desconocido (pending | proposed | approved | kept | migrating)"
+    ;;
+esac
+if [ "$IN_PROGRESS" != "0" ] && [ "$STACK_DECISION" != "approved" ] && [ "$STACK_DECISION" != "kept" ] &&
+  [ "$STACK_DECISION" != "migrating" ]; then
+  CURRENT_FEATURE=$("${FEATURE_QUERY[@]}" first in_progress name)
+  if [ -n "$STACK_EXEMPT" ] && [ "$STACK_EXEMPT" = "$CURRENT_FEATURE" ]; then
+    warn "La feature '${CURRENT_FEATURE}' empezó antes del gate de stack (exenta). Decide el stack con harness-stack-advisor antes de la siguiente"
+  else
+    fail "Hay una feature in_progress sin decisión de stack aprobada. Resuelve docs/stack.md (harness-stack-advisor) antes de implementar"
+  fi
+fi
+
+# Higiene del stack: pnpm en JS/TS, lockfile único, versiones fijadas (solo avisa)
+while IFS= read -r line; do
+  case "$line" in
+    "OK "*) ok "Stack: ${line#OK }" ;;
+    "AVISO "*) warn "Stack: ${line#AVISO }" ;;
+  esac
+done < <(bash scripts/stack-check 2>/dev/null || true)
+
+# Mapas del proyecto: grafo para la IA y diagramas para personas (solo avisa)
+while IFS= read -r line; do
+  case "$line" in
+    "OK "*) ok "Mapas: ${line#OK }" ;;
+    "AVISO "*) warn "Mapas: ${line#AVISO }" ;;
+  esac
+done < <(bash scripts/project-maps status 2>/dev/null || true)
 
 if [ "$harness_only" = true ]; then
   ok "Estado del harness verificado (${DONE_COUNT}/${TOTAL} features completadas)."
@@ -207,6 +382,18 @@ if [ -n "$TYPECHECK_CMD" ]; then
   ok "Typecheck sin errores"
 else
   warn "TYPECHECK_CMD vacío en init.config.sh — se salta typecheck"
+fi
+
+if [ -n "${AUDIT_CMD:-}" ]; then
+  echo ""
+  echo "→ Auditoría de dependencias..."
+  # init.config.sh se carga sin exportar: el auditor es otro proceso
+  [ -z "${AUDIT_LEVEL:-}" ] || export AUDIT_LEVEL
+  (eval "$AUDIT_CMD") 2>&1 ||
+    fail "Vulnerabilidades en dependencias sin aceptar. Usa la skill security-vuln-patch para triarlas y parchearlas"
+  ok "Sin vulnerabilidades sobre el umbral (o solo riesgos aceptados y vigentes)"
+else
+  warn "AUDIT_CMD vacío en init.config.sh — se salta auditoría de dependencias"
 fi
 
 # ── 7. RESUMEN ───────────────────────────────

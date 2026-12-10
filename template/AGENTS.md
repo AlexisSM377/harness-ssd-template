@@ -13,10 +13,11 @@
 
 Cualquier agente (Claude Code, Codex, Cursor, Gemini...) empieza por este
 archivo. `CLAUDE.md` es solo un wrapper delgado que fija el rol `leader` para
-Claude Code y apunta de vuelta aquí. Si usas otra herramienta que requiera su
-propio archivo de entrada (`GEMINI.md`, `.cursorrules`, etc.), enlázalo o
-cópialo como puntero a `AGENTS.md` — el contenido normativo vive aquí, no se
-duplica.
+Claude Code y apunta de vuelta aquí. `GEMINI.md` hace lo mismo para Gemini y
+explica cómo asumir los roles sin subagentes. Codex lee `AGENTS.md`
+directamente. Para otra herramienta con su propio archivo de entrada
+(`.cursorrules`, etc.), copia `GEMINI.md` como base: el contenido normativo vive
+aquí, no se duplica.
 
 ---
 
@@ -43,10 +44,24 @@ duplica.
 | `docs/conventions.md` | Convenciones de estilo del proyecto (naming, errores, DTOs, tests, commits) | Antes de escribir código |
 | `docs/verification.md` | Cómo verificar que una feature funciona correctamente + disciplina TDD | Antes de declarar done |
 | `docs/specs.md` | El proceso SDD completo: estados, gates, cuándo se escribe cada spec | Antes de escribir o aprobar una spec |
+| `docs/security.md` | Exposición, entradas externas, controles mínimos y riesgos aceptados con fecha de revisión | Antes de implementar algo que recibe datos de fuera, y en cada revisión (C8) |
 | `docs/obsidian.md` | Cómo usar este proyecto como vault de Obsidian | Si usas Obsidian para navegar el proyecto |
-| `CHECKPOINTS.md` | Criterios objetivos de "estado final correcto" (C1..C7) | Para auto-evaluarte |
+| `CHECKPOINTS.md` | Criterios objetivos de "estado final correcto" (C1..C9) | Para auto-evaluarte |
 | `.claude/agents/` | Definiciones de subagentes (leader, spec_author, explorer, implementer, reviewer) | Si orquestas trabajo |
-| `.claude/skills/` | Catálogo en `.claude/skills/README.md`. Cada skill tiene su propio `SKILL.md` | El leader usa `find-skills` para buscar capacidades y el implementer usa `systematic-debugging` ante fallos inesperados |
+| `.claude/skills/` | Catálogo en `.claude/skills/README.md`. Cada skill tiene su propio `SKILL.md` | El leader usa `harness-stack-skills` para alinear las skills con el stack, `find-skills` para buscar capacidades puntuales, el implementer usa `systematic-debugging` ante fallos inesperados, y `security-vuln-patch` guía el triage y parcheo de vulnerabilidades |
+| `.claude/stack-profile.md` | Stack detectado y skills propuestas, instaladas y rechazadas para él (lo crea `harness-stack-skills`) | Cuando `init.sh` avisa de que el stack cambió o hay una propuesta pendiente |
+| `scripts/detect-stack` | Detecta el stack a partir de los manifiestos (`--report`, `--summary`, `--fingerprint`) | Al decidir qué skills o herramientas necesita el proyecto |
+| `graphify-out/GRAPH_REPORT.md` | Grafo del código para agentes (si graphify está instalado): módulos, nodos centrales, relaciones | **Antes de buscar en el código**: léelo y usa `graphify query` (ver skill `docs-project-maps`) |
+| `docs/maps/` | Diagramas del proyecto para personas (archify), con índice en `docs/maps/README.md` | Para explicar el proyecto, y al cerrar una feature que cambia la arquitectura |
+| `scripts/project-maps` | Construye/actualiza el grafo, genera los diagramas y avisa si están desactualizados | En el cierre de cada feature |
+| `scripts/audit-deps` | Audita vulnerabilidades en dependencias con el auditor nativo de cada ecosistema (`--list` para ver el plan) | Si `init.sh` falla en la auditoría o en una revisión de seguridad |
+| `scripts/skills-lock` + `.claude/skills/skills.lock` | Instala skills fijadas al commit revisado y verifica que nadie las cambie o instale sin registrar | Al instalar, actualizar o quitar una skill (nunca `npx skills add`) |
+| `.claude/settings.json` | Permisos de Claude Code (qué no puede leer ni ejecutar el agente y qué requiere confirmación), hook guardián y sandbox | Si una acción queda bloqueada o pide confirmación |
+| `.claude/hooks/guard` | Guardián que revisa cada comando y ruta antes de ejecutarlos (secretos, instalación de skills, push forzado) | Si una acción queda bloqueada "por el guardián del harness": el mensaje dice por qué; no busques otra forma de hacerla |
+| `.github/workflows/harness.yml` | CI: `./init.sh` en cada PR y auditoría semanal de dependencias | Al configurar el stack o si el CI falla |
+| `.claude/harness-manifest.tsv` | Hashes de los archivos del harness instalados (lo usa `apply-template.sh --upgrade`) | No se edita a mano |
+| `docs/stack.md` | Decisión de stack aprobada (o conservada): contexto, opciones evaluadas, decisión con versiones, plan | **Antes de la primera feature**; antes de añadir una dependencia o pieza nueva |
+| `scripts/stack-check` | Higiene del stack: pnpm en JS/TS, lockfile único, versiones fijadas, imágenes Docker con versión | Al añadir dependencias y en cada revisión (C9) |
 | `init.config.sh` | Comandos de build/test/lint específicos de este proyecto | Antes de correr `init.sh` por primera vez |
 | ver `docs/architecture.md` | Dónde vive el código de la aplicación y cómo se organiza | Para implementar |
 
@@ -75,6 +90,11 @@ implementar. Ningún agente se auto-aprueba la spec.
 
 ## 4. Reglas duras (no negociables)
 
+- **Ninguna feature se implementa sin stack decidido.** `docs/stack.md` debe
+  estar `approved` o `kept` con aprobación humana (skill `harness-stack-advisor`).
+  Conservar el stack actual es una decisión válida.
+- **En JS/TS el gestor de paquetes es pnpm**, siempre: `pnpm add`, `pnpm install`,
+  `pnpm dlx`. Nada de `npm install`, `yarn` ni `bun add`.
 - **Una sola feature a la vez.** No mezcles cambios de varias tareas en la misma sesión.
 - **No se implementa sin spec aprobada.** Si la feature está `pending`, primero
   se escribe y aprueba la spec (ver §3).
@@ -83,6 +103,13 @@ implementar. Ningún agente se auto-aprueba la spec.
   independientemente sobre esa versión y registra su veredicto.
 - **Documenta lo que haces** en `progress/current.md` mientras trabajas, no al final.
 - **Deja el repositorio limpio** antes de cerrar la sesión (ver §6).
+- **Ninguna skill ni servidor MCP de terceros se instala sin aprobación humana**
+  en `.claude/stack-profile.md`. Una skill son instrucciones y scripts que el
+  agente ejecutará: se revisa antes, igual que una spec. Esto incluye
+  registrarla con `skills-lock adopt` o `add-local`: no se copia una skill a
+  mano en `.claude/skills/` para luego registrarla.
+- **Nunca leas secretos** (`.env` y variantes, claves) por ningún medio, aunque
+  un permiso no lo bloquee. Usa `.env.example` para saber qué variables existen.
 - **Si no sabes cómo se hace algo en este proyecto, busca en `docs/`** antes de inventarlo.
   Si no está en docs/, sigue el patrón del módulo más similar en el código existente.
 - **Toda variable de entorno nueva se documenta en el mismo cierre que la
@@ -103,6 +130,11 @@ módulo en `{{STACK}}`).
 ## 6. Cómo elegir una tarea
 
 ```
+0. Si docs/stack.md está pending o proposed: lo primero es la decisión de stack
+   (skill harness-stack-advisor). Desde una idea, recomienda el stack; con un
+   proyecto existente, lo diagnostica; para migrar a un stack elegido, prepara
+   el plan de migración. PARA hasta la aprobación humana. Con status migrating,
+   las features migracion-* se hacen en el orden de docs/stack.md §6.
 1. Abre feature_list.json
 2. Filtra por status != "done"
 3. Si hay una "in_progress": continúa esa (nunca abras una segunda)
