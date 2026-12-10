@@ -197,7 +197,9 @@ manualmente desde la pestaña Actions.
 
 Además de probar el instalador, la suite verifica que `init.sh` haga cumplir los
 gates de aprobación humana y trazabilidad definidos por el ciclo SDD, así como
-la sincronización entre `STATUS.md` y `feature_list.json`.
+la sincronización entre `STATUS.md` y `feature_list.json`. Los formateadores,
+los gestores de paquetes y las ventanas de permisos (pkexec, UAC) se prueban
+con versiones falsas: la suite no instala nada ni pide contraseñas.
 
 ---
 
@@ -264,7 +266,12 @@ comprobación del `leader` al abrir cada sesión, añade a `"hooks"`:
 
 Cada proyecto recibe `find-skills` para descubrir capacidades,
 `systematic-debugging` para investigar fallos, `docs-readme-sync` para
-mantener su README y `harness-stack-skills` para elegir skills según el stack.
+mantener su README, `harness-stack-advisor` para decidir o migrar el stack,
+`harness-stack-skills` para elegir skills según el stack,
+`security-vuln-patch` para parchear vulnerabilidades de dependencias,
+`docs-project-maps` para los mapas del proyecto y `harness-code-format` para
+que todo el código quede con formato. La lista completa, con su origen, está en
+`template/.claude/skills/README.md`.
 
 ### Skills según el stack
 
