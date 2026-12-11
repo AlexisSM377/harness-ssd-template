@@ -206,6 +206,18 @@ hook "$APP/src/hook.ts" || fail "el hook no debe fallar"
 assert_contains "$APP/src/hook.ts" 'BIEN'
 [ ! -s "$OUTPUT_FILE" ] || fail "un archivo formateado sin problemas no debe generar avisos"
 
+# La misma ruta escrita de otra forma sigue siendo del proyecto: // (el TMPDIR
+# de macOS termina en /) y una carpeta enlazada.
+printf 'const h = MAL;\n' >"$APP/src/hook-barras.ts"
+hook "${APP%/*}//${APP##*/}/src//hook-barras.ts" || fail "el hook no debe fallar con //"
+assert_contains "$APP/src/hook-barras.ts" 'BIEN'
+[ ! -s "$OUTPUT_FILE" ] || fail "una ruta con // no debe generar avisos"
+ln -s "$APP" "$TMP_DIR/app-enlace"
+printf 'const h = MAL;\n' >"$APP/src/hook-enlace.ts"
+hook "$TMP_DIR/app-enlace/src/hook-enlace.ts" || fail "el hook no debe fallar con un enlace"
+assert_contains "$APP/src/hook-enlace.ts" 'BIEN'
+rm -f "$TMP_DIR/app-enlace" "$APP/src/hook-barras.ts" "$APP/src/hook-enlace.ts"
+
 printf 'const h = ROTO;\n' >"$APP/src/hook-roto.ts"
 hook "$APP/src/hook-roto.ts" || fail "el hook no debe fallar con un error de sintaxis"
 assert_contains "$OUTPUT_FILE" '"hookEventName":"PostToolUse"'

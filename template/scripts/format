@@ -208,13 +208,22 @@ is_excluded() {
 
 # REL = ruta relativa a la raíz (vacía si queda fuera del proyecto).
 # La raíz puede llegar por un enlace simbólico (/tmp y /private/tmp en macOS).
+# Una ruta absoluta escrita de otra forma (// como en el TMPDIR de macOS, una
+# carpeta enlazada, ..) se compara por la carpeta física del archivo.
 PHYSICAL_ROOT="$(pwd -P)"
 set_relative() {
+  local dir
   REL="$1"
   case "$REL" in
     "$ROOT"/*) REL="${REL#"$ROOT"/}" ;;
     "$PHYSICAL_ROOT"/*) REL="${REL#"$PHYSICAL_ROOT"/}" ;;
-    /*) REL=""; return 0 ;;
+    /*)
+      dir="$(cd "${REL%/*}/" 2>/dev/null && pwd -P)" || { REL=""; return 0; }
+      case "$dir/" in
+        "$PHYSICAL_ROOT"/*) REL="${dir#"$PHYSICAL_ROOT"}/${REL##*/}"; REL="${REL#/}" ;;
+        *) REL=""; return 0 ;;
+      esac
+      ;;
   esac
   while [ "${REL#./}" != "$REL" ]; do REL="${REL#./}"; done
 }
