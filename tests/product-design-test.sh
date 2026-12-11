@@ -373,7 +373,7 @@ SOURCES="$TEMPLATE/.claude/skills/harness-stack-skills/sources.md"
 awk '/^### Propuestas posibles/ { on = 1; next } /^### / { on = 0 } on && /^\| [A-ZÁÉÍÓÚa-z]/ && !/^\| Oficio/' "$SOURCES" >"$TMP_DIR/candidates"
 [ "$(wc -l <"$TMP_DIR/candidates" | tr -d ' ')" -ge 8 ] || fail "sources.md debía listar al menos 8 candidatas por oficio"
 while IFS= read -r row; do
-  printf '%s\n' "$row" | grep -Eq '`[0-9a-f]{40}`' || fail "candidata sin revisión fijada: $row"
+  grep -Eq '`[0-9a-f]{40}`' <<<"$row" || fail "candidata sin revisión fijada: $row"
 done <"$TMP_DIR/candidates"
 
 printf 'PASS: roles del proyecto, producto y dirección visual en init.sh, --upgrade, C11 y skills por oficio verificados\n'
