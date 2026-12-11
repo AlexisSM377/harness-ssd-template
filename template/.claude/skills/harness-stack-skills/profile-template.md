@@ -35,6 +35,21 @@ Solo se proponen las de 60 o más.
 
 Instalación (fijada al commit revisado): `bash scripts/skills-lock install <nombre> https://github.com/owner/repo <sha-40> <ruta>`
 
+## Skills por oficio
+
+Según `bash scripts/detect-stack --roles` (frontend, mobile, backend, data) y
+`docs/product.md` §8. Frontend y backend juntos = fullstack: aplican los dos.
+
+Roles detectados: `frontend: nextjs, tailwind` · `data: prisma`
+
+| Aprobar | Oficio | Skill | Fuente · revisión · licencia | Puntuación | Señales | Temporal | Por qué | Revisión de seguridad |
+|---|---|---|---|---|---|---|---|---|
+| [ ] | diseño visual (construir) | `owner/repo@skill` | … | … | … | no | … | … |
+| [ ] | diseño visual (revisar) | … | … | … | … | no | … | … |
+| [ ] | frontend | … | … | … | … | no | … | … |
+| [ ] | backend y API | … | … | … | … | no | … | … |
+| [ ] | base de datos | … | … | … | … | no | … | … |
+
 ## Skills por necesidad transversal
 
 | Aprobar | Necesidad | Skill | Fuente · revisión · licencia | Puntuación | Señales | Temporal | Por qué | Revisión de seguridad |

@@ -40,17 +40,19 @@ aquí, no se duplica.
 | `specs/<feature>/` | Spec SDD de una feature: requirements, design, tasks, traceability | Antes de implementar esa feature |
 | `progress/current.md` | Estado de la sesión actual | Siempre, al empezar |
 | `progress/history.md` | Bitácora append-only de sesiones anteriores | Si necesitas contexto histórico |
+| `docs/product.md` | Qué hace único al producto: para quién, problema, tareas clave, vocabulario del dominio, reglas del negocio, voz y fuera de alcance (lo crea `harness-product-design`) | **Antes de escribir una spec** y al nombrar entidades, rutas y textos |
+| `docs/visual-direction.md` | Dirección visual aprobada: tokens, componentes, estados, textos, accesibilidad y patrones prohibidos | Antes de cualquier feature con interfaz, y en cada revisión (C11) |
 | `docs/architecture.md` | Arquitectura (Clean Architecture) del proyecto, qué significa "buen código" | Antes de implementar |
 | `docs/conventions.md` | Convenciones de estilo del proyecto (naming, errores, DTOs, tests, commits) | Antes de escribir código |
 | `docs/verification.md` | Cómo verificar que una feature funciona correctamente + disciplina TDD | Antes de declarar done |
 | `docs/specs.md` | El proceso SDD completo: estados, gates, cuándo se escribe cada spec | Antes de escribir o aprobar una spec |
 | `docs/security.md` | Exposición, entradas externas, controles mínimos y riesgos aceptados con fecha de revisión | Antes de implementar algo que recibe datos de fuera, y en cada revisión (C8) |
 | `docs/obsidian.md` | Cómo usar este proyecto como vault de Obsidian | Si usas Obsidian para navegar el proyecto |
-| `CHECKPOINTS.md` | Criterios objetivos de "estado final correcto" (C1..C10) | Para auto-evaluarte |
+| `CHECKPOINTS.md` | Criterios objetivos de "estado final correcto" (C1..C11) | Para auto-evaluarte |
 | `.claude/agents/` | Definiciones de subagentes (leader, spec_author, explorer, implementer, reviewer) | Si orquestas trabajo |
-| `.claude/skills/` | Catálogo en `.claude/skills/README.md`. Cada skill tiene su propio `SKILL.md` | El leader usa `harness-stack-skills` para alinear las skills con el stack, `find-skills` para buscar capacidades puntuales, el implementer usa `systematic-debugging` ante fallos inesperados, y `security-vuln-patch` guía el triage y parcheo de vulnerabilidades |
+| `.claude/skills/` | Catálogo en `.claude/skills/README.md`. Cada skill tiene su propio `SKILL.md` | El leader usa `harness-product-design` para definir el producto y la dirección visual, `harness-stack-skills` para alinear las skills con el stack y con lo que tenga el proyecto (front, back o fullstack), `find-skills` para buscar capacidades puntuales, el implementer usa `systematic-debugging` ante fallos inesperados, y `security-vuln-patch` guía el triage y parcheo de vulnerabilidades |
 | `.claude/stack-profile.md` | Stack detectado y skills propuestas, instaladas y rechazadas para él (lo crea `harness-stack-skills`) | Cuando `init.sh` avisa de que el stack cambió o hay una propuesta pendiente |
-| `scripts/detect-stack` | Detecta el stack a partir de los manifiestos (`--report`, `--summary`, `--fingerprint`) | Al decidir qué skills o herramientas necesita el proyecto |
+| `scripts/detect-stack` | Detecta el stack a partir de los manifiestos (`--report`, `--summary`, `--fingerprint`) y qué partes tiene: frontend, mobile, backend, data (`--roles`) | Al decidir qué skills o herramientas necesita el proyecto |
 | `graphify-out/GRAPH_REPORT.md` | Grafo del código para agentes (si graphify está instalado): módulos, nodos centrales, relaciones | **Antes de buscar en el código**: léelo y usa `graphify query` (ver skill `docs-project-maps`) |
 | `docs/maps/` | Diagramas del proyecto para personas (archify, y el diagrama del stack con stack-diagram), con índice en `docs/maps/README.md` | Para explicar el proyecto, y al cerrar una feature que cambia la arquitectura o el stack |
 | `scripts/project-maps` | Construye/actualiza el grafo, genera los diagramas y avisa si están desactualizados | En el cierre de cada feature |
@@ -94,6 +96,12 @@ implementar. Ningún agente se auto-aprueba la spec.
 
 ## 4. Reglas duras (no negociables)
 
+- **Ninguna spec se escribe sin producto definido.** `docs/product.md` debe
+  estar `approved` (o `skipped` si el humano decide no definirlo), y si la
+  feature tiene interfaz, `docs/visual-direction.md` también `approved` (o
+  `skipped`) (skill `harness-product-design`). Solo el humano marca la
+  casilla de aprobación, también para `skipped`. Así las features usan el vocabulario, los
+  usuarios y la identidad visual de este proyecto en vez de valores por defecto.
 - **Ninguna feature se implementa sin stack decidido.** `docs/stack.md` debe
   estar `approved` o `kept` con aprobación humana (skill `harness-stack-advisor`).
   Conservar el stack actual es una decisión válida.
@@ -142,11 +150,20 @@ módulo en `{{STACK}}`).
 ## 6. Cómo elegir una tarea
 
 ```
-0. Si docs/stack.md está pending o proposed: lo primero es la decisión de stack
-   (skill harness-stack-advisor). Desde una idea, recomienda el stack; con un
-   proyecto existente, lo diagnostica; para migrar a un stack elegido, prepara
-   el plan de migración. PARA hasta la aprobación humana. Con status migrating,
-   las features migracion-* se hacen en el orden de docs/stack.md §6.
+0. Antes de la primera spec, en este orden (cada paso PARA hasta la
+   aprobación humana):
+   a. Si docs/product.md está pending o proposed: definir el producto (skill
+      harness-product-design, Fase 1), o status: skipped si el humano lo decide.
+   b. Si docs/stack.md está pending o proposed: la decisión de stack (skill
+      harness-stack-advisor). Desde una idea, recomienda el stack; con un
+      proyecto existente, lo diagnostica; para migrar a un stack elegido,
+      prepara el plan de migración. Con status migrating, las features
+      migracion-* se hacen en el orden de docs/stack.md §6. Al aprobarse,
+      el advisor lanza harness-stack-skills (incluye skills de diseño).
+   c. Si el proyecto tiene interfaz y docs/visual-direction.md está pending
+      o proposed: la dirección visual (harness-product-design, Fase 2),
+      antes de la primera feature con interfaz. Al aprobarse, la feature
+      sistema-de-diseno va antes que las demás con interfaz.
 1. Abre feature_list.json
 2. Filtra por status != "done"
 3. Si hay una "in_progress": continúa esa (nunca abras una segunda)

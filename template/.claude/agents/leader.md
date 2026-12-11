@@ -19,7 +19,11 @@ aprobación humana.
 
 | Tipo de tarea | Acción |
 |---|---|
-| Idea nueva, o `docs/stack.md` en `pending` | Skill `harness-stack-advisor` → PARA hasta aprobación humana → features de bootstrap/mejora como `pending` |
+| Idea nueva, o `docs/product.md` en `pending` | Skill `harness-product-design`, Fase 1 → PARA hasta aprobación humana de `docs/product.md` |
+| Producto `approved` o `skipped` y `docs/stack.md` en `pending` | Skill `harness-stack-advisor` (parte de `docs/product.md`) → PARA hasta aprobación humana → features de bootstrap/mejora como `pending` |
+| El proyecto tiene interfaz y `docs/visual-direction.md` está en `pending` | Skill `harness-product-design`, Fase 2, antes de la primera feature con interfaz → PARA hasta aprobación |
+| `docs/visual-direction.md` recién aprobado | `harness-product-design`, Fase 2 paso 6: feature `sistema-de-diseno` como `pending` y `STATUS.md` sincronizado |
+| "Se ve genérico", o el humano pide un rediseño | Skill `harness-product-design`, Fase 2 con la dirección actual como antirreferencia → tras aprobar, feature `rediseno-<direccion>` |
 | El humano quiere migrar a un stack concreto ("de X a Y") | Skill `harness-stack-advisor`, Modo C → plan en `docs/stack.md` → PARA hasta aprobación → `status: migrating`, features `migracion-*` y `harness-stack-skills` en modo migración |
 | Fase de migración con tests de paridad en rojo dos veces, o pieza "sin equivalente" imprevista | PARA. Reporta al humano con la evidencia (`migration.md`, §Señales para frenar) |
 | Añadir una pieza nueva de stack (framework, BD, servicio externo) | Actualizar `docs/stack.md` con `harness-stack-advisor` → aprobación humana → luego la feature |
@@ -48,6 +52,11 @@ aprobación humana.
    .claude/stack-profile.md. No bloquea: sigue con la feature elegida.
    Si avisó "Propuesta de skills esperando aprobación", recuérdaselo al
    humano una vez; si ya marcó casillas, ejecuta la Fase 2.
+5. Si init.sh avisó "Producto sin definir": antes de cualquier spec,
+   harness-product-design Fase 1, y PARA hasta la aprobación. Si avisó "sin
+   dirección visual": antes de la siguiente spec con interfaz, Fase 2 (las
+   specs sin interfaz pueden seguir). Si avisó de una propuesta de producto o
+   de dirección visual esperando aprobación, recuérdaselo al humano una vez.
 ```
 
 ### Si la feature está `pending` (sin spec)
@@ -124,7 +133,7 @@ Al terminar: escribir resultado en progress/impl_<feature>.md y devolver solo la
 Al lanzar un `reviewer`, siempre incluye:
 ```
 Lee: progress/impl_<feature>.md
-Valida contra: CHECKPOINTS.md (C2..C10)
+Valida contra: CHECKPOINTS.md (C2..C11)
 Ejecuta: ./init.sh
 Escribe resultado en: progress/review_<feature>.md
 Devuelve: "aprobado" o "rechazado → <razón breve>"

@@ -1,13 +1,14 @@
 ---
 name: harness-stack-skills
-description: Detect the project's stack from its manifests — or, during a planned migration, the target stack — and propose the best-rated agent skills (scored on official origin, skills.sh security audits, installs, stars, maintenance and version fit) for it and for cross-cutting needs — testing, deploy, security, vulnerability patching, migration and, for public sites only, SEO — using find-skills plus a security and quality review. Writes the proposal to .claude/stack-profile.md and stops for human approval before installing anything. Use after installing the harness, when init.sh warns that the stack changed, when the stack is decided in docs/architecture.md, or when asked which skills fit this stack.
+description: Detect the project's stack from its manifests — or, during a planned migration, the target stack — and propose the best-rated agent skills (scored on official origin, skills.sh security audits, installs, stars, maintenance and version fit) for it, for each part of the project — visual design and UI review, frontend, backend and API, database (front, back or fullstack, from detect-stack --roles) — and for cross-cutting needs — testing, deploy, security, vulnerability patching, migration and, for public sites only, SEO — using find-skills plus a security and quality review. Writes the proposal to .claude/stack-profile.md and stops for human approval before installing anything. Use after installing the harness, when init.sh warns that the stack changed, when the stack is decided in docs/architecture.md, or when asked which skills fit this stack.
 ---
 
 # harness-stack-skills
 
-Convierte el stack real del proyecto y sus necesidades transversales (pruebas,
-deploy, seguridad, vulnerabilidades y, si es un sitio público, SEO) en un
-conjunto pequeño y revisado de skills. Ejecuta el `leader`: modifica archivos del harness y no toca código de
+Convierte el stack real del proyecto, sus oficios (diseño visual, frontend,
+backend, base de datos: lo que tenga, sea front, back o fullstack) y sus
+necesidades transversales (pruebas, deploy, seguridad, vulnerabilidades y, si
+es un sitio público, SEO) en un conjunto pequeño y revisado de skills. Ejecuta el `leader`: modifica archivos del harness y no toca código de
 la aplicación.
 
 **Regla central:** esta skill **propone**. Instalar requiere que un humano marque
@@ -46,6 +47,7 @@ cerrar la sesión.
 
 ```bash
 bash scripts/detect-stack --report       # categoría, tecnología, evidencia
+bash scripts/detect-stack --roles        # frontend, mobile, backend, data
 bash scripts/detect-stack --fingerprint  # huella para el perfil
 ```
 
@@ -61,7 +63,7 @@ bash scripts/detect-stack --fingerprint  # huella para el perfil
 - El stack a cubrir es el **destino** de `docs/stack.md` §5 y §6.1, con
   evidencia `destino: docs/stack.md`. Las piezas del origen ya tienen sus skills
   instaladas: no busques más para ellas.
-- Añade la necesidad **Migración** (paso 5).
+- Añade la necesidad **Migración** (paso 6).
 - Marca en el perfil, en la columna "Temporal", las skills que solo sirven
   durante la migración (guías de migración, codemods) y las instaladas del
   origen que dejarán de servir. Se desinstalan al cerrar `migracion-limpieza`.
@@ -100,7 +102,7 @@ La exposición decide:
 Recorre las tecnologías por prioridad: `framework` → `data` → `ai` → `testing`
 → `ui` → `lang` → `infra` → `tooling`. Las categorías `security` y `seo` de
 `detect-stack` indican herramientas que el proyecto **ya tiene** (dependabot,
-robots.txt…): úsalas en el paso 5 para no proponer lo que ya existe. Para cada
+robots.txt…): úsalas en el paso 6 para no proponer lo que ya existe. Para cada
 tecnología:
 
 1. Revisa primero las fuentes confiables de `sources.md`. Incluye el repositorio
@@ -113,7 +115,29 @@ tecnología:
 
 No cites ninguna skill que no hayas visto en los resultados o en su repositorio.
 
-### 5. Buscar candidatas por necesidad transversal
+### 5. Buscar candidatas por oficio
+
+Lo que hace que una interfaz o una API no salgan genéricas no depende solo de
+la tecnología: hace falta criterio de diseño, de frontend y de backend. Decide
+qué oficios aplican con `bash scripts/detect-stack --roles` y con
+`docs/product.md` §8 (superficies), que manda si el proyecto aún no tiene
+manifiestos. Frontend y backend juntos son un proyecto fullstack: aplican los
+dos grupos.
+
+| Oficio | Cuándo | Qué ya cubre el harness (no lo dupliques) |
+|---|---|---|
+| Diseño visual | Hay `frontend` o `mobile`, o una interfaz en `docs/product.md` §8 | `harness-product-design`: la dirección del proyecto (`docs/visual-direction.md`) y los patrones genéricos. Busca **una** skill de criterio visual para construir y **una** de revisión de interfaz (guías web, accesibilidad). |
+| Frontend | Hay `frontend` o `mobile` | Nada. Busca buenas prácticas del framework detectado: rendimiento, composición de componentes, estado. |
+| Backend y API | Hay `backend`, o `data` junto a un framework fullstack (`nextjs`, `nuxt`, `sveltekit`, `remix`…) | La Clean Architecture de `docs/architecture.md`, las reglas de backend de `harness-product-design` y C8. Busca diseño de APIs, manejo de errores y patrones del framework. |
+| Base de datos | Hay `data` | Nada. Busca diseño de esquemas, índices y migraciones del motor que usa. |
+| Producto | Siempre | `harness-product-design` (entrevista y `docs/product.md`) y `spec_author`. **No** busques skills de PRD, specs o planes: chocan con el gate de specs. |
+
+`sources.md` §Candidatas de referencia tiene las candidatas revisadas para
+cada oficio, con su puntuación y su veredicto, y las rechazadas con el
+motivo. Úsalas como punto de partida: vuelve a comprobar sus señales y lee el
+diff desde la revisión anotada antes de proponerlas.
+
+### 6. Buscar candidatas por necesidad transversal
 
 Con las consultas de `sources.md` (§Necesidades), adaptadas a lo detectado
 (por ejemplo, `playwright` para pruebas o `vercel` para deploy):
@@ -139,7 +163,7 @@ contexto) en la sección "Herramientas propuestas" del perfil:
   propuesta qué instala cada uno y que el grafo se construye solo con código,
   sin enviar nada fuera.
 
-### 6. Revisar cada candidata antes de proponerla
+### 7. Revisar cada candidata antes de proponerla
 
 Lee el `SKILL.md` y **todos** los scripts que incluye. Aplica en orden:
 
@@ -152,19 +176,22 @@ Lee el `SKILL.md` y **todos** los scripts que incluye. Aplica en orden:
    por ejemplo si hace commits o push automáticos, se salta los tests o el TDD,
    se aprueba sola, o edita `feature_list.json` o `specs/` por su cuenta.
 4. **Solapamiento**: se descarta si duplica una skill ya instalada o incluida
-   (`find-skills`, `systematic-debugging`, `docs-readme-sync`).
+   (`find-skills`, `systematic-debugging`, `docs-readme-sync`,
+   `harness-product-design`) o si sustituye a un agente del harness (escribir
+   specs o PRD, planificar e implementar por su cuenta).
 5. **Licencia**: debe declararla. Sin licencia → se rechaza.
 
 Anota la revisión del repositorio de origen (commit SHA) que revisaste: es lo
 que se instalará y lo que quedará en el catálogo.
 
-### 7. Recortar al presupuesto
+### 8. Recortar al presupuesto
 
 Cada skill instalada carga su `description` en el contexto de cada sesión.
 Proponer de más empeora al agente.
 
-- Como máximo **2 skills por tecnología o necesidad**, **8 por stack** y
-  **12 nuevas en total** por ejecución. En modo migración, como máximo **3
+- Como máximo **2 skills por tecnología, oficio o necesidad**, **8 por stack**
+  y **12 nuevas en total** por ejecución. Si una skill del framework ya cubre
+  un oficio (p. ej. buenas prácticas de React para el frontend), no sumes otra. En modo migración, como máximo **3
   temporales**, que cuentan dentro de las 12.
 - Las skills de seguridad pasan una revisión más estricta: suelen ejecutar
   herramientas. Prefiere las que usan escáneres conocidos y no suben código a
@@ -173,7 +200,7 @@ Proponer de más empeora al agente.
 - Si una tecnología no tiene candidata que supere la revisión, déjala en
   "Sin skill adecuada". Es un resultado válido.
 
-### 8. Complementos opcionales
+### 9. Complementos opcionales
 
 En secciones separadas del perfil, sin instalar nada:
 
@@ -185,7 +212,7 @@ En secciones separadas del perfil, sin instalar nada:
   `TYPECHECK_CMD` según el gestor de paquetes detectado (`pnpm`, `uv`, etc.) y
   los scripts que **existen** en los manifiestos. No inventes scripts.
 
-### 9. Escribir el perfil y parar
+### 10. Escribir el perfil y parar
 
 1. Escribe `.claude/stack-profile.md` con el formato de `profile-template.md`,
    `status: proposed`, el `fingerprint` del paso 1 y la `exposure` del paso 3.

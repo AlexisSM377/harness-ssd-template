@@ -6,10 +6,12 @@
 # pubspec.yaml, mix.exs, Dockerfile, lockfiles...) hasta 3 niveles de
 # profundidad, así cubre monorepos (apps/web/package.json).
 #
-# Uso: detect-stack [--report|--tags|--summary|--fingerprint] [directorio]
+# Uso: detect-stack [--report|--tags|--summary|--roles|--fingerprint] [directorio]
 #   --report       (por defecto) TSV: categoría<TAB>tecnología<TAB>evidencia
 #   --tags         una tecnología por línea
 #   --summary      lenguajes, frameworks y datos separados por ", " (para {{STACK}})
+#   --roles        qué partes tiene el proyecto: frontend, mobile, backend, data,
+#                  como rol<TAB>tecnologías. Frontend y backend juntos = fullstack
 #   --fingerprint  huella del conjunto de tecnologías ("none" si no hay ninguna).
 #                  Solo cambia si cambia el stack, no con cada bump de versión.
 #
@@ -20,9 +22,9 @@ mode="--report"
 root="."
 for arg in "$@"; do
   case "$arg" in
-    --report|--tags|--summary|--fingerprint) mode="$arg" ;;
+    --report|--tags|--summary|--roles|--fingerprint) mode="$arg" ;;
     -h|--help)
-      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -352,6 +354,49 @@ case "$mode" in
     [ -z "$results" ] ||
       printf '%s\n' "$results" |
       awk -F '\t' '$1 == "lang" || $1 == "framework" || $1 == "data" {printf "%s%s", sep, $2; sep = ", "} END {if (sep) print ""}'
+    ;;
+  --roles)
+    # frontend: interfaz web o de escritorio; mobile: app nativa o híbrida;
+    # backend: servidor o API; data: base de datos u ORM. Los frameworks que
+    # sirven HTML desde el servidor (django, rails, laravel…) cuentan como
+    # backend: init.sh y harness-product-design miran además las superficies
+    # de docs/product.md §8.
+    # react cuenta como web solo si un package.json sin react-native ni expo
+    # usa react-dom (toda app React Native depende de react), y graphql como
+    # backend solo con un paquete de servidor (no con @apollo/client).
+    [ -z "$results" ] || {
+      hints="$(list_manifests | emit_tokens | awk -F '\t' '
+        $1 != "npm" { next }
+        $2 == "react-dom" { dom[$3] = 1 }
+        $2 == "react-native" || $2 == "expo" { native[$3] = 1 }
+        $2 ~ /^(@apollo\/server|apollo-server(-.+)?|graphql-yoga|mercurius|@nestjs\/graphql|type-graphql|graphql-http|express-graphql|@pothos\/core|nexus)$/ { gql = 1 }
+        END {
+          for (f in dom) if (!(f in native)) web = 1
+          printf " %s %s \n", (web ? "web-react" : "-"), (gql ? "graphql-server" : "-")
+        }')"
+      printf '%s\n' "$results" |
+        awk -F '\t' -v hints="$hints" '
+          BEGIN {
+            split("nextjs react vue nuxt svelte sveltekit angular astro remix solid electron tauri streamlit", a, " ")
+            for (i in a) role[a[i]] = "frontend"
+            split("react-native expo flutter", a, " ")
+            for (i in a) role[a[i]] = "mobile"
+            split("express fastify nestjs hono koa django django-rest-framework fastapi flask gin echo fiber chi axum actix-web rocket laravel symfony rails sinatra spring-boot quarkus ktor aspnetcore phoenix graphql trpc", a, " ")
+            for (i in a) role[a[i]] = "backend"
+            split("prisma drizzle typeorm mongodb postgresql mysql redis supabase firebase sqlalchemy alembic gorm diesel sqlx hibernate efcore ecto", a, " ")
+            for (i in a) role[a[i]] = "data"
+            order[1] = "frontend"; order[2] = "mobile"; order[3] = "backend"; order[4] = "data"
+          }
+          $2 == "react" && index(hints, " web-react ") == 0 { next }
+          $2 == "graphql" && index(hints, " graphql-server ") == 0 { next }
+          {
+            r = ($1 == "ui") ? "frontend" : role[$2]
+            if (r == "") next
+            techs[r] = techs[r] (techs[r] == "" ? "" : ", ") $2
+          }
+          END { for (i = 1; i <= 4; i++) if (techs[order[i]] != "") printf "%s\t%s\n", order[i], techs[order[i]] }
+        '
+    }
     ;;
   --fingerprint)
     if [ -z "$results" ]; then

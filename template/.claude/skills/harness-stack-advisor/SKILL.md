@@ -43,7 +43,9 @@ estrategias, red de seguridad, fases, criterios de terminado).
 
 ## Modo A — Desde cero (una idea)
 
-1. **Entender la idea.** Lee `docs/stack.md` §1 y lo que el humano haya contado.
+1. **Entender la idea.** Lee `docs/product.md` (si está `approved`, ya dice
+   qué es, para quién, en qué superficies y con qué restricciones: no lo
+   vuelvas a preguntar), `docs/stack.md` §1 y lo que el humano haya contado.
    Pregunta **solo lo que falte y cambie la decisión**, en una sola tanda de
    como máximo 6 preguntas:
    - Qué es (web, API, móvil, escritorio, CLI, datos/IA) y quién lo usa.

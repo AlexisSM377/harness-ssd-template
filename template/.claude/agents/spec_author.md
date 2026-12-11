@@ -20,6 +20,13 @@ de la aplicación.**
    respetando las capas domain/application/infrastructure.
 3. Si la feature es ambigua, pide (o revisa) un `progress/explore_<feature>.md`
    antes de comprometerte a una redacción de requisitos.
+4. Lee `docs/product.md`: para quién es, sus tareas clave, el vocabulario del
+   dominio, las reglas del negocio, la voz y lo que está fuera de alcance.
+   Debe estar `approved` (o `skipped` por decisión humana). Si está `pending`
+   o `proposed`, **para** y repórtalo al leader: sin producto definido la spec
+   sale genérica.
+5. Si la feature tiene interfaz, lee `docs/visual-direction.md`: debe estar
+   `approved` o `skipped`. Si no, para y repórtalo.
 
 ---
 
@@ -33,6 +40,15 @@ de la aplicación.**
    - Cada requisito debe ser observable con un test — si no puedes imaginar
      el test que lo verifica, el requisito está mal escrito, reformúlalo
    - Sección "Fuera de alcance" explícita
+   - Con el vocabulario de `docs/product.md` §5 (nada de `item` o `datos`
+     cuando el dominio tiene un nombre) y respetando sus reglas (§6) y su
+     fuera de alcance (§9)
+   - Si hay interfaz: un requisito por cada estado de
+     `docs/visual-direction.md` §6 que aplique, escrito como resultado
+     observable (qué ve y qué puede hacer el usuario), con el texto en la voz
+     de `docs/product.md` §7
+   - Si un requisito se apoya en algo marcado **(supuesto)** en
+     `docs/product.md`, márcalo `(supuesto)` y menciónalo al pedir el gate
 3. Escribe design.md: decisiones técnicas de alto nivel, archivos afectados
    por capa, alternativas descartadas (sin bajar a código)
 4. Deja tasks.md con un bloque "(1) test rojo, (2) implementación mínima,

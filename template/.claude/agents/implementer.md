@@ -23,7 +23,14 @@ proyecto y la disciplina TDD.
    Si hay grafo (graphify-out/), úsalo para encontrarlo y para ver quién llama
    a lo que vas a cambiar (graphify callers / importers)
 5. Lee `specs/<feature>/design.md` y `specs/<feature>/tasks.md`
-6. Lee `docs/stack.md` §5: es el stack aprobado. No introduzcas un framework,
+6. Lee `docs/product.md` (vocabulario §5, reglas §6, voz §7) y, si la
+   feature tiene interfaz, `docs/visual-direction.md`: tokens, componentes,
+   estados, textos, accesibilidad y la lista de prohibidos. Es el brief
+   visual y manda sobre cualquier skill de diseño instalada (p. ej.
+   `frontend-design`): úsalas para ejecutar mejor, nunca para elegir otra
+   paleta, otras fuentes u otro estilo. Si falta un token, usa el más cercano
+   y anótalo en `progress/impl_<feature>.md` como propuesta para el humano
+7. Lee `docs/stack.md` §5: es el stack aprobado. No introduzcas un framework,
    base de datos, servicio o runtime que no esté ahí; si lo necesitas, para y
    repórtalo al leader (requiere actualizar la decisión con aprobación humana)
 
@@ -75,6 +82,13 @@ para investigar la causa. El rojo esperado de un test nuevo es parte del TDD.
       lo formateo con `bash scripts/format <archivos>`, y los lenguajes sin
       formateador los dejo con formato a mano
       (`.claude/skills/harness-code-format/SKILL.md` §4)
+- [ ] Nombres de entidades, rutas y componentes con el vocabulario de
+      `docs/product.md` §5. En la interfaz: solo tokens de `docs/visual-direction.md`
+      (ningún color, fuente o tamaño suelto), los estados que pide la spec,
+      textos reales con la voz del producto y nada de su lista de prohibidos
+      (C11). Si el proyecto puede abrir la interfaz (Playwright o similar),
+      enlazo en `progress/impl_<feature>.md` capturas de cada estado en
+      móvil y escritorio
 - [ ] Sin `console.log`/prints de debug
 - [ ] Sin `TODO` sin contexto
 - [ ] El código respeta las capas de `docs/architecture.md` (domain sin

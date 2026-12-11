@@ -95,6 +95,17 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
   para qué y cómo instalarlo; `--install` lo instala y, si hacen falta
   permisos de administrador, el sistema se los pide al humano (ventana de
   contraseña en Linux y macOS, UAC en Windows).
+- Producto y diseño propios (plan 021): skill `harness-product-design` que
+  entrevista al humano y escribe `docs/product.md` (usuarios, vocabulario,
+  reglas, voz) y, si hay interfaz, `docs/visual-direction.md` (dirección visual elegida
+  entre 2 o 3, como tokens y reglas); checkpoint C11; `detect-stack --roles`
+  y búsqueda de skills por oficio (diseño, frontend, backend, base de datos)
+  con candidatas ya revisadas en `harness-stack-skills/sources.md`. Revisado
+  el 2026-12-11 con dos revisiones independientes y dos sesiones reales de
+  Claude Code: `skipped` y `not-applicable` exigen la casilla humana, una spec
+  aprobada exige producto definido (con exención al actualizar), la entrevista
+  no sugiere hechos y la dirección visual documenta la interfaz existente en
+  vez de rediseñarla.
 - `plans/` — usado por el skill `/improve` para planes de mejora de este
   mismo repo (plantilla). Planes 001-010 ejecutados y mergeados a `main`.
 

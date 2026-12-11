@@ -22,23 +22,34 @@ fail() {
 assert_contains() { grep -Fq -- "$2" "$1" || fail "$1 no contiene: $2"; }
 refute_contains() { if grep -Fq -- "$2" "$1"; then fail "$1 no debía contener: $2"; fi; }
 
-if command -v node >/dev/null 2>&1; then
-  NODE_DIR="$(dirname "$(command -v node)")"
-elif command -v python3 >/dev/null 2>&1; then
-  NODE_DIR="$(dirname "$(command -v python3)")"
-else
+command -v node >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1 || {
   printf 'SKIP: format-test necesita node o python3 para el hook\n'
   exit 0
-fi
-# PATH aislado: utilidades del sistema, node/python y los formateadores falsos.
-# Si en ese directorio hay formateadores reales, la prueba no se puede aislar.
-for real in ruff black gofmt shfmt oxfmt; do
-  if PATH="$NODE_DIR:/usr/bin:/bin" command -v "$real" >/dev/null 2>&1; then
-    printf 'SKIP: %s real en el PATH base; no se puede aislar\n' "$real"
-    exit 0
-  fi
+}
+# PATH aislado: las utilidades del sistema enlazadas una a una, sin ningún
+# formateador real (aunque esté instalado en /usr/bin), más node o python3 y
+# los formateadores falsos. Así la prueba no depende de lo que tenga la máquina.
+SYS_BIN="$TMP_DIR/sysbin"
+mkdir -p "$SYS_BIN"
+for dir in /bin /usr/bin; do
+  [ -d "$dir" ] || continue
+  find "$dir" -maxdepth 1 \( -type f -o -type l \) -perm -u+x -exec ln -sf {} "$SYS_BIN/" \; 2>/dev/null || true
 done
-SAFE_PATH="$FAKE_BIN:$NODE_DIR:/usr/bin:/bin"
+for real in bash node python3; do
+  path="$(command -v "$real" 2>/dev/null || true)"
+  case "$path" in /*) ln -sf "$path" "$SYS_BIN/$real" ;; esac
+done
+# Los formateadores que conoce scripts/format (sus líneas TOOLS=…), para que
+# uno nuevo no se cuele en la prueba desde el sistema.
+FORMATTERS="$(sed -n 's/.*TOOLS="\{0,1\}\([a-z][a-z -]*[a-z]\)"\{0,1\} ;;.*/\1/p' "$ROOT_DIR/template/scripts/format")"
+case " $(printf '%s ' $FORMATTERS)" in
+  *" oxfmt "*" shfmt "*) ;;
+  *) printf 'FAIL: no se pudo leer la lista de formateadores de scripts/format\n' >&2; exit 1 ;;
+esac
+for real in $FORMATTERS; do
+  rm -f "$SYS_BIN/$real"
+done
+SAFE_PATH="$FAKE_BIN:$SYS_BIN"
 
 # Formateador falso: "MAL" es código sin formato y "ROTO", un error de sintaxis.
 # Escribe cambia MAL por BIEN; --check / -l lo detectan.

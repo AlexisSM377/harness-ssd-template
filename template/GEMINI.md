@@ -6,10 +6,13 @@
 ## Lo mínimo que no puedes saltarte
 
 1. Ejecuta `./init.sh --harness-only` al empezar y resuelve cualquier error.
-2. Lee `progress/current.md` y `feature_list.json`; trabaja en **una** feature.
-3. No implementes una feature sin spec aprobada por un humano
+2. Antes de la primera spec: producto (`docs/product.md`), stack
+   (`docs/stack.md`) y, si hay interfaz, dirección visual (`docs/visual-direction.md`),
+   aprobados por un humano (`AGENTS.md` §6 paso 0).
+3. Lee `progress/current.md` y `feature_list.json`; trabaja en **una** feature.
+4. No implementes una feature sin spec aprobada por un humano
    (`specs/<feature>/requirements.md`).
-4. No instales skills, MCP ni dependencias nuevas sin aprobación humana.
+5. No instales skills, MCP ni dependencias nuevas sin aprobación humana.
 
 ## Roles
 

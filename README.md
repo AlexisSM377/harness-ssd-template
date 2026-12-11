@@ -29,6 +29,7 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
 | 8 | Automatización `init.sh` | `template/init.sh` + `template/init.config.sh` (comandos del proyecto) + `template/.github/workflows/harness.yml` (CI del proyecto) |
 | + | Seguridad | `template/CHECKPOINTS.md` (C8), `template/docs/security.md`, `template/.claude/settings.json` (permisos, hook guardián y sandbox), `template/.claude/hooks/guard`, `template/scripts/audit-deps`, `template/scripts/skills-lock`, skill `security-vuln-patch` |
 | + | Herramientas que faltan | `template/scripts/setup-tools`: dice qué falta (sandbox, gestor de paquetes, formateadores, `REQUIRED_TOOLS`) y cómo instalarlo; `--install` lo instala pidiendo los permisos de administrador en una ventana del sistema |
+| + | Producto y diseño propios | `template/docs/product.md`, `template/docs/visual-direction.md`, skill `harness-product-design` (con `generic-tells.md`), checkpoint C11 y skills por oficio (front, back, fullstack) con `scripts/detect-stack --roles` |
 | + | Formato del código | `template/scripts/format`, `template/.claude/hooks/format`, `template/.oxfmtrc.json`, `template/.editorconfig`, skill `harness-code-format`, checkpoint C10 |
 | + | Mapas del proyecto | `template/scripts/project-maps`, skill `docs-project-maps`, `template/docs/maps/`, `template/.graphifyignore`: grafo (graphify), diagramas (archify) y diagrama del stack (stack-diagram), los tres opcionales |
 
@@ -74,13 +75,16 @@ manifiesto, la tuya y la nueva de la plantilla):
 
 Nunca toca el contenido del proyecto (`feature_list.json`, `STATUS.md`,
 `progress/`, `specs/`, `init.config.sh`, `docs/conventions.md`,
-`docs/architecture.md`, `docs/security.md`, `.editorconfig`, `.oxfmtrc.json`), y fusiona `skills.lock`
+`docs/architecture.md`, `docs/security.md`, `docs/stack.md`, `docs/product.md`,
+`docs/visual-direction.md`, `.editorconfig`, `.oxfmtrc.json`), y fusiona `skills.lock`
 conservando tus skills. Los proyectos instalados antes de que existiera el
 manifiesto también se pueden actualizar: cualquier diferencia se trata como
 conflicto.
 
 Próximos pasos tras aplicar la plantilla (el script los imprime al terminar):
 
+0. Pedir al `leader` que defina el producto (skill `harness-product-design`) y
+   después el stack (`harness-stack-advisor`).
 1. Editar `init.config.sh` con las herramientas y comandos reales del proyecto.
 2. Rellenar `docs/conventions.md`.
 3. Ejecutar `./init.sh` dentro del proyecto destino.
@@ -97,6 +101,59 @@ trazabilidad, skills y secretos se cumplen aunque alguien trabaje sin agente.
 Cada lunes ejecuta `scripts/audit-deps --strict`, porque se publican
 vulnerabilidades nuevas aunque el código no cambie. Solo hay que descomentar
 la instalación del runtime y de los auditores de tu stack.
+
+---
+
+## Antes de la primera spec: producto y dirección visual
+
+```
+idea o proyecto ──► harness-product-design ──► docs/product.md ──► GATE HUMANO ──► stack y skills ──► docs/visual-direction.md ──► GATE HUMANO ──► sistema-de-diseno
+                    (entrevista por rondas)     (para quién, qué     (approved o     (ver abajo)        (si hay interfaz:            (dirección      (primera feature
+                                                 lo hace distinto,    skipped)                           2-3 direcciones, o la        elegida)        con interfaz)
+                                                 vocabulario, voz)                                       actual documentada)
+```
+
+Lo genérico aparece cuando el agente rellena con valores por defecto lo que
+nadie decidió: para quién es, cómo se llaman las cosas, qué tono tiene, qué
+aspecto tiene. La skill `harness-product-design` lo decide una vez contigo y lo
+deja escrito para todas las sesiones:
+
+- **Producto (`docs/product.md`):** te entrevista por rondas de como máximo 6
+  preguntas. Cubre usuarios, problema, qué lo hace distinto, tareas clave,
+  vocabulario del dominio, reglas del negocio, voz y tono, superficies y lo
+  que queda fuera. En las decisiones (a quién apuntar, nombres, voz, alcance)
+  trae su recomendación y respondes "sí" para aceptarla; en los hechos que
+  solo tú sabes (cómo se resuelve hoy, qué lo hace distinto, reglas del
+  negocio) pregunta sin sugerir, y lo que no sepas queda marcado como
+  supuesto. Lo que puede averiguar leyendo el código no te lo pregunta.
+- **Dirección visual (`docs/visual-direction.md`), si hay interfaz:** propone 2 o 3
+  direcciones que difieren en algo de fondo, sacadas del mundo del producto,
+  cada una con paleta (con contraste comprobado), tipografía, boceto del
+  layout, iconos e imágenes, y un elemento memorable. Antes de enseñarlas,
+  revisa que ninguna sea lo que propondría para cualquier proyecto parecido.
+  Tú eliges y queda como tokens, componentes, estados (vacío, cargando,
+  error…), textos, mínimo de accesibilidad y una lista de patrones
+  prohibidos. Si ya tienes marca o una interfaz que quieres conservar, la
+  documenta en vez de proponer otra. Al aprobarla se crea la feature
+  `sistema-de-diseno`, que lleva los tokens al código y desactiva la paleta
+  por defecto del framework (en Tailwind, `--color-*: initial`).
+- **Se aplica en cada feature:** `spec_author` escribe los requisitos con el
+  vocabulario del producto y los estados de la interfaz; el `implementer` usa
+  solo los tokens; el `reviewer` comprueba el checkpoint **C11** (vocabulario,
+  tokens, estados, textos reales, accesibilidad y ningún patrón de
+  `generic-tells.md`).
+- **Backend incluido:** entidades y endpoints con los nombres del dominio (no
+  `Item` ni `/api/data`), reglas del negocio en el `domain` con su test,
+  errores con código estable y mensaje útil, y nada de configurabilidad que
+  nadie pidió.
+
+`./init.sh` avisa mientras el producto esté sin definir, y si el proyecto
+tiene interfaz (`scripts/detect-stack --roles` detecta frontend o móvil, o
+`docs/product.md` §8 marca web, móvil o escritorio) sin dirección visual.
+Falla si hay una feature `spec_ready` o `in_progress` sin producto definido
+(las que ya estaban en marcha al actualizar el harness quedan exentas). Si no
+quieres definir el producto o la dirección visual, marca `status: skipped` y
+la casilla de aprobación con la fecha: es tu decisión, no la del agente.
 
 ---
 
@@ -160,7 +217,7 @@ pending ──────────► spec_ready ─────────
    │  spec_author       │  GATE HUMANO          │  implementer       │  reviewer
    │  escribe            │  aprueba requirements  │  TDD por R-id      │  valida
    │  requirements.md    │  .md (obligatorio)     │  actualiza          │  CHECKPOINTS
-   │                    │                       │  traceability.md   │  C1..C10
+   │                    │                       │  traceability.md   │  C1..C11
 ```
 
 - Ningún agente se auto-aprueba una spec: el humano marca la casilla
@@ -267,10 +324,11 @@ comprobación del `leader` al abrir cada sesión, añade a `"hooks"`:
 Cada proyecto recibe `find-skills` para descubrir capacidades,
 `systematic-debugging` para investigar fallos, `docs-readme-sync` para
 mantener su README, `harness-stack-advisor` para decidir o migrar el stack,
-`harness-stack-skills` para elegir skills según el stack,
-`security-vuln-patch` para parchear vulnerabilidades de dependencias,
-`docs-project-maps` para los mapas del proyecto y `harness-code-format` para
-que todo el código quede con formato. La lista completa, con su origen, está en
+`harness-stack-skills` para elegir skills según el stack y lo que tenga el
+proyecto (front, back o fullstack), `harness-product-design` para que
+features e interfaz no salgan genéricas, `security-vuln-patch` para parchear
+vulnerabilidades de dependencias, `docs-project-maps` para los mapas del
+proyecto y `harness-code-format` para que todo el código quede con formato. La lista completa, con su origen, está en
 `template/.claude/skills/README.md`.
 
 ### Skills según el stack
@@ -306,14 +364,35 @@ scripts/detect-stack ──► harness-stack-skills ──► .claude/stack-prof
    perfil muestra el desglose y las señales en bruto. skills.sh no tiene
    valoraciones, y sus instalaciones salen de telemetría anónima: cuentan, pero
    no deciden solas.
-5. Limita la propuesta (máximo 2 skills por tecnología y 8 por ejecución)
+5. Limita la propuesta (máximo 2 skills por tecnología, oficio o necesidad, 8
+   por stack y 12 por ejecución)
    porque cada skill instalada ocupa contexto en todas las sesiones. Además
    puede proponer servidores MCP oficiales y comandos para `init.config.sh`.
 6. Se detiene. El humano marca `[x]` en `.claude/stack-profile.md` y solo
    entonces el leader instala, registra en el catálogo y anota las rechazadas
    para no volver a proponerlas.
 
-Además del stack, la skill cubre **necesidades transversales**: pruebas,
+Además del stack, la skill busca skills **por oficio**, según lo que tenga el
+proyecto (`scripts/detect-stack --roles`: frontend, mobile, backend, data):
+
+| Oficio | Cuándo | Qué busca |
+|---|---|---|
+| Diseño visual | Hay interfaz web o móvil | Una skill de criterio visual para construir y una de revisión de interfaz (accesibilidad, guías web) |
+| Frontend | Hay interfaz | Buenas prácticas del framework: rendimiento, composición, estado |
+| Backend y API | Hay servidor o API | Diseño de APIs, manejo de errores, patrones del framework |
+| Base de datos | Hay base de datos u ORM | Diseño de esquemas, índices, migraciones |
+
+Un proyecto fullstack recibe los dos grupos. Para no empezar de cero,
+`harness-stack-skills/sources.md` trae candidatas ya revisadas para cada
+oficio, con su puntuación y su revisión fijada (por ejemplo `frontend-design`
+de Anthropic, `web-design-guidelines` y `vercel-react-best-practices` de
+Vercel, `api-design-principles` y `supabase-postgres-best-practices`), y las
+rechazadas con el motivo (algunas muy instaladas descargan binarios o tienen
+auditorías en `fail`). Se vuelven a comprobar antes de proponerlas. Las
+skills de PRD o de specs no se proponen: chocan con el gate de specs del
+harness, y el producto lo define `harness-product-design`.
+
+La skill cubre también **necesidades transversales**: pruebas,
 deploy, seguridad y vulnerabilidades siempre, y **SEO solo si el proyecto es
 público**. Pregunta una vez si el proyecto será `public` (indexable por
 buscadores) o `internal` (uso propio), lo guarda en el perfil y no propone SEO

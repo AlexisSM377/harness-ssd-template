@@ -103,6 +103,7 @@ is_project_owned() {
   case "$1" in
     feature_list.json|STATUS.md|init.config.sh|progress/*) return 0 ;;
     docs/conventions.md|docs/architecture.md|docs/security.md|docs/stack.md) return 0 ;;
+    docs/product.md|docs/visual-direction.md) return 0 ;; # producto y dirección visual del proyecto
     docs/maps/*) return 0 ;; # índice y diagramas generados por el proyecto
     .editorconfig|.oxfmtrc.json) return 0 ;; # formato: cada proyecto lo ajusta
     .claude/skills/skills.lock) return 0 ;; # se fusiona aparte
@@ -161,6 +162,7 @@ conflicts=0
 kept=0
 deleted=0
 stack_doc_new=false
+product_doc_new=false
 CONFLICT_PATHS="$WORK_DIR/conflicts"
 : >"$CONFLICT_PATHS"
 DELETED_PATHS="$WORK_DIR/deleted"
@@ -192,6 +194,7 @@ while IFS= read -r -d '' src; do
     record "$rel" "$new_hash"
     copied=$((copied + 1))
     [ "$rel" != docs/stack.md ] || stack_doc_new=true
+    [ "$rel" != docs/product.md ] || product_doc_new=true
     echo "OK: $rel copiado"
     continue
   fi
@@ -287,6 +290,29 @@ if [ "$upgrade" = true ] && [ "$stack_doc_new" = true ] && [ "$dry_run" = false 
   fi
 fi
 
+# ── Gate de producto nuevo en un proyecto con specs ya aprobadas ──
+# Esas specs se escribieron antes de que existiera docs/product.md: quedan
+# exentas (init.sh solo avisa y C11 no aplica); el gate aplica desde la
+# siguiente spec.
+if [ "$upgrade" = true ] && [ "$product_doc_new" = true ] && [ "$dry_run" = false ] &&
+  [ -f "$DEST_DIR/feature_list.json" ]; then
+  exempt="$(cd "$DEST_DIR" && bash scripts/feature-list-query active 2>/dev/null |
+    awk -F '|' '$2 == "spec_ready" || $2 == "in_progress" {printf "%s%s", sep, $1; sep = ", "}' || true)"
+  if [ -n "$exempt" ]; then
+    awk -v names="$exempt" '
+      !done && NR > 1 && /^status:/ {
+        print
+        print "exenta: " names "    # specs anteriores al gate de producto; C11 no aplica a ellas"
+        done = 1
+        next
+      }
+      { print }
+    ' "$DEST_DIR/docs/product.md" >"$WORK_DIR/product.md"
+    cp "$WORK_DIR/product.md" "$DEST_DIR/docs/product.md"
+    echo "AVISO: specs anteriores al gate de producto, quedan exentas: $exempt. Define el producto (harness-product-design) antes de la siguiente spec"
+  fi
+fi
+
 # ── Archivos que la plantilla ya no incluye ──
 if [ "$upgrade" = true ] && [ -f "$MANIFEST" ]; then
   while IFS="$TAB" read -r rel _; do
@@ -330,8 +356,9 @@ fi
 
 echo ""
 echo "Listo. Próximos pasos:"
-echo "  0) Pide al leader la skill harness-stack-advisor: si partes de una idea recomienda"
-echo "     el stack; si ya hay código, lo diagnostica (puedes conservar el tuyo)"
+echo "  0) Pide al leader que defina el producto (skill harness-product-design) y después"
+echo "     el stack (harness-stack-advisor): si partes de una idea lo recomienda; si ya hay"
+echo "     código, lo diagnostica (puedes conservar el tuyo)"
 echo "  1) Edita $DEST_DIR/init.config.sh con las herramientas y comandos reales del proyecto"
 echo "  2) Rellena $DEST_DIR/docs/conventions.md"
 echo "  3) Ejecuta ./init.sh dentro de $DEST_DIR"

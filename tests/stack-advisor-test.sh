@@ -118,6 +118,16 @@ bash "$ROOT_DIR/apply-template.sh" "$APP" app >"$OUTPUT_FILE" 2>&1
 assert_contains "$OUTPUT_FILE" 'harness-stack-advisor'
 assert_contains "$APP/docs/stack.md" 'status: pending'
 
+# Este test cubre el gate de stack: el producto queda omitido por decisión
+# humana para que su gate (tests/product-design-test.sh) no intervenga
+skip_product() { # proyecto
+  sed -e 's/^status: pending/status: skipped/' \
+    -e 's/^- \[ \] Aprobado por humano (fecha: ____-__-__)/- [x] Aprobado por humano (fecha: 2026-12-10)/' \
+    "$1/docs/product.md" >"$TMP_DIR/product.md"
+  mv "$TMP_DIR/product.md" "$1/docs/product.md"
+}
+skip_product "$APP"
+
 run_init() {
   (cd "$APP" && bash ./init.sh --harness-only) >"$OUTPUT_FILE" 2>&1
 }
@@ -241,6 +251,7 @@ cmp -s "$TMP_DIR/stack.before" "$APP/docs/stack.md" || fail "--upgrade modificó
 OLD="$TMP_DIR/old"
 mkdir -p "$OLD/specs/login"
 bash "$ROOT_DIR/apply-template.sh" "$OLD" old >/dev/null 2>&1
+skip_product "$OLD"
 rm "$OLD/docs/stack.md"
 grep -v '^docs/stack\.md' "$OLD/.claude/harness-manifest.tsv" >"$TMP_DIR/mf" && mv "$TMP_DIR/mf" "$OLD/.claude/harness-manifest.tsv"
 cp "$APP/specs/login/requirements.md" "$OLD/specs/login/requirements.md"

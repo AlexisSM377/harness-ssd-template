@@ -91,8 +91,54 @@ Usa el nombre que da `detect-stack` y prueba las variantes si no hay resultados.
 | SEO (solo `public`) | `seo`, `<framework> seo`, `metadata`, `sitemap`, `structured data`, `core web vitals` |
 | Migración (solo modo migración) | `<origen> to <destino>`, `migrate to <destino>`, `<destino> migration`, `<destino> upgrade`, `codemod`, `<destino> best practices` |
 
+## Consultas por oficio
+
+| Oficio | Consultas |
+|---|---|
+| Diseño visual | `frontend design`, `ui design`, `design system`, `web design guidelines`, `ui review`, `accessibility`, `<framework> ui` |
+| Frontend | `<framework> best practices`, `<framework> performance`, `react composition`, `<framework> components`, `state management` |
+| Backend y API | `api design`, `rest api`, `graphql`, `error handling`, `<framework> backend`, `<lenguaje> backend patterns`, `auth` |
+| Base de datos | `<motor> best practices` (p. ej. `postgres best practices`), `schema design`, `database migrations`, `<orm>` |
+
 Combina tecnologías cuando sea natural (`nextjs tailwind`, `fastapi sqlalchemy`):
 una skill que cubre el par vale más que dos sueltas.
+
+## Candidatas de referencia por oficio
+
+Revisadas el **2026-12-10**: señales de skills.sh, licencia, último cambio y
+lectura del `SKILL.md` y de todos sus archivos. Son un **punto de partida**:
+antes de proponerlas, vuelve a comprobar las señales y lee el diff entre la
+revisión anotada y la actual (`git diff <rev> <nueva> -- <ruta>`). Si algo
+cambió, la puntuación de abajo ya no vale.
+
+### Propuestas posibles (60 o más)
+
+| Oficio | Skill (nombre a instalar) | Repositorio · ruta · revisión · licencia | Puntuación | Señales | Notas de la revisión |
+|---|---|---|---|---|---|
+| Diseño visual (construir) | `frontend-design` | [anthropics/skills](https://github.com/anthropics/skills) · `skills/frontend-design` · `c82f95bc9d46711013adb11f692bcd915f559ce0` · Apache-2.0 | 81 = O20 A20 I20 E10 M6 Aj5 | 1.2M inst · 206.7K★ · pass/pass/pass · 2026-09 | Solo instrucciones, sin scripts. Obliga a fijar una dirección propia antes de programar y nombra los patrones genéricos que evitar. Encaja con `docs/visual-direction.md`: la dirección ya decidida manda. |
+| Diseño visual (revisar) | `web-design-guidelines` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) · `skills/web-design-guidelines` · `5a37a6329fbad3666c3207392a6a7c0110e92efb` · MIT | 85 = O20 A20 I20 E10 M10 Aj5 | 968K inst · 35.7K★ · pass/pass/pass · 2026-11 | Revisa archivos de interfaz (accesibilidad, foco, formularios, rendimiento, textos) y responde `archivo:línea`. Las reglas vienen fijadas en `references/command.md` con su SHA-256; no descarga nada al usarse. |
+| Frontend (React y Next.js) | `vercel-react-best-practices` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) · `skills/react-best-practices` · `5a37a6329fbad3666c3207392a6a7c0110e92efb` · MIT | 86 (React) · 96 con Next.js = O20/O30 A20 I20 E10 M6 Aj10 | 979K inst · 35.7K★ · pass/pass/pass · 2026-04 | Reglas de rendimiento ordenadas por impacto. Solo Markdown. Oficial para Next.js (Vercel lo mantiene). |
+| Frontend (React) | `vercel-composition-patterns` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills) · `skills/composition-patterns` · `5a37a6329fbad3666c3207392a6a7c0110e92efb` · MIT | 86 = O20 A20 I20 E10 M6 Aj10 | 501K inst · 35.7K★ · pass/pass/pass · 2026-01 | Componentes compuestos en vez de props booleanas; cubre React 19. Segunda opción si el presupuesto lo permite. |
+| Backend y API | `api-design-principles` | [wshobson/agents](https://github.com/wshobson/agents) · `plugins/backend-development/skills/api-design-principles` · `31c8c6b062bfdd68486c5af0792d050ea0157213` · MIT | 71 = O10 A20 I16 E10 M10 Aj5 | 32.8K inst · 43.4K★ · pass/pass/pass · 2026-10 | REST y GraphQL: recursos, versionado, paginación, errores, N+1. Trae una plantilla `.py` en `assets/` que no se ejecuta. |
+| Backend y API | `error-handling-patterns` | [wshobson/agents](https://github.com/wshobson/agents) · `plugins/developer-essentials/skills/error-handling-patterns` · `31c8c6b062bfdd68486c5af0792d050ea0157213` · MIT | 71 = O10 A20 I16 E10 M10 Aj5 | 24.7K inst · 43.4K★ · pass/pass/pass · 2026-10 | Errores tipados, propagación y degradación controlada en varios lenguajes. Solo Markdown. |
+| Backend (Node.js) | `nodejs-backend-patterns` | [wshobson/agents](https://github.com/wshobson/agents) · `plugins/javascript-typescript/skills/nodejs-backend-patterns` · `31c8c6b062bfdd68486c5af0792d050ea0157213` · MIT | 71 = O10 A20 I16 E10 M10 Aj5 | 52.2K inst · 43.4K★ · pass/pass/pass · 2026-09 | Express o Fastify: middleware, errores, autenticación, acceso a datos. Solo si el backend es Node. |
+| Base de datos (PostgreSQL) | `supabase-postgres-best-practices` | [supabase/agent-skills](https://github.com/supabase/agent-skills) · `skills/supabase-postgres-best-practices` · `c9be0e931b7930f7d02126d04774d904c381e7d7` · MIT | 69 (Postgres) · 89 con Supabase = O10/O30 A20 I20 E8 M6 Aj5 | 516K inst · 3.2K★ · pass/pass/pass · 2026-07 | Consultas, índices, conexiones y RLS, para Postgres en cualquier sitio. Solo Markdown. |
+| Base de datos (PostgreSQL) | `postgresql-table-design` | [wshobson/agents](https://github.com/wshobson/agents) · `plugins/database-design/skills/postgresql-table-design` · `31c8c6b062bfdd68486c5af0792d050ea0157213` · MIT | 67 = O10 A20 I16 E10 M6 Aj5 | 30.3K inst · 43.4K★ · pass/pass/pass · 2026-09 | Tipos, restricciones e índices al diseñar tablas. Complementa a la anterior. |
+| Diseño visual (alternativa) | `ui-ux-pro-max` | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) · `.claude/skills/ui-ux-pro-max` · `95b29e8302d486bb41278b3e0d3602637d7e059a` · MIT | 75 = O10 A20 I20 E10 M10 Aj5 | 504K inst · 161.7K★ · pass/pass/pass · 2026-12 | Catálogo local (3.9 MB de CSV) de estilos, paletas y fuentes con scripts Python sin red. Solapa con `frontend-design`: propón una de las dos, no ambas. Elegir de un catálogo tiende a lo visto; `frontend-design` parte del producto. |
+| Diseño visual (accesibilidad) | `accessibility` | [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills) · `skills/accessibility` · `afa8da942115f2961fdbfa80807ea0b232ff6c00` · MIT | 70 = O10 A20 I16 E8 M6 Aj10 | 80K inst · 3.2K★ · pass/pass/pass · 2026-08 | Auditoría WCAG 2.2. Solapa en parte con `web-design-guidelines`: úsala si el proyecto tiene requisitos de accesibilidad estrictos. |
+| Diseño visual (pulido y movimiento) | `emil-design-eng` | [emilkowalski/skills](https://github.com/emilkowalski/skills) · `skills/emil-design-eng` · `8191efe18fc813cc77854c0b7dc10960d18130fa` · MIT | 63 = O10 A8 I20 E10 M10 Aj5 | 527K inst · 64.5K★ · pass/pass/**warn** (Snyk) · 2026-12 | Detalles de interacción y animación. Un solo `SKILL.md`. Lee el informe de Snyk y resúmelo en el perfil antes de proponerla. |
+
+### Rechazadas en la revisión de referencia
+
+| Skill | Motivo |
+|---|---|
+| `pbakaus/impeccable` (`impeccable`) | Descarga un binario (su motor) de GitHub Releases al usarse y trae ~570 KB de JavaScript minificado (`scripts/live-browser.js`). Auditorías Socket y Snyk en `warn`. Criterio de rechazo: binarios y código minificado. |
+| `leonxlnx/taste-skill` (`design-taste-frontend`) | Auditoría `fail` en Gen Agent Trust Hub. |
+| `designed-by-ai/skills` (`design-mobile-apps`) | Auditoría `fail` en Snyk; envuelve un servicio externo (sleek.design); 1.9M instalaciones con 58 estrellas en su repositorio, señal de adopción poco fiable. |
+| `mattpocock/skills` (`domain-modeling`) | Auditoría `fail` en Snyk. |
+| `obra/superpowers` (`brainstorming`) | Hace commit del documento de diseño por su cuenta y sustituye al gate de specs. |
+| `mattpocock/skills` (`to-spec`, `implement`, `prototype`) | Sustituyen a `spec_author` o al `implementer` del harness. |
+| `mattpocock/skills` (`grilling`, `grill-me`) | Ninguna auditoría en `fail` (Snyk en `warn`), pero solapa con la entrevista de `harness-product-design`. Solo si el humano la pide para someter un plan a preguntas. |
 
 ## Criterios de rechazo (basta uno)
 

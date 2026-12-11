@@ -123,6 +123,8 @@ echo "→ Verificando coherencia del harness..."
 [ -f docs/obsidian.md ]      || fail "docs/obsidian.md no encontrado"
 [ -f docs/security.md ]      || fail "docs/security.md no encontrado"
 [ -f docs/stack.md ]         || fail "docs/stack.md no encontrado"
+[ -f docs/product.md ]       || fail "docs/product.md no encontrado"
+[ -f docs/visual-direction.md ]        || fail "docs/visual-direction.md no encontrado"
 
 for agent in leader spec_author explorer implementer reviewer; do
   [ -f ".claude/agents/${agent}.md" ] || fail ".claude/agents/${agent}.md no encontrado"
@@ -229,22 +231,78 @@ while IFS= read -r line; do
   esac
 done < <(bash scripts/setup-tools --summary 2>/dev/null || true)
 
+# Producto (docs/product.md) y, más abajo, dirección visual
+# (docs/visual-direction.md). Sin ellos las features y la interfaz salen
+# genéricas; los define la skill harness-product-design con el humano.
+
+# Valor de una clave del frontmatter. Tolera CRLF, BOM, comillas, espacios
+# finales y comentarios "# …".
+frontmatter_value() {
+  LC_ALL=C awk -v key="$2" '
+    { sub(/\r$/, "") }
+    NR == 1 { sub(/^\357\273\277/, "") }
+    NR == 1 && /^---[[:space:]]*$/ { fm = 1; next }
+    fm && /^---[[:space:]]*$/ { exit }
+    fm && index($0, key ":") == 1 {
+      sub(/^[^:]*:[[:space:]]*/, "")
+      sub(/[[:space:]]*#.*/, "")
+      sub(/[[:space:]]+$/, "")
+      if ($0 ~ /^".*"$/ || $0 ~ /^\047.*\047$/) $0 = substr($0, 2, length($0) - 2)
+      print
+      exit
+    }
+  ' "$1"
+}
+HUMAN_APPROVAL='^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Aprobado por humano[[:space:]]+\(fecha:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}\)'
+# approved, skipped y not-applicable los decide un humano: exigen su casilla.
+require_human_approval() {
+  grep -Eq "$HUMAN_APPROVAL" "$1" ||
+    fail "$1 tiene status: $2 pero falta la aprobación humana marcada con fecha AAAA-MM-DD (solo el humano marca esa casilla)"
+}
+
+if [ "$(frontmatter_value docs/product.md harness)" != "product" ]; then
+  PRODUCT_STATUS="foreign"
+  warn "docs/product.md no es el del harness (falta 'harness: product' en su frontmatter). Si es un documento tuyo, renómbralo y vuelve a aplicar la plantilla"
+else
+  PRODUCT_STATUS=$(frontmatter_value docs/product.md status)
+  case "$PRODUCT_STATUS" in
+    approved)
+      require_human_approval docs/product.md approved
+      ok "Producto definido (docs/product.md)"
+      ;;
+    skipped)
+      require_human_approval docs/product.md skipped
+      ok "Producto sin definir por decisión humana (docs/product.md: skipped)"
+      ;;
+    proposed) warn "Propuesta de producto esperando aprobación humana en docs/product.md" ;;
+    pending|"")
+      warn "Producto sin definir: pide al leader la skill harness-product-design para que las features no salgan genéricas (o marca status: skipped en docs/product.md, con tu aprobación)"
+      ;;
+    *) fail "docs/product.md: status '${PRODUCT_STATUS}' desconocido (pending | proposed | approved | skipped)" ;;
+  esac
+fi
+# Una spec aprobada (spec_ready o in_progress) exige el producto definido, salvo
+# las features que ya estaban en marcha al instalar este gate (exenta:).
+case "$PRODUCT_STATUS" in
+  pending|proposed|"")
+    PRODUCT_EXEMPT=",$(frontmatter_value docs/product.md exenta | tr -d ' '),"
+    EXEMPT_ACTIVE=""
+    while IFS='|' read -r fname fstatus; do
+      case "$fstatus" in spec_ready|in_progress) ;; *) continue ;; esac
+      case "$PRODUCT_EXEMPT" in
+        *",${fname},"*) EXEMPT_ACTIVE="${EXEMPT_ACTIVE:+${EXEMPT_ACTIVE}, }${fname}" ;;
+        *) fail "La feature '${fname}' está ${fstatus} sin producto definido. Aprueba docs/product.md (harness-product-design) o márcalo skipped con aprobación humana" ;;
+      esac
+    done < <("${FEATURE_QUERY[@]}" active)
+    [ -z "$EXEMPT_ACTIVE" ] ||
+      warn "Specs anteriores al gate de producto (exentas): ${EXEMPT_ACTIVE}. Define docs/product.md antes de la siguiente spec"
+    ;;
+esac
+
 # Estado de la decisión de stack (docs/stack.md), usado abajo
-STACK_DECISION=$(awk '
-  NR == 1 && $0 == "---" { fm = 1; next }
-  fm && $0 == "---" { exit }
-  fm && /^status:[[:space:]]*/ { sub(/^status:[[:space:]]*/, ""); sub(/[[:space:]]*#.*/, ""); print; exit }
-' docs/stack.md)
-STACK_EXEMPT=$(awk '
-  NR == 1 && $0 == "---" { fm = 1; next }
-  fm && $0 == "---" { exit }
-  fm && /^exenta:[[:space:]]*/ { sub(/^exenta:[[:space:]]*/, ""); sub(/[[:space:]]*#.*/, ""); print; exit }
-' docs/stack.md)
-DECISION_FP=$(awk '
-  NR == 1 && $0 == "---" { fm = 1; next }
-  fm && $0 == "---" { exit }
-  fm && /^fingerprint:[[:space:]]*/ { sub(/^fingerprint:[[:space:]]*/, ""); sub(/[[:space:]]*#.*/, ""); print; exit }
-' docs/stack.md)
+STACK_DECISION=$(frontmatter_value docs/stack.md status)
+STACK_EXEMPT=$(frontmatter_value docs/stack.md exenta)
+DECISION_FP=$(frontmatter_value docs/stack.md fingerprint)
 # Verificar que el perfil de skills corresponde al stack actual (solo avisa:
 # las skills ayudan al agente, pero su ausencia no invalida el proyecto)
 STACK_PROFILE=".claude/stack-profile.md"
@@ -283,8 +341,7 @@ fi
 # Decisión de stack (docs/stack.md): gate antes de implementar
 case "$STACK_DECISION" in
   approved|kept|migrating)
-    grep -Eq '^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Aprobado por humano[[:space:]]+\(fecha:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}\)' docs/stack.md ||
-      fail "docs/stack.md tiene status: ${STACK_DECISION} pero falta la aprobación humana marcada con fecha AAAA-MM-DD"
+    require_human_approval docs/stack.md "$STACK_DECISION"
     if [ "$STACK_DECISION" = "migrating" ]; then
       # El stack cambia en cada fase: no se compara la huella hasta terminar
       ok "Migración de stack en curso (docs/stack.md §6). Al cerrar migracion-limpieza, harness-stack-advisor la da por terminada"
@@ -316,6 +373,63 @@ if [ "$IN_PROGRESS" != "0" ] && [ "$STACK_DECISION" != "approved" ] && [ "$STACK
   else
     fail "Hay una feature in_progress sin decisión de stack aprobada. Resuelve docs/stack.md (harness-stack-advisor) antes de implementar"
   fi
+fi
+
+# Dirección visual (docs/visual-direction.md): solo avisa si el proyecto tiene
+# interfaz, según el stack (detect-stack --roles) o las superficies de
+# docs/product.md §8 (cubre las apps que sirven HTML desde el servidor).
+UI_TECHS=""
+UI_KNOWN=true
+if ROLES_OUT=$(bash scripts/detect-stack --roles 2>/dev/null); then
+  UI_TECHS=$(printf '%s\n' "$ROLES_OUT" |
+    awk -F '\t' '$1 == "frontend" || $1 == "mobile" {printf "%s%s", sep, $2; sep = ", "}')
+else
+  UI_KNOWN=false
+fi
+if [ -z "$UI_TECHS" ] && [ "$PRODUCT_STATUS" != "foreign" ]; then
+  UI_TECHS=$(LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    /^## / { in8 = ($0 ~ /^## 8\./) }
+    in8 && /^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*(Web|M[^[:space:]]*vil|Escritorio)/ {
+      sub(/^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]*/, ""); sub(/[[:space:]].*/, "")
+      printf "%s%s", sep, $0; sep = ", "
+    }
+    END { if (sep) printf " según docs/product.md §8" }
+  ' docs/product.md)
+fi
+if [ "$(frontmatter_value docs/visual-direction.md harness)" != "visual-direction" ]; then
+  warn "docs/visual-direction.md no es el del harness (falta 'harness: visual-direction' en su frontmatter). Si es un documento tuyo, renómbralo y vuelve a aplicar la plantilla"
+else
+  DESIGN_STATUS=$(frontmatter_value docs/visual-direction.md status)
+  case "$DESIGN_STATUS" in
+    approved)
+      require_human_approval docs/visual-direction.md approved
+      ok "Dirección visual definida (docs/visual-direction.md: $(frontmatter_value docs/visual-direction.md direction))"
+      ;;
+    skipped)
+      require_human_approval docs/visual-direction.md skipped
+      ok "Dirección visual sin definir por decisión humana (docs/visual-direction.md: skipped)"
+      ;;
+    not-applicable)
+      require_human_approval docs/visual-direction.md not-applicable
+      if [ -n "$UI_TECHS" ]; then
+        warn "docs/visual-direction.md dice not-applicable, pero el proyecto tiene interfaz (${UI_TECHS}). Define la dirección visual con la skill harness-product-design"
+      elif [ "$UI_KNOWN" = false ]; then
+        warn "No se pudo comprobar si el proyecto tiene interfaz (scripts/detect-stack --roles falló)"
+      else
+        ok "Proyecto sin interfaz (docs/visual-direction.md: not-applicable)"
+      fi
+      ;;
+    proposed) warn "Propuesta de dirección visual esperando aprobación humana en docs/visual-direction.md" ;;
+    pending|"")
+      if [ -n "$UI_TECHS" ]; then
+        warn "Proyecto con interfaz (${UI_TECHS}) sin dirección visual: define docs/visual-direction.md con la skill harness-product-design antes de la siguiente feature de interfaz"
+      elif [ "$UI_KNOWN" = false ]; then
+        warn "No se pudo comprobar si el proyecto tiene interfaz (scripts/detect-stack --roles falló). Si la tiene, define docs/visual-direction.md con harness-product-design"
+      fi
+      ;;
+    *) fail "docs/visual-direction.md: status '${DESIGN_STATUS}' desconocido (pending | proposed | approved | skipped | not-applicable)" ;;
+  esac
 fi
 
 # Higiene del stack: pnpm en JS/TS, lockfile único, versiones fijadas (solo avisa)

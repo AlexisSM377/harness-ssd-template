@@ -9,7 +9,7 @@
 ## C1 — El arnés está completo
 
 - [ ] Existen los archivos base: `CLAUDE.md`, `AGENTS.md`, `CHECKPOINTS.md`, `STATUS.md`, `init.sh`, `init.config.sh`, `feature_list.json`
-- [ ] Existen los 7 docs: `docs/architecture.md`, `docs/conventions.md`, `docs/verification.md`, `docs/specs.md`, `docs/obsidian.md`, `docs/security.md`, `docs/stack.md`
+- [ ] Existen los 9 docs: `docs/architecture.md`, `docs/conventions.md`, `docs/verification.md`, `docs/specs.md`, `docs/obsidian.md`, `docs/security.md`, `docs/stack.md`, `docs/product.md`, `docs/visual-direction.md`
 - [ ] Existe `specs/` con al menos la plantilla `_template/`
 - [ ] Existen los 5 agentes: `.claude/agents/leader.md`, `spec_author.md`, `explorer.md`, `implementer.md`, `reviewer.md`
 - [ ] `./init.sh` termina con exit code 0
@@ -131,6 +131,39 @@
 
 ---
 
+## C11 — Producto y diseño propios
+
+Se evalúa sobre lo que la feature añade o cambia: el código heredado no se
+reescribe por C11. Una feature listada en `exenta:` de `docs/product.md`
+(empezó antes de este checkpoint) lo marca N/A.
+
+- [ ] `docs/product.md` está `approved` (o `skipped` por decisión humana) y la
+      feature usa su vocabulario del dominio (§5) en requisitos, nombres de
+      código, endpoints y textos; respeta sus reglas del negocio (§6) y no hace
+      nada de su "Fuera de alcance" (§9)
+- [ ] Si la feature tiene interfaz: `docs/visual-direction.md` está `approved`
+      (o `skipped` por decisión humana) y la feature usa solo sus tokens
+      (color, tipografía, espaciado, radios, movimiento). Ningún color, fuente
+      o tamaño suelto fuera del sistema, ni la paleta por defecto del
+      framework, ni valores arbitrarios
+- [ ] Cada pantalla o componente nuevo cubre los estados que pide su spec
+      (los de `docs/visual-direction.md` §6 que le aplican)
+- [ ] Los textos son reales y con la voz de `docs/product.md` §7: los botones
+      nombran la acción, los errores dicen qué pasó y cómo seguir, sin lorem
+      ipsum, relleno ni métricas o testimonios inventados
+- [ ] Cumple el mínimo de accesibilidad de `docs/visual-direction.md` §8:
+      contraste AA, foco visible, teclado, objetivos táctiles de 44 px,
+      `prefers-reduced-motion` (en móvil, el equivalente de la plataforma).
+      Foco y teclado se verifican con un test e2e o quedan anotados como
+      verificación manual para el humano
+- [ ] No aparece ningún patrón de `docs/visual-direction.md` §9 ni de
+      `.claude/skills/harness-product-design/generic-tells.md` que el producto no pida
+- [ ] Si hay una skill de revisión de interfaz instalada (p. ej.
+      `web-design-guidelines`), su revisión de los archivos de la feature no
+      deja hallazgos sin resolver o justificar en `progress/review_<feature>.md`
+
+---
+
 **Cómo usar este archivo:**
 El agente `reviewer` recorre cada checkbox relevante a la feature trabajada,
-marca `[x]` o `[ ]`, y rechaza el cierre si queda alguno vacío en C1–C10.
+marca `[x]` o `[ ]`, y rechaza el cierre si queda alguno vacío en C1–C11.
