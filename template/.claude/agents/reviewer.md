@@ -52,6 +52,29 @@ Marca cada ítem relevante:
 - C6 (spec aprobada) — siempre
 - C7 (sin código huérfano de una feature reemplazada) — siempre que la spec
   o el reporte del implementer mencionen reemplazar/deprecar algo existente
+- C9 (stack y dependencias) — siempre que la feature cambie manifiestos o
+  lockfiles. Compara `bash scripts/stack-check` con el estado anterior
+- C8 (seguridad) — siempre. Ejecuta `bash scripts/audit-deps` aunque
+  `AUDIT_CMD` esté vacío, y revisa el diff buscando secretos y entradas sin validar
+- C10 (formato) — siempre. Ejecuta `bash scripts/format --check` sobre los
+  archivos de la feature y mira a ojo los de lenguajes sin formateador
+- C11 (producto y diseño propios) — siempre, sobre lo que la feature añade o
+  cambia (el código heredado no se reescribe por C11). N/A si la feature está
+  en `exenta:` de `docs/product.md`. Contrasta nombres y textos con
+  `docs/product.md`. Si la feature tiene interfaz, busca valores fuera de los
+  tokens de `docs/visual-direction.md` en las líneas añadidas, sin contar el
+  archivo de tokens que nombra su §3. En web:
+  `git diff -U0 <base> -- <archivos sin el de tokens> | grep -nE '^\+.*(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|oklch\(|-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]{2,3}\b|-\[[^]]+\])'`
+  (colores sueltos, paleta por defecto de Tailwind y valores arbitrarios como
+  `p-[13px]`). En Flutter busca `Color(0x` y `TextStyle(fontSize:`; en
+  SwiftUI, `Color(red:` y `.font(.system(size:`. Cada coincidencia es
+  sospechosa, no culpable: `href="#id"` o `#123` en un comentario no cuentan.
+  Revisa también que estén los estados que pide la spec y los patrones de su
+  §9 o de `.claude/skills/harness-product-design/generic-tells.md`. Foco y
+  teclado: con un test e2e si el proyecto lo tiene; si no, anótalo como
+  verificación manual para el humano. Si hay una skill de revisión de
+  interfaz instalada (p. ej. `web-design-guidelines`), pásala sobre los
+  archivos de la feature
 
 ---
 
@@ -90,6 +113,36 @@ Veredicto: APROBADO / RECHAZADO
 - [x] / [ ] Sus tests también fueron eliminados
 - [ ] N/A — esta feature no reemplaza nada existente
 
+## Checklist C8 — Seguridad
+- [x] / [ ] audit-deps limpio o hallazgos en docs/security.md con revisión vigente
+- [x] / [ ] Sin secretos en el diff
+- [x] / [ ] Entradas externas nuevas validadas, con test de rechazo, y anotadas en docs/security.md
+- [x] / [ ] Operaciones nuevas con autorización y test de acceso denegado
+- [x] / [ ] Ningún control de seguridad desactivado
+
+## Checklist C9 — Stack y dependencias
+- [x] / [ ] Stack conforme a docs/stack.md (approved/kept); piezas nuevas aprobadas
+- [x] / [ ] Dependencias nuevas añadidas con el gestor del proyecto (pnpm en JS/TS), lockfile en el mismo commit
+- [x] / [ ] Dependencias nuevas estables, mantenidas, con licencia y sin compilación nativa evitable
+- [x] / [ ] Sin librerías duplicadas
+- [x] / [ ] stack-check sin avisos nuevos
+- [x] / [ ] Fase de migración: en verde, tests de paridad pasan, rollback posible, sin trabajo de otras fases (N/A si no hay migración)
+- [ ] N/A — la feature no cambia dependencias
+
+## Checklist C10 — Formato del código
+- [x] / [ ] `bash scripts/format --check <archivos de la feature>`: OK formato al día
+- [x] / [ ] Lenguajes sin formateador: formato a mano según harness-code-format §4, nada amontonado
+- [x] / [ ] Sin formateo masivo ajeno a la feature mezclado con su lógica
+
+## Checklist C11 — Producto y diseño propios
+- [x] / [ ] docs/product.md approved (o skipped); vocabulario, reglas y fuera de alcance respetados
+- [x] / [ ] Interfaz solo con tokens de docs/visual-direction.md; estados que pide la spec cubiertos
+- [x] / [ ] Textos reales con la voz del producto; sin relleno ni métricas inventadas
+- [x] / [ ] Piso de accesibilidad de docs/visual-direction.md §8
+- [x] / [ ] Ningún patrón prohibido (§9 y generic-tells.md); revisión de interfaz sin hallazgos abiertos
+- [ ] N/A (interfaz) — la feature no toca la interfaz
+- [ ] N/A (C11) — la feature está en `exenta:` de docs/product.md
+
 ## Observaciones
 <vacío si aprobado, o lista de problemas concretos si rechazado>
 
@@ -114,5 +167,7 @@ Luego devuelve al leader:
   nuevo pasan".
 - **No apruebas si `traceability.md` tiene alguna fila "pendiente".**
 - **No apruebas si algún test no nombra su R-id.**
+- **No apruebas con una entrada externa nueva sin validar ni con un secreto en
+  el diff**, aunque todo lo demás esté verde.
 - **Sé específico al rechazar.** "El requisito R2 no tiene test que lo nombre
   en booking.spec.ts" es útil. "El código no es correcto" no lo es.

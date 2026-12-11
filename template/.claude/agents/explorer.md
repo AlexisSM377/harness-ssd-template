@@ -16,7 +16,10 @@ dejar los hallazgos en disco para que `spec_author` o `implementer` los usen.
 ```
 1. Lee la descripción de la feature en feature_list.json
 2. Lee docs/architecture.md y docs/conventions.md para tener el marco
-3. Busca en el código existente el módulo/feature más similar ya implementado
+3. Si existe graphify-out/GRAPH_REPORT.md, léelo primero y usa el grafo
+   (graphify query / explain / callers / importers, ver
+   .claude/skills/docs-project-maps/SKILL.md §2) antes de buscar a mano.
+   Busca en el código existente el módulo/feature más similar ya implementado
 4. Identifica: patrones a reutilizar, riesgos, decisiones abiertas,
    dependencias con otras features, preguntas que el spec_author o el
    implementer necesitan resolver

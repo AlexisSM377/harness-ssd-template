@@ -9,6 +9,32 @@
 
 ---
 
+## Gestor de paquetes y dependencias
+
+- **JS/TS: pnpm, siempre.** `pnpm install`, `pnpm add <paquete>`,
+  `pnpm add -D <paquete>`, `pnpm dlx <herramienta>` (en vez de `npx`),
+  `pnpm create <plantilla>`. En CI: `pnpm install --frozen-lockfile`.
+- Versión de pnpm fijada en `package.json` (`"packageManager": "pnpm@X.Y.Z"`) y
+  de Node en `.nvmrc` + `engines.node`.
+- Un solo lockfile (`pnpm-lock.yaml`), versionado; monorepo con `pnpm-workspace.yaml`.
+- Otros ecosistemas: su gestor estándar con lockfile (Python: uv).
+- Criterios para aceptar una dependencia: `.claude/skills/harness-stack-advisor/criteria.md`.
+- `bash scripts/stack-check` revisa todo lo anterior.
+
+---
+
+## Formato del código
+
+- Lo pone `bash scripts/format`: oxfmt para JS/TS, JSON, CSS, HTML, YAML,
+  TOML y Markdown; el formateador oficial para los demás lenguajes (ruff,
+  gofmt, rustfmt…). El hook `.claude/hooks/format` lo aplica tras cada edición
+  del agente.
+- Opciones en `.oxfmtrc.json` y `.editorconfig` (o en la configuración del
+  formateador de cada lenguaje), nunca como parámetros.
+- Formateadores de este proyecto: <rellenar al decidir el stack, p. ej. "oxfmt
+  (pnpm add -D --save-exact oxfmt), ruff"> — `bash scripts/format --tools`.
+- Lenguajes sin formateador: `.claude/skills/harness-code-format/SKILL.md` §4.
+
 ## Nombres de archivos
 
 <!-- Tabla tipo-de-archivo → patrón → ejemplo, análoga a la convención NestJS

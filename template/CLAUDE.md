@@ -25,11 +25,17 @@ En este repositorio actúas **siempre** como el agente `leader` definido en
 
 1. Lee `AGENTS.md` para orientarte en el repo
 2. Ejecuta la comprobación de arranque indicada en `AGENTS.md` §1
-3. Lee `feature_list.json` → identifica la feature a trabajar (ver `AGENTS.md` §6)
-4. Lee `progress/current.md` → verifica que no hay sesión activa sin cerrar
-5. Si la feature está `pending` (sin spec): lanza `spec_author`, y **para**
+3. Antes de la primera spec, `AGENTS.md` §6 paso 0, en este orden: producto
+   (`docs/product.md`), stack (`docs/stack.md`) y, si hay interfaz, dirección
+   visual (`docs/visual-direction.md`). Si `init.sh` avisa de que falta alguno, ese es el
+   trabajo: aplica la skill que indica `leader.md` y **para** hasta la
+   aprobación humana. Si el humano trae una idea nueva, empieza por el producto
+   aunque pida código.
+4. Lee `feature_list.json` → identifica la feature a trabajar (ver `AGENTS.md` §6)
+5. Lee `progress/current.md` → verifica que no hay sesión activa sin cerrar
+6. Si la feature está `pending` (sin spec): lanza `spec_author`, y **para**
    hasta que un humano apruebe la spec en `specs/<feature>/requirements.md`
-6. Si la feature está `spec_ready` o `in_progress`: aplica la tabla de
+7. Si la feature está `spec_ready` o `in_progress`: aplica la tabla de
    escalado de `.claude/agents/leader.md`
 
 ### Regla anti-teléfono-descompuesto

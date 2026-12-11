@@ -50,12 +50,76 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
   feature marcada `done`; `spec_ready` e `in_progress` también exigen aprobación.
 - `template/init.sh` trata la divergencia entre `STATUS.md` y
   `feature_list.json` como error bloqueante, no como aviso.
+- `template/scripts/detect-stack` + skill `harness-stack-skills` — **nuevo**
+  (plan 011): detecta el stack desde los manifiestos, propone skills revisadas
+  en `.claude/stack-profile.md` con gate humano, e `init.sh` avisa cuando el
+  stack cambia. `apply-template.sh` usa el stack detectado si no se indica uno.
+- `template/scripts/audit-deps` + skill `security-vuln-patch` — **nuevo**
+  (plan 011, extensión): auditoría de vulnerabilidades por ecosistema con
+  `AUDIT_CMD` opcional en `init.sh`, y triage/parcheo por el flujo del harness.
+  `harness-stack-skills` cubre además pruebas, deploy, seguridad y SEO (solo
+  proyectos `public`).
+- Endurecimiento (plan 012): `.gitignore` con secretos e `init.sh` que falla si
+  hay uno versionado; `scripts/skills-lock` + `skills.lock` (instalación fijada
+  al commit revisado, verificación por hash en `init.sh`); permisos en
+  `.claude/settings.json`; checkpoint C8 + `docs/security.md` con riesgos
+  aceptados que vencen; `apply-template.sh --upgrade` con manifiesto y fusión
+  a tres bandas; CI del proyecto destino con auditoría semanal; `GEMINI.md`.
+- Mapas del proyecto (plan 013): `scripts/project-maps` + skill
+  `docs-project-maps`. Grafo de graphify para agentes (solo código, sin red) y
+  diagramas de archify en `docs/maps/` para personas; avisos en `init.sh` y
+  paso en el cierre de cada feature.
+- Decisión de stack (plan 014): skill `harness-stack-advisor` (recomienda desde
+  una idea o diagnostica uno existente), `docs/stack.md` con gate humano
+  (`approved`/`kept`) que bloquea `in_progress`, `scripts/stack-check` (pnpm,
+  lockfile, versiones fijadas, Docker) y checkpoint C9 de dependencias.
+- Migración dirigida y puntuación de skills (plan 015): Modo C de
+  `harness-stack-advisor` (equivalencias, estrategia incremental, tests de
+  paridad, fases `migracion-*`, rollback), estado `migrating` en
+  `docs/stack.md`, búsqueda de skills para el stack destino con temporales, y
+  puntuación de 100 puntos con las señales reales de skills.sh.
+- Correcciones de la revisión de código (plan 016): 8 hallazgos confirmados y
+  corregidos con prueba (permisos de skills, riesgos aceptados, `--upgrade` a
+  mitad de feature, falsos positivos de secretos, auditoría, borrados respetados).
+- Guardián y sandbox (plan 017): hook `PreToolUse` `.claude/hooks/guard` que
+  revisa cada comando y ruta (secretos, skills, push forzado) y sandbox de
+  Claude Code activado; `init.sh` avisa si faltan bubblewrap/socat.
+- Diagrama del stack (plan 018): stack-diagram como tercer mapa opcional
+  (`project-maps stack`), instalado fijando el commit revisado y solo con
+  aprobación; `.graphifyignore` saca `.claude/` del grafo.
+- Formato del código (plan 019): `scripts/format` con oxfmt para JS/TS y web
+  y el formateador oficial de cada lenguaje; hook `PostToolUse`
+  `.claude/hooks/format` que formatea lo que escribe el agente y le avisa en
+  los lenguajes sin formateador (skill `harness-code-format`); checkpoint C10.
+- Herramientas que faltan (plan 020): `scripts/setup-tools` dice qué falta,
+  para qué y cómo instalarlo; `--install` lo instala y, si hacen falta
+  permisos de administrador, el sistema se los pide al humano (ventana de
+  contraseña en Linux y macOS, UAC en Windows).
+- Producto y diseño propios (plan 021): skill `harness-product-design` que
+  entrevista al humano y escribe `docs/product.md` (usuarios, vocabulario,
+  reglas, voz) y, si hay interfaz, `docs/visual-direction.md` (dirección visual elegida
+  entre 2 o 3, como tokens y reglas); checkpoint C11; `detect-stack --roles`
+  y búsqueda de skills por oficio (diseño, frontend, backend, base de datos)
+  con candidatas ya revisadas en `harness-stack-skills/sources.md`. Revisado
+  el 2026-12-11 con dos revisiones independientes y dos sesiones reales de
+  Claude Code: `skipped` y `not-applicable` exigen la casilla humana, una spec
+  aprobada exige producto definido (con exención al actualizar), la entrevista
+  no sugiere hechos y la dirección visual documenta la interfaz existente en
+  vez de rediseñarla.
 - `plans/` — usado por el skill `/improve` para planes de mejora de este
   mismo repo (plantilla). Planes 001-010 ejecutados y mergeados a `main`.
 
 ---
 
 ## Última sesión
+
+**2026-12-10** — Plan 011: skills según el stack. Nuevo `detect-stack`
+(determinista, sin red, bash 3.2/BSD-compatible), skill `harness-stack-skills`
+(búsqueda vía `find-skills`, revisión de calidad/seguridad/compatibilidad,
+presupuesto de contexto, propuesta con casillas y gate humano), aviso no
+bloqueante en `init.sh` basado en huella del stack, detección automática en
+`apply-template.sh`, y `tests/detect-stack-test.sh`. Suite completa en verde
+en Linux; ShellCheck y macOS pendientes de CI.
 
 **2026-07-28** — Se detectó que Claude Code no autodetecta skills anidadas
 en subcarpetas por categoría (solo escanea `.claude/skills/<nombre>/SKILL.md`,

@@ -22,6 +22,7 @@ checkpoint_max="$(
     /^## C[0-9]+ / {
       checkpoint = $2
       sub(/^C/, "", checkpoint)
+      checkpoint += 0 # número, no texto: "10" < "9" como texto
       if (checkpoint > max) max = checkpoint
     }
     END {
