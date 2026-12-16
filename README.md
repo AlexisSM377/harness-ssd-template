@@ -348,6 +348,11 @@ la sincronización entre `STATUS.md` y `feature_list.json`. Los formateadores,
 los gestores de paquetes y las ventanas de permisos (pkexec, UAC) se prueban
 con versiones falsas: la suite no instala nada ni pide contraseñas.
 
+Además, `./init.sh` avisa, sin ponerse en rojo, de lo que conviene ver pronto:
+las specs que esperan tu aprobación, las ya aprobadas cuya feature sigue en
+`pending`, y los requisitos sin fila en la tabla de trazabilidad (al cerrar la
+feature, esto último sí es un error).
+
 ---
 
 ## Multi-IA
@@ -597,6 +602,8 @@ Todo lo que escribe el agente queda con formato, en tres niveles:
   `--upgrade` no los ve como modificados. Para excluir más, `FORMAT_EXCLUDE`.
 - **Nunca descarga nada:** usa oxfmt de `node_modules/.bin` o el del PATH,
   nunca `npx`. Un formateador que falta se avisa, no se instala solo.
+- **Lenguajes sin formateador** (SQL, por ejemplo): avisa de los archivos con
+  líneas de más de 100 caracteres, para partirlas a mano.
 - Configuración en `.oxfmtrc.json` y `.editorconfig`, nunca como parámetros.
 
 ---
