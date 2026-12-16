@@ -1,0 +1,1063 @@
+#!/usr/bin/env bash
+# agent-team — Reparte las features aprobadas entre los agentes instalados
+# (Claude Code, Codex, OpenCode, Antigravity) y las hace a la vez con herdr.
+#
+# Cada feature va en su propia copia del proyecto (un worktree de git, en la
+# rama equipo/<feature>): un agente la implementa, OTRO distinto la revisa y,
+# si la aprueba y ./init.sh pasa ya unida a tu rama, se integra. Nunca hace push.
+#
+# Uso:
+#   agent-team doctor               ¿Hay herdr y agentes? Qué falta.
+#   agent-team propose              Escribe .claude/agent-team.md para que el
+#                                   humano elija agentes y lo apruebe (una vez).
+#   agent-team plan                 Qué puede empezar ya, qué espera y por qué.
+#   agent-team specs <feature...>   Escribe a la vez las specs de esas features
+#   agent-team specs --all          (o de todas las pending sin spec) y las deja
+#                                   en tu rama esperando tu aprobación.
+#   agent-team run                  Lo hace todo: reparte, revisa, corrige e
+#                                   integra hasta acabar o necesitar al humano.
+#                                   Sale con 0 (todo hecho) o 3 (te necesita).
+#   agent-team status [--summary]   Cómo va cada feature (--summary: init.sh).
+#
+# Paso a paso (es lo que hace run):
+#   agent-team start <feature> [agente]    agent-team review <feature> [agente]
+#   agent-team fix <feature> [agente]      agent-team integrate <feature>
+#   agent-team stop [feature]       Cierra su agente; la rama y la copia se quedan.
+#
+# Reglas que cumple este script:
+#   - Nunca escribe ni pulsa teclas dentro de un agente: el encargo va en un
+#     archivo y se le pasa al arrancar. Si un agente pregunta algo (confianza en
+#     la carpeta, permisos), lo contesta el humano.
+#   - Que herdr diga "terminado" no basta: cuenta el informe en un commit.
+#   - No quita protecciones a los agentes (nada de --dangerously-…).
+#
+# Variables: HERDR_BIN, AGENT_TEAM_POLL (segundos entre miradas, 10),
+# AGENT_TEAM_QUIET (segundos parado sin terminar antes de relevarlo, 120).
+set -euo pipefail
+
+ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}"
+cd "$ROOT"
+
+HERDR="${HERDR_BIN:-herdr}"
+WORK="$ROOT/.agent-team"
+PROFILE=".claude/agent-team.md"
+POLL="${AGENT_TEAM_POLL:-10}"
+QUIET="${AGENT_TEAM_QUIET:-120}"
+MAX_FIXES=3
+# Los lleva el leader en la copia principal: de las ramas no se aceptan cambios
+COORDINATION="feature_list.json STATUS.md progress/current.md progress/history.md"
+# Agentes que este script sabe lanzar, y otros que herdr reconoce
+KINDS="claude codex opencode agy"
+OTHER_KINDS="gemini cursor-agent copilot amp droid kimi qwen grok hermes kilo qodercli devin cline pi"
+
+say() { printf '%s\n' "$1"; }
+event() { printf '%s  %s\n' "$(date +%H:%M)" "$1"; }
+die() {
+  printf 'agent-team: %s\n' "$1" >&2
+  [ ! -d "$WORK" ] || printf '%s\n' "$1" >"$WORK/error"
+  exit 1
+}
+has() { command -v "$1" >/dev/null 2>&1; }
+query() { (cd "$1" && shift && bash "$ROOT/scripts/feature-list-query" "$@"); }
+
+json_get() { # ruta.con.puntos; el JSON llega por la entrada
+  if [ "${HARNESS_JSON_RUNTIME:-}" != "python3" ] && has node; then
+    node -e '
+      let text = "";
+      process.stdin.on("data", d => { text += d; }).on("end", () => {
+        try {
+          let value = JSON.parse(text);
+          for (const key of process.argv[1].split(".")) value = value == null ? value : value[key];
+          if (value != null) console.log(String(value));
+        } catch {}
+      });' "$1"
+  else
+    python3 -c '
+import json, sys
+try:
+    value = json.load(sys.stdin)
+    for key in sys.argv[1].split("."):
+        value = value.get(key) if isinstance(value, dict) else None
+    if value is not None:
+        print(value)
+except ValueError:
+    pass' "$1"
+  fi
+}
+
+# ── Agentes ──────────────────────────────────────────────────
+
+agent_note() {
+  case "$1" in
+    claude) printf 'Claude Code. Envía el código a Anthropic. Usa los permisos, el guardián y el aislamiento del proyecto' ;;
+    codex) printf 'Codex. Envía el código a OpenAI. Trabaja aislado; cada excepción pasa por su revisión automática' ;;
+    opencode) printf 'OpenCode. Envía el código al proveedor del modelo que tengas configurado. SIN aislamiento ni guardián: ejecuta comandos sin preguntar' ;;
+    agy) printf 'Antigravity. Envía el código a Google. Aún sin probar con este harness' ;;
+  esac
+}
+
+# Argumentos con los que arranca cada agente, con el encargo incluido
+agent_args() { # agente rol encargo → ARGS
+  case "$1" in
+    claude) ARGS=(--agent "$2" --permission-mode auto "$3") ;;
+    # El aviso de actualización de Codex ofrece por defecto ejecutar un script de internet
+    codex) ARGS=(--approve-for-me -c check_for_update_on_startup=false "$3") ;;
+    opencode) ARGS=(--prompt "$3") ;;
+    agy) ARGS=(--mode auto --prompt-interactive "$3") ;;
+    *) die "no sé lanzar el agente '$1' (sé: $KINDS)" ;;
+  esac
+}
+
+signed_in() { # solo mira el código de salida: no muestra la cuenta
+  case "$1" in
+    claude) claude auth status >/dev/null 2>&1 </dev/null ;;
+    codex) codex login status >/dev/null 2>&1 </dev/null ;;
+    *) return 0 ;;
+  esac
+}
+
+installed_kinds() {
+  local k
+  for k in $KINDS; do if has "$k"; then printf '%s\n' "$k"; fi; done
+}
+
+profile_value() {
+  awk -v key="$1" '
+    { sub(/\r$/, "") }
+    NR == 1 && $0 == "---" { on = 1; next }
+    on && $0 == "---" { exit }
+    on && index($0, key ":") == 1 { sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]*#.*/, ""); print; exit }
+  ' "$PROFILE" 2>/dev/null || true
+}
+
+team_approved() {
+  [ -f "$PROFILE" ] && [ "$(profile_value status)" != "off" ] &&
+    grep -Eq '^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Aprobado por humano[[:space:]]+\(fecha:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}\)' "$PROFILE"
+}
+
+# Agentes marcados por el humano e instalados, en el orden de la tabla
+team_agents() {
+  local k
+  sed -n 's/^|[[:space:]]*\[[xX]\][[:space:]]*|[[:space:]]*\([a-z]*\)[[:space:]]*|.*/\1/p' "$PROFILE" 2>/dev/null |
+    while IFS= read -r k; do
+      case " $KINDS " in *" $k "*) if has "$k"; then printf '%s\n' "$k"; fi ;; esac
+    done
+}
+
+max_parallel() {
+  local n
+  n="$(profile_value max_parallel)"
+  case "$n" in ''|*[!0-9]*|0) n=3 ;; esac
+  printf '%s\n' "$n"
+}
+
+# El agente del equipo con menos trabajo, sin contar los excluidos si hay otro
+pick_agent() {
+  local k excluded=" $* " pool=""
+  for k in $(team_agents); do
+    case "$excluded" in *" $k "*) ;; *) pool="$pool $k" ;; esac
+  done
+  [ -n "$pool" ] || pool="$(team_agents | tr '\n' ' ')"
+  for k in $pool; do
+    printf '%s %s\n' "$(active_features | while IFS= read -r f; do sget "$f" agent; done | grep -cx "$k" || true)" "$k"
+  done | awk 'NR == 1 || $1 < min { min = $1; best = $2 } END { print best }'
+}
+
+# ── Estado en disco (.agent-team/, fuera de git) ─────────────
+
+sget() { sed -n "s/^$2=//p" "$WORK/state/$1" 2>/dev/null || true; }
+sset() {
+  local file="$WORK/state/$1"
+  { grep -v "^$2=" "$file" 2>/dev/null || true; printf '%s=%s\n' "$2" "$3"; } >"$WORK/state.new"
+  mv "$WORK/state.new" "$file"
+}
+active_features() {
+  local file
+  for file in "$WORK"/state/*; do
+    [ ! -f "$file" ] || printf '%s\n' "${file##*/}"
+  done
+}
+
+in_worker_copy() { [ -f "$WORK/encargo.md" ]; }
+
+prepare_work() {
+  local exclude
+  mkdir -p "$WORK/state"
+  rm -f "$WORK/error"
+  # También en las copias, aunque el .gitignore del proyecto no lo incluya
+  exclude="$(git rev-parse --git-common-dir)/info/exclude"
+  mkdir -p "$(dirname "$exclude")"
+  grep -qx '/.agent-team/' "$exclude" 2>/dev/null || printf '/.agent-team/\n' >>"$exclude"
+}
+
+require_team() {
+  ! in_worker_copy || die "esta es la copia de trabajo de un agente: el equipo solo se maneja desde la principal"
+  has "$HERDR" || die "herdr no está instalado. Mira: bash scripts/agent-team doctor"
+  git rev-parse -q --verify HEAD >/dev/null 2>&1 || die "el proyecto necesita un repositorio git con al menos un commit"
+  [ -f "$PROFILE" ] || die "falta elegir el equipo: bash scripts/agent-team propose"
+  team_approved || die "el equipo espera la aprobación humana en $PROFILE (solo el humano marca las casillas)"
+  [ -n "$(team_agents)" ] || die "ningún agente marcado en $PROFILE está instalado"
+  prepare_work
+}
+
+require_active() { [ -f "$WORK/state/$1" ] || die "la feature '$1' no está en marcha. Mira: bash scripts/agent-team status"; }
+
+# ── herdr ────────────────────────────────────────────────────
+
+SESSION=""
+SOCKET=""
+
+hd() {
+  if [ -n "$SESSION" ]; then
+    (unset HERDR_SOCKET_PATH HERDR_ENV && "$HERDR" --session "$SESSION" "$@" </dev/null)
+  elif [ -n "$SOCKET" ]; then
+    HERDR_SOCKET_PATH="$SOCKET" "$HERDR" "$@" </dev/null
+  else
+    "$HERDR" "$@" </dev/null
+  fi
+}
+
+short_hash() { printf '%s' "$ROOT" | cksum | awk '{ printf "%04x", $1 % 65536 }'; }
+
+load_session() {
+  SESSION="$(sed -n 's/^session=//p' "$WORK/herdr" 2>/dev/null || true)"
+  SOCKET="$(sed -n 's/^socket=//p' "$WORK/herdr" 2>/dev/null || true)"
+}
+
+# Dentro de herdr se usa la sesión del humano; fuera, una propia del proyecto:
+# así nunca se toca una sesión suya desde fuera.
+ensure_session() {
+  local i
+  load_session
+  if [ -z "$SESSION$SOCKET" ]; then
+    if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_SOCKET_PATH:-}" ]; then
+      SOCKET="$HERDR_SOCKET_PATH"
+      printf 'socket=%s\n' "$SOCKET" >"$WORK/herdr"
+    else
+      SESSION="harness-$(basename "$ROOT" | LC_ALL=C tr -c 'A-Za-z0-9\n' '-' | cut -c1-20)-$(short_hash)"
+      printf 'session=%s\n' "$SESSION" >"$WORK/herdr"
+    fi
+  fi
+  if hd workspace list >/dev/null 2>&1; then return 0; fi
+  if [ -z "$SESSION" ]; then
+    rm -f "$WORK/herdr"
+    die "la sesión de herdr donde trabajaba el equipo ya no responde. Repite la orden para usar otra"
+  fi
+  (unset HERDR_SOCKET_PATH HERDR_ENV && nohup "$HERDR" --session "$SESSION" server >"$WORK/herdr.log" 2>&1 </dev/null &)
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    if hd workspace list >/dev/null 2>&1; then return 0; fi
+    [ "$i" = 20 ] || sleep 0.5
+  done
+  die "no se pudo arrancar herdr. Detalle: .agent-team/herdr.log"
+}
+
+where_to_look() {
+  load_session
+  if [ -n "$SESSION" ]; then
+    printf 'herdr session attach %s' "$SESSION"
+  else
+    printf 'la barra lateral de herdr'
+  fi
+}
+
+notify() { hd notification show "$1" --body "$2" --sound request >/dev/null 2>&1 || true; }
+
+# El espacio de la feature, abriéndolo otra vez si se cerró
+ensure_workspace() {
+  local out ws
+  ws="$(sget "$1" workspace)"
+  if [ -n "$ws" ] && hd workspace get "$ws" >/dev/null 2>&1; then return 0; fi
+  out="$(hd worktree open --cwd "$ROOT" --path "$(sget "$1" path)" --label "$1" --no-focus 2>&1)" ||
+    die "herdr no pudo abrir la copia de $1: $out"
+  ws="$(printf '%s' "$out" | json_get result.workspace.workspace_id)"
+  [ -n "$ws" ] || die "herdr no dijo qué espacio abrió para $1: $out"
+  sset "$1" workspace "$ws"
+  sset "$1" tab ""
+}
+
+# ── Encargos ─────────────────────────────────────────────────
+
+write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
+  local f="$1" role="$2" why="$3" path branch base slot
+  path="$(sget "$f" path)" branch="$(sget "$f" branch)" base="$(sget "$f" base)" slot="$(sget "$f" slot)"
+  mkdir -p "$path/.agent-team"
+  rm -f "$path/.agent-team/bloqueo.md"
+  {
+    printf '# Encargo: %s de %s\n\n' "$role" "$f"
+    printf 'Trabajas solo en esta copia del proyecto (rama `%s`). Otros agentes hacen\n' "$branch"
+    printf 'otras features a la vez en otras copias.\n\n'
+    printf '1. Lee `AGENTS.md` y `.claude/agents/%s.md`: ese es tu rol. No eres el\n' "$role"
+    printf '   leader, aunque `CLAUDE.md` o `AGENTS.md` hablen de él, y no lanzas otros agentes.\n'
+    if [ "$role" = implementer ]; then
+      printf '2. Implementa solo `%s`, con su spec aprobada de `specs/%s/`.\n' "$f" "$f"
+      case "$why" in
+        correcciones)
+          printf '   **Ya está hecha, pero el reviewer la rechazó.** Corrige lo que dice\n   `progress/review_%s.md` y nada más, y actualiza tu informe.\n' "$f" ;;
+        integracion)
+          printf '   **Ya está aprobada, pero choca con lo que otros integraron.** Haz\n   `git merge %s`, resuelve los conflictos conservando lo que hacen las dos partes\n   y anótalo en tu informe. En %s quédate\n   con la versión de `%s`.\n' "$base" "$(coordination_list)" "$base" ;;
+        pruebas)
+          printf '   **Ya está aprobada, pero unida a `%s` no pasa `./init.sh`** (salida en\n   `.agent-team/init.log`). Haz `git merge %s`, corrige la causa y anótalo en tu informe.\n' "$base" "$base" ;;
+        relevo)
+          printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
+      esac
+      printf '3. Al terminar: `./init.sh` en verde, `specs/%s/traceability.md` completa y\n' "$f"
+      printf '   `progress/impl_%s.md` escrito. Haz commit de todo, también del informe y la\n' "$f"
+      printf '   trazabilidad: lo que no esté en un commit no cuenta como terminado.\n\n'
+    elif [ "$role" = spec_author ]; then
+      printf '2. Escribe solo la spec de `%s`, en `specs/%s/`, a partir de `specs/_template/`.\n' "$f" "$f"
+      printf '   Nada de código. Lee también las specs de las features de las que depende.\n'
+      [ "$why" != relevo ] ||
+        printf '   **Otro agente la dejó a medias:** mira `git log %s..` y `git status`, y sigue desde ahí.\n' "$base"
+      printf '3. Lo que deba decidir el humano (negocio, dinero, alcance, quién ve qué) no lo\n'
+      printf '   decides tú ni te detiene: escríbelo al final de `requirements.md`, en\n'
+      printf '   `## Preguntas para el humano`, numerado y con tu recomendación.\n'
+      printf '4. No marques la aprobación ni cambies el estado de la feature.\n'
+      printf '5. Lo último: `progress/spec_%s.md`, un resumen de 15 líneas como máximo (qué\n' "$f"
+      printf '   hará, supuestos y preguntas). Haz commit de todo: con ese resumen en un\n'
+      printf '   commit se da la spec por terminada.\n\n'
+    else
+      printf '2. Revisa `%s` contra `specs/%s/` y `CHECKPOINTS.md`. La implementó otro\n' "$f" "$f"
+      printf '   agente (%s). Sus cambios: `git diff %s...HEAD`.\n' "$(sget "$f" impl_agent)" "$base"
+      printf '3. No cambies código. Escribe `progress/review_%s.md` con una línea\n' "$f"
+      printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO` y haz commit solo de ese archivo.\n'
+      printf '   En C2, `progress/current.md` lo lleva el leader: N/A.\n\n'
+    fi
+    printf '## Reglas\n\n'
+    printf -- '- No toques %s:\n  los actualiza el leader al integrar.\n' "$(coordination_list)"
+    printf -- '- Nada de `git push`, PR, cambiar de rama ni tocar otras carpetas.\n'
+    printf -- '- No abras `.env`, claves ni credenciales: para saber qué variables hay está\n  `.env.example`. No instales skills ni servidores MCP.\n'
+    printf -- '- Nadie va a contestarte: no preguntes. Si no puedes seguir (falta una decisión,\n  un acceso, la spec se contradice), explícalo en `.agent-team/bloqueo.md` y termina.\n'
+    printf -- '- Eres el trabajador n.º %s (variable `HARNESS_WORKER`). Si levantas un servidor o\n  una base de datos de pruebas, usa un puerto o un nombre propio (3000 + %s, `test_%s`).\n' "$slot" "$slot" "$slot"
+  } >"$path/.agent-team/encargo.md"
+}
+
+coordination_list() {
+  local out="" file
+  for file in $COORDINATION; do out="$out${out:+, }\`$file\`"; done
+  printf '%s' "$out"
+}
+
+launch() { # feature rol agente motivo
+  local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
+  path="$(sget "$f" path)"
+  ensure_workspace "$f"
+  write_brief "$f" "$role" "$why"
+  agent_args "$kind" "$role" "Lee .agent-team/encargo.md y haz lo que dice."
+  round=$(($(sget "$f" round) + 1))
+  # Nombre único en herdr: proyecto, feature y ronda
+  name="t$(short_hash)-$(sget "$f" slot)-$(sget "$f" uid)-$round"
+
+  tab="$(sget "$f" tab)"
+  out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
+    --env "HARNESS_WORKER=$(sget "$f" slot)" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+  pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
+  [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
+  [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
+
+  sset "$f" role "$role"
+  sset "$f" agent "$kind"
+  sset "$f" round "$round"
+  sset "$f" pane "$pane"
+  sset "$f" tab "$(printf '%s' "$out" | json_get result.root_pane.tab_id)"
+  sset "$f" start "$(git -C "$path" rev-parse HEAD)"
+  sset "$f" quiet ""
+  sset "$f" notified ""
+  sset "$f" attention ""
+  if [ "$role" = reviewer ]; then sset "$f" rev_agent "$kind"; else sset "$f" impl_agent "$kind"; fi
+
+  for try in 1 2 3 4 5; do
+    # Con el encargo puesto, el agente se pone a trabajar y herdr puede no verlo
+    # nunca "listo": aunque start dé error, lo que cuenta es si está en su panel
+    if out="$(hd agent start "$name" --kind "$kind" --pane "$pane" --timeout 10000 -- "${ARGS[@]}" 2>&1)" ||
+      [ -n "$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status || true)" ]; then
+      event "$f: $kind empieza como $role"
+      return 0
+    fi
+    # El panel recién creado puede tardar en tener la terminal lista
+    [ "$try" = 5 ] || sleep 1
+  done
+  die "$kind no arrancó para $f: $out"
+}
+
+# ── Cómo va una feature ──────────────────────────────────────
+
+head_of() { git -C "$(sget "$1" path)" rev-parse HEAD; }
+
+report_of() { # informe que tiene que dejar el rol actual
+  case "$(sget "$1" role)" in
+    reviewer) printf 'progress/review_%s.md' "$1" ;;
+    spec_author) printf 'progress/spec_%s.md' "$1" ;;
+    *) printf 'progress/impl_%s.md' "$1" ;;
+  esac
+}
+
+is_spec() { [ "$(sget "$1" role)" = spec_author ]; }
+
+# Deja en STATE: trabajando | bloqueado | terminado | aprobado | rechazado |
+# parado | problema (con el motivo en REASON)
+worker_state() {
+  local f="$1" path status start report dirty now quiet verdict others screen error
+  STATE=trabajando REASON=""
+  path="$(sget "$f" path)" start="$(sget "$f" start)" report="$(report_of "$f")"
+  if [ -n "$(sget "$f" attention)" ]; then
+    STATE=problema REASON="$(sget "$f" attention)"
+    return 0
+  fi
+  if [ ! -d "$path" ]; then
+    STATE=problema REASON="su copia ya no existe ($path)"
+    return 0
+  fi
+  if [ -z "$start" ]; then
+    STATE=problema REASON="no llegó a arrancar. Repite: bash scripts/agent-team start $f"
+    return 0
+  fi
+  status="$(hd agent get "$(sget "$f" pane)" 2>/dev/null | json_get result.agent.agent_status || true)"
+  case "$status" in
+    working) sset "$f" quiet ""; return 0 ;;
+    blocked)
+      screen="$(hd agent read "$(sget "$f" pane)" --source visible 2>/dev/null | tr -d '│┃║|' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true)"
+      error="$(grep -m 1 '^Error: ' <<<"$screen" | cut -c1-200 || true)"
+      # Un error al arrancar no es una pregunta. Si no hay nada hecho que perder
+      # en esta ronda, se lanza otra vez
+      if [ -n "$error" ] && [ "$(head_of "$f")" = "$start" ] && [ -z "$(git -C "$path" status --porcelain)" ]; then
+        STATE=parado REASON="$(sget "$f" agent) no pudo empezar ($error)"
+        return 0
+      fi
+      STATE=bloqueado REASON="$(sget "$f" agent) espera tu respuesta en $(where_to_look). En pantalla: $(grep '[[:alpha:]]' <<<"$screen" | tail -n 6 | tr '\n' ' ' | cut -c1-300)"
+      return 0 ;;
+  esac
+
+  if [ -f "$path/.agent-team/bloqueo.md" ]; then
+    STATE=problema REASON="no puede seguir: $(tr '\n' ' ' <"$path/.agent-team/bloqueo.md" | cut -c1-300)"
+    return 0
+  fi
+
+  # Lo único que se perdona sin commit es el propio informe
+  dirty="$(git -C "$path" status --porcelain --untracked-files=all | sed 's/^...//')"
+  if [ "$dirty" = "$report" ]; then
+    git -C "$path" add -- "$report" &&
+      git -C "$path" commit -qm "docs(equipo): informe de $f" >/dev/null 2>&1 && dirty=""
+  fi
+  if [ -z "$dirty" ] && [ -n "$(git -C "$path" log --format=%h "$start..HEAD" -- "$report")" ]; then
+    if [ "$(sget "$f" role)" = implementer ]; then STATE=terminado; return 0; fi
+    others="$(git -C "$path" diff --name-only "$start" HEAD | grep -vxF "$report" || true)"
+    if is_spec "$f"; then
+      # Desde el principio de la rama: quizá la empezó otro agente
+      others="$(git -C "$path" diff --name-only "$(sget "$f" base)...HEAD" | grep -vxF "$report" |
+        awk -v dir="specs/$f/" 'index($0, dir) != 1' || true)"
+      if [ -n "$others" ]; then
+        STATE=problema REASON="al escribir la spec cambió archivos que no son suyos: $(printf '%s' "$others" | tr '\n' ' ')"
+      elif [ ! -f "$path/specs/$f/requirements.md" ] || [ ! -f "$path/specs/$f/traceability.md" ]; then
+        STATE=problema REASON="dio la spec por terminada, pero faltan archivos en specs/$f/"
+      elif (cd "$path" && bash "$ROOT/scripts/validate-feature-gates" "$f" spec_ready >/dev/null 2>&1); then
+        STATE=problema REASON="marcó él mismo la aprobación de la spec: eso solo lo hace el humano"
+      else
+        STATE=terminado
+      fi
+      return 0
+    fi
+    if [ -n "$others" ]; then
+      STATE=problema REASON="el reviewer cambió archivos que no son su informe: $(printf '%s' "$others" | tr '\n' ' ')"
+      return 0
+    fi
+    verdict="$(grep -i 'veredicto' "$path/$report" | head -n 1 | tr -d '*_`' | grep -oE 'APROBADO|RECHAZADO' | tr '\n' ' ' || true)"
+    case "$verdict" in
+      "APROBADO ") STATE=aprobado ;;
+      "RECHAZADO ") STATE=rechazado ;;
+      *) STATE=problema REASON="$report no tiene una línea «Veredicto: APROBADO» o «Veredicto: RECHAZADO»" ;;
+    esac
+    return 0
+  fi
+
+  # No trabaja y no ha terminado: puede ser una pausa, o que se quedó sin cuota
+  now="$(date +%s)" quiet="$(sget "$f" quiet)"
+  if [ -z "$quiet" ]; then sset "$f" quiet "$now"; return 0; fi
+  if [ $((now - quiet)) -ge "$QUIET" ]; then
+    STATE=parado REASON="$(sget "$f" agent) lleva $((now - quiet)) s parado sin terminar${dirty:+ (sin commit: $(printf '%s' "$dirty" | tr '\n' ' ' | cut -c1-200))}"
+  fi
+}
+
+# ── Reparto ──────────────────────────────────────────────────
+
+# Una línea por feature sin terminar: nombre|ir o espera|motivo
+plan_lines() {
+  local f active="" specs=0
+  # Una spec a medio escribir ocupa un hueco, pero no toca código
+  for f in $(active_features); do
+    if is_spec "$f"; then specs=$((specs + 1)); else active="$active$f|"; fi
+  done
+  query "$ROOT" plan | awk -F '|' -v max="$(max_parallel)" -v specs="$specs" -v active="$active" '
+    # "./src/a/" y "src/a/**" son "src/a"; con comodines cuenta la carpeta
+    function clean(p) {
+      sub(/^\.\//, "", p); sub(/[^\/]*\*.*$/, "", p); sub(/\/+$/, "", p)
+      return p == "." ? "" : p
+    }
+    # Primera ruta en común entre dos listas ("" si no comparten nada)
+    function shared(a, b,   x, y, i, j, n, m) {
+      n = split(a, x, "\t"); m = split(b, y, "\t")
+      for (i = 1; i <= n; i++) for (j = 1; j <= m; j++) {
+        x[i] = clean(x[i]); y[j] = clean(y[j])
+        if (x[i] == "" || y[j] == "") return "todo el proyecto"
+        if (x[i] == y[j] || index(y[j], x[i] "/") == 1) return y[j]
+        if (index(x[i], y[j] "/") == 1) return x[i]
+      }
+      return ""
+    }
+    { name[NR] = $1; status[$1] = $3; deps[NR] = $4; files[$1] = $5 }
+    END {
+      n = split(active, list, "|")
+      for (i = 1; i < n; i++) if (status[list[i]] != "done") { busy[++count] = list[i]; running[list[i]] = 1 }
+      for (i = 1; i <= NR; i++) if (status[name[i]] == "in_progress" && !running[name[i]]) busy[++count] = name[i]
+      for (i = 1; i <= NR; i++) {
+        f = name[i]; why = ""
+        if (status[f] == "done") continue
+        if (running[f]) continue
+        if (status[f] == "in_progress") { print f "|espera|ya está en marcha en la copia principal"; continue }
+        if (status[f] == "pending") { print f "|espera|sin spec aprobada"; continue }
+        m = split(deps[i], dep, "\t")
+        for (j = 1; j <= m; j++) if (status[dep[j]] != "done") why = why (why ? ", " : "depende de ") dep[j]
+        if (!why) for (j = 1; j <= count; j++) {
+          if (files[f] == "") { why = "no dice qué archivos toca (files_affected): irá sola"; break }
+          if (files[busy[j]] == "") { why = busy[j] " no dice qué archivos toca (files_affected): va sola"; break }
+          path = shared(files[f], files[busy[j]])
+          if (path != "") { why = "toca lo mismo que " busy[j] " (" path ")"; break }
+        }
+        if (!why && count + specs >= max) why = "en cola: máximo " max " a la vez"
+        if (why) { print f "|espera|" why; continue }
+        busy[++count] = f
+        print f "|ir|"
+      }
+    }'
+}
+
+# ── Pasos ────────────────────────────────────────────────────
+
+commit_bookkeeping() { # copia mensaje
+  git -C "$1" commit -qm "$2" >"$WORK/commit.log" 2>&1 ||
+    die "git no pudo guardar «$2»: $(tail -n 3 "$WORK/commit.log" | tr '\n' ' ')"
+}
+
+run_install() { # feature
+  local path cmd
+  path="$(sget "$1" path)"
+  cmd="$(cd "$ROOT" && INSTALL_CMD="" && . ./init.config.sh >/dev/null 2>&1 && printf '%s' "${INSTALL_CMD:-}")"
+  [ -n "$cmd" ] || return 0
+  (cd "$path" && HARNESS_WORKER="$(sget "$1" slot)" bash -c "$cmd") >"$path/.agent-team/install.log" 2>&1 </dev/null
+}
+
+free_slot() {
+  local n=1
+  while grep -qx "slot=$n" "$WORK"/state/* 2>/dev/null; do n=$((n + 1)); done
+  printf '%s\n' "$n"
+}
+
+check_start_args() { # feature agente
+  case "$1" in
+    ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*|*..*|*.lock|*.) die "el nombre '$1' no sirve para una rama: usa letras sin tilde, números y guiones" ;;
+  esac
+  [ -z "$2" ] || grep -qx "$2" <<<"$(team_agents)" || die "'$2' no está en el equipo aprobado ($(team_agents | tr '\n' ' '))"
+}
+
+# Copia nueva (worktree) en su propia rama, con su estado anotado
+make_copy() { # feature rol
+  local f="$1" others base branch out path
+  others="$(git status --porcelain --untracked-files=no | sed 's/^...//' | tr '\n' ' ')"
+  [ -z "$others" ] || event "aviso: los agentes no verán estos cambios sin commit: $others"
+  base="$(git symbolic-ref -q --short HEAD)" || die "la copia principal no está en ninguna rama"
+  branch="equipo/$f"
+  ! git show-ref -q --verify "refs/heads/$branch" ||
+    die "la rama $branch ya existe de otra vez. Si no la quieres, bórrala con git branch -D $branch"
+
+  out="$(hd worktree create --cwd "$ROOT" --branch "$branch" --base HEAD --label "$f" --no-focus 2>&1)" ||
+    die "herdr no pudo crear la copia de $f: $out"
+  path="$(printf '%s' "$out" | json_get result.worktree.path)"
+  [ -n "$path" ] && [ -d "$path" ] || die "herdr no dijo dónde creó la copia de $f: $out"
+  {
+    printf 'path=%s\nbranch=%s\nbase=%s\n' "$path" "$branch" "$base"
+    printf 'workspace=%s\n' "$(printf '%s' "$out" | json_get result.workspace.workspace_id)"
+    printf 'slot=%s\nuid=%s\n' "$(free_slot)" "$(printf '%s' "$f" | cksum | awk '{ printf "%x", $1 }')"
+    printf 'role=%s\nround=0\nfixes=0\ncreated=%s\n' "$2" "$(date +%s)"
+  } >"$WORK/state.start"
+  mv "$WORK/state.start" "$WORK/state/$f"
+}
+
+# Cierra el espacio de herdr y borra la copia y la rama, ya integradas
+drop_copy() { # feature
+  if hd worktree remove --workspace "$(sget "$1" workspace)" >"$WORK/remove.log" 2>&1; then
+    git branch -q -d "$(sget "$1" branch)" 2>/dev/null || true
+  else
+    event "aviso: la copia de $1 sigue en $(sget "$1" path) (tiene archivos sin guardar). Bórrala tú cuando los revises"
+  fi
+  rm -f "$WORK/state/$1"
+}
+
+cmd_start() {
+  local f="$1" kind="${2:-}" line path
+  check_start_args "$f" "$kind"
+  ensure_session
+
+  # Parada con stop, o a medio preparar: sigue donde estaba
+  if [ -f "$WORK/state/$f" ]; then
+    if [ -n "$(sget "$f" start)" ] && [ -z "$(sget "$f" stopped)" ]; then die "$f ya está en marcha ($(sget "$f" agent))"; fi
+    if [ -n "$(sget "$f" start)" ]; then
+      sset "$f" stopped ""
+      if [ "$(sget "$f" role)" = reviewer ]; then cmd_review "$f" "$kind"; return 0; fi
+      launch "$f" "$(sget "$f" role)" "${kind:-$(pick_agent)}" relevo
+      return 0
+    fi
+    if is_spec "$f"; then start_spec "$f"; return 0; fi
+  else
+    line="$(plan_lines | awk -F '|' -v f="$f" '$1 == f')"
+    case "$line" in
+      "$f|ir|") ;;
+      "") die "'$f' no está en feature_list.json o ya está done" ;;
+      *) die "$f no puede empezar ahora: ${line##*|}" ;;
+    esac
+    bash scripts/validate-feature-gates "$f" spec_ready || die "$f no tiene la spec aprobada por el humano"
+    [ -z "$(git status --porcelain -- feature_list.json "specs/$f")" ] ||
+      die "haz commit de feature_list.json y specs/$f: el agente trabaja sobre el último commit"
+    make_copy "$f" implementer
+  fi
+
+  path="$(sget "$f" path)"
+  mkdir -p "$path/.agent-team"
+  run_install "$f" || die "falló INSTALL_CMD en la copia de $f. Detalle: $path/.agent-team/install.log"
+  # En su copia hay una sola feature en marcha: se cumple C2 en todas
+  query "$path" set-status "$f" in_progress || die "no se pudo marcar $f en su copia"
+  if [ -n "$(git -C "$path" status --porcelain -- feature_list.json)" ]; then
+    git -C "$path" add -- feature_list.json
+    commit_bookkeeping "$path" "chore(equipo): empieza $f"
+  fi
+  launch "$f" implementer "${kind:-$(pick_agent)}" nueva
+}
+
+# pending sin spec escrita y sin nadie escribiéndola
+specs_to_write() {
+  local f status
+  query "$ROOT" plan | while IFS='|' read -r f _ status _; do
+    if [ "$status" = pending ] && [ ! -e "specs/$f/requirements.md" ] && [ ! -f "$WORK/state/$f" ]; then printf '%s\n' "$f"; fi
+  done
+}
+
+start_spec() { # feature
+  check_start_args "$1" ""
+  ensure_session
+  [ -f "$WORK/state/$1" ] || make_copy "$1" spec_author
+  mkdir -p "$(sget "$1" path)/.agent-team"
+  launch "$1" spec_author "$(pick_agent)" nueva
+}
+
+# Solo son documentos en su propia carpeta: se une tal cual y espera al humano
+integrate_spec() { # feature
+  local f="$1"
+  worker_state "$f"
+  [ "$STATE" = terminado ] || die "la spec de $f no está terminada (está: $STATE${REASON:+, $REASON})"
+  [ "$(git symbolic-ref -q --short HEAD)" = "$(sget "$f" base)" ] ||
+    die "la copia principal no está en la rama $(sget "$f" base), de donde salió $f"
+  if ! git merge -q --no-ff -m "docs(spec): $f, escrita por $(sget "$f" impl_agent), espera aprobación" "$(sget "$f" branch)" >"$WORK/merge.log" 2>&1; then
+    git merge --abort 2>/dev/null || true
+    die "no se pudo unir la spec de $f, seguramente por archivos tuyos sin commit en specs/$f: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
+  fi
+  event "$f: spec lista en specs/$f/"
+  drop_copy "$f"
+}
+
+cmd_specs() {
+  local f status todo queue=""
+  status="$(awk '{ sub(/\r$/, "") } NR > 1 && $0 == "---" { exit } /^status:/ { print $2; exit }' docs/product.md 2>/dev/null || true)"
+  case "$status" in
+    approved|skipped) ;;
+    *) die "antes de escribir specs hace falta el producto aprobado en docs/product.md (skill harness-product-design)" ;;
+  esac
+  todo="$(specs_to_write)"
+  if [ "$#" -eq 0 ]; then
+    if [ -z "$todo" ]; then say "Todas las features pending tienen ya su spec."; return 0; fi
+    say "Sin spec todavía:"
+    printf '%s\n' "$todo" | sed 's/^/  /'
+    say "Di cuáles (agent-team specs <feature...>) o todas (--all). Cada una es una sesión de agente."
+    return 0
+  fi
+  if [ "$1" = "--all" ]; then
+    queue="$(printf '%s' "$todo" | tr '\n' ' ')"
+  else
+    for f in "$@"; do
+      grep -qx -- "$f" <<<"$todo" || [ -f "$WORK/state/$f" ] || die "'$f' no es una feature pending sin spec en feature_list.json"
+      queue="$queue$f "
+    done
+  fi
+  [ -z "$(git status --porcelain -- feature_list.json)" ] || die "haz commit de feature_list.json: el agente trabaja sobre el último commit"
+  if [ -z "$queue" ]; then say "Todas las features pending tienen ya su spec."; return 0; fi
+  SPEC_QUEUE="$queue" cmd_run
+}
+
+# Lo siguiente que puede empezar, según lo que se esté haciendo
+next_up() {
+  local f free
+  if [ -z "${SPEC_QUEUE:-}" ]; then plan_lines | awk -F '|' '$2 == "ir" { print $1 }'; return 0; fi
+  free=$(($(max_parallel) - $(active_features | wc -l)))
+  for f in $SPEC_QUEUE; do
+    if [ "$free" -le 0 ]; then return 0; fi
+    if [ ! -f "$WORK/state/$f" ] && [ ! -e "specs/$f/requirements.md" ]; then printf '%s\n' "$f"; free=$((free - 1)); fi
+  done
+}
+
+cmd_review() {
+  local f="$1" kind="${2:-}"
+  require_active "$f"
+  ! is_spec "$f" || die "$f está en fase de spec: la revisa y aprueba el humano"
+  ensure_session
+  if [ "$(sget "$f" role)" = implementer ]; then
+    worker_state "$f"
+    [ "$STATE" = terminado ] || die "$f todavía no está terminada (está: $STATE${REASON:+, $REASON})"
+  fi
+  [ -n "$kind" ] || kind="$(pick_agent "$(sget "$f" impl_agent)")"
+  [ "$kind" != "$(sget "$f" impl_agent)" ] ||
+    event "aviso: $f la revisa $kind, el mismo que la implementó (en otra sesión): no hay otro agente en el equipo"
+  launch "$f" reviewer "$kind" nueva
+}
+
+cmd_fix() { # feature agente motivo
+  local f="$1" kind="${2:-}" why="${3:-correcciones}" fixes
+  require_active "$f"
+  fixes=$(($(sget "$f" fixes) + 1))
+  [ "$fixes" -le "$MAX_FIXES" ] || die "$f lleva $MAX_FIXES rondas de corrección sin cerrarse: decide tú cómo seguir (progress/review_$f.md en $(sget "$f" path))"
+  ensure_session
+  sset "$f" fixes "$fixes"
+  if [ "$why" = relevo ]; then
+    if [ "$(sget "$f" role)" = reviewer ]; then
+      launch "$f" reviewer "${kind:-$(pick_agent "$(sget "$f" agent)" "$(sget "$f" impl_agent)")}" nueva
+      return 0
+    fi
+    if is_spec "$f"; then
+      launch "$f" spec_author "${kind:-$(pick_agent "$(sget "$f" agent)")}" relevo
+      return 0
+    fi
+    [ -n "$kind" ] || kind="$(pick_agent "$(sget "$f" agent)")"
+  fi
+  launch "$f" implementer "${kind:-$(sget "$f" impl_agent)}" "$why"
+}
+
+sync_status_count() { # copia
+  local counts
+  counts="$(query "$1" count 'done')/$(query "$1" count all)"
+  sed "s|\(Features completadas\*\*:[[:space:]]*\)[0-9][0-9]*/[0-9][0-9]*|\1$counts|" "$1/STATUS.md" >"$WORK/status.new"
+  cat "$WORK/status.new" >"$1/STATUS.md"
+  rm -f "$WORK/status.new"
+}
+
+# Une la rama con la base en la copia del agente, prueba ahí el resultado y,
+# solo si todo pasa, avanza la rama principal hasta ese mismo resultado.
+cmd_integrate() {
+  local f="$1" path branch base target file conflicts minutes merged=false
+  require_active "$f"
+  ensure_session
+  if is_spec "$f"; then integrate_spec "$f"; return 0; fi
+  worker_state "$f"
+  [ "$STATE" = aprobado ] || die "$f no está aprobada por el reviewer (está: $STATE${REASON:+, $REASON})"
+  path="$(sget "$f" path)" branch="$(sget "$f" branch)" base="$(sget "$f" base)"
+  [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] || die "la copia principal no está en la rama $base, de donde salió $f"
+  [ -z "$(git status --porcelain --untracked-files=no -- feature_list.json STATUS.md)" ] ||
+    die "haz commit de feature_list.json y STATUS.md en la copia principal antes de integrar $f"
+  target="$(git rev-parse HEAD)"
+
+  if ! git -C "$path" merge-base --is-ancestor "$target" HEAD; then
+    merged=true
+    git -C "$path" merge -q --no-ff --no-commit "$target" >"$WORK/merge.log" 2>&1 || true
+  fi
+  for file in $COORDINATION; do
+    if git cat-file -e "$target:$file" 2>/dev/null; then git -C "$path" checkout -q "$target" -- "$file"; fi
+  done
+  conflicts="$(git -C "$path" diff --name-only --diff-filter=U | tr '\n' ' ')"
+  if [ -n "$conflicts" ]; then
+    git -C "$path" reset -q --hard
+    event "$f: choca con lo ya integrado en: $conflicts"
+    cmd_fix "$f" "" integracion
+    return 0
+  fi
+  query "$path" set-status "$f" 'done' || die "no se pudo marcar $f como done"
+  sync_status_count "$path"
+  [ "$merged" = false ] || run_install "$f" || true
+
+  event "$f: probando el resultado unido a $base (./init.sh)"
+  if ! (cd "$path" && HARNESS_WORKER="$(sget "$f" slot)" bash init.sh) >"$path/.agent-team/init.log" 2>&1 </dev/null; then
+    # La copia estaba limpia antes de empezar: se vuelve justo a ese punto
+    git -C "$path" reset -q --hard
+    event "$f: ./init.sh falla unido a $base"
+    cmd_fix "$f" "" pruebas
+    return 0
+  fi
+  for file in $COORDINATION; do
+    if [ -e "$path/$file" ]; then git -C "$path" add -- "$file"; fi
+  done
+  if [ "$merged" = true ] || [ -n "$(git -C "$path" diff --cached --name-only)" ]; then
+    commit_bookkeeping "$path" "chore(equipo): cierra $f"
+  fi
+
+  [ "$(git rev-parse HEAD)" = "$target" ] || die "$base avanzó mientras se probaba $f: repite bash scripts/agent-team integrate $f"
+  if ! git merge -q --no-ff -m "feat: integra $f (implementa $(sget "$f" impl_agent), revisa $(sget "$f" rev_agent))" "$branch" >"$WORK/merge.log" 2>&1; then
+    git merge --abort 2>/dev/null || true
+    die "no se pudo integrar $f en $base, seguramente por cambios tuyos sin commit: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
+  fi
+
+  minutes=$((($(date +%s) - $(sget "$f" created)) / 60))
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%d)" "$f" "$(sget "$f" impl_agent)" "$(sget "$f" rev_agent)" "$(sget "$f" fixes)" "$minutes" >>"$WORK/history.tsv"
+  event "$f: integrada en $base"
+  drop_copy "$f"
+}
+
+cmd_stop() {
+  local f
+  load_session
+  if [ -n "${1:-}" ]; then
+    require_active "$1"
+    hd workspace close "$(sget "$1" workspace)" >/dev/null 2>&1 || true
+    sset "$1" stopped 1
+    sset "$1" attention "parada por ti. Para seguir: bash scripts/agent-team start $1"
+    say "$1 parada. Su trabajo sigue en $(sget "$1" path) (rama $(sget "$1" branch))"
+    return 0
+  fi
+  for f in $(active_features); do cmd_stop "$f"; done
+  # La sesión solo se cierra si la abrió este script
+  if [ -n "$SESSION" ]; then
+    "$HERDR" session stop "$SESSION" >/dev/null 2>&1 </dev/null || true
+    "$HERDR" session delete "$SESSION" >/dev/null 2>&1 </dev/null || true
+    say "Sesión de herdr del equipo cerrada ($SESSION)"
+  fi
+  rm -f "$WORK/herdr"
+}
+
+# Un paso de run sobre una feature. Va en un subshell: si falla, se anota y las
+# demás siguen.
+step() {
+  local f="$1"
+  shift
+  rm -f "$WORK/error"
+  if ! ("$@"); then
+    [ ! -f "$WORK/state/$f" ] || sset "$f" attention "$(cat "$WORK/error" 2>/dev/null || printf 'error inesperado en %s' "$1")"
+    return 1
+  fi
+}
+
+cmd_run() {
+  local f state working launched started="" failed="" before=0
+  if ! mkdir "$WORK/run.lock" 2>/dev/null; then
+    if kill -0 "$(cat "$WORK/run.lock/pid" 2>/dev/null || printf 0)" 2>/dev/null && [ -s "$WORK/run.lock/pid" ]; then
+      die "el equipo ya está en marcha en otra terminal (proceso $(cat "$WORK/run.lock/pid"))"
+    fi
+  fi
+  printf '%s\n' "$$" >"$WORK/run.lock/pid"
+  trap 'rm -rf "$WORK/run.lock"' EXIT
+  ensure_session
+  say "Equipo: $(team_agents | tr '\n' ' ')· hasta $(max_parallel) features a la vez · para verlos: $(where_to_look)"
+  [ ! -f "$WORK/history.tsv" ] || before="$(wc -l <"$WORK/history.tsv")"
+  # Se vuelve a intentar lo que quedó esperando al humano, salvo lo que él paró
+  for f in $(active_features); do
+    if [ -n "$(sget "$f" stopped)" ]; then continue; fi
+    sset "$f" attention ""
+    sset "$f" notified ""
+    if [ -z "$(sget "$f" start)" ]; then step "$f" cmd_start "$f" || true; fi
+  done
+
+  while :; do
+    working=0 launched=0
+    for f in $(active_features); do
+      worker_state "$f"
+      state="$STATE"
+      case "$state" in
+        trabajando) working=$((working + 1)) ;;
+        terminado)
+          event "$f: $(sget "$f" agent) terminó"
+          if is_spec "$f"; then
+            if step "$f" integrate_spec "$f"; then launched=1; fi
+          elif step "$f" cmd_review "$f"; then launched=1; fi ;;
+        aprobado) event "$f: aprobada por $(sget "$f" agent)"; if step "$f" cmd_integrate "$f"; then launched=1; fi ;;
+        rechazado) event "$f: rechazada por $(sget "$f" agent)"; if step "$f" cmd_fix "$f"; then launched=1; fi ;;
+        parado) event "$f: $REASON"; if step "$f" cmd_fix "$f" "" relevo; then launched=1; fi ;;
+      esac
+      case "$state" in
+        bloqueado|problema)
+          if [ "$(sget "$f" notified)" != "$state" ]; then
+            event "$f te necesita: $REASON"
+            notify "$f te necesita" "$REASON"
+            sset "$f" notified "$state"
+          fi ;;
+        *) [ ! -f "$WORK/state/$f" ] || [ "$state" != trabajando ] || sset "$f" notified "" ;;
+      esac
+    done
+    # Huecos libres: lo siguiente que pueda empezar
+    for f in $(next_up); do
+      case " $started " in *" $f "*) continue ;; esac
+      started="$started $f"
+      if step "$f" "$([ -n "${SPEC_QUEUE:-}" ] && printf start_spec || printf cmd_start)" "$f"; then launched=1; elif [ ! -f "$WORK/state/$f" ]; then
+        failed="$failed✋ $f no pudo empezar: $(cat "$WORK/error" 2>/dev/null || true)
+"
+      fi
+    done
+    [ $((working + launched)) -gt 0 ] || break
+    sleep "$POLL"
+  done
+  summary_of_run "$before" "$failed"
+}
+
+summary_of_run() { # líneas antiguas del historial, features que no empezaron
+  local f line need=0
+  say ""
+  say "── Resumen del equipo ──"
+  [ ! -f "$WORK/history.tsv" ] || awk -F '\t' -v before="$1" 'NR > before {
+    printf "✓ %s integrada (implementó %s, revisó %s, rondas extra: %s, %s min)\n", $2, $3, $4, $5, $6
+  }' "$WORK/history.tsv"
+  if [ -n "$2" ]; then need=1; printf '%s' "$2"; fi
+  for f in $(active_features); do
+    worker_state "$f"
+    need=1
+    say "✋ $f te necesita: $REASON"
+  done
+  if [ -n "${SPEC_QUEUE:-}" ]; then
+    for f in $SPEC_QUEUE; do
+      [ ! -f "specs/$f/requirements.md" ] ||
+        say "✍ $f espera tu aprobación: specs/$f/requirements.md (resumen: progress/spec_$f.md)"
+    done
+  else
+    plan_lines | while IFS='|' read -r f line; do
+      case "$line" in espera*) say "… $f espera: ${line#*|}" ;; esac
+    done
+  fi
+  if [ "$need" = 1 ]; then
+    if [ -n "${SPEC_QUEUE:-}" ]; then say "Cuando lo resuelvas: bash scripts/agent-team specs $SPEC_QUEUE"; else say "Cuando lo resuelvas: bash scripts/agent-team run"; fi
+    exit 3
+  fi
+  # Con todo integrado, la sesión propia ya no hace falta
+  if [ -n "$SESSION" ] && [ -z "$(active_features)" ]; then cmd_stop >/dev/null; fi
+}
+
+cmd_status() {
+  local f
+  if [ -z "$(active_features)" ]; then say "Nada en marcha."; else
+    load_session
+    for f in $(active_features); do
+      worker_state "$f"
+      say "$f · $(sget "$f" agent) como $(sget "$f" role) · $STATE${REASON:+: $REASON} · $(git -C "$(sget "$f" path)" rev-list --count "$(sget "$f" base)..HEAD" 2>/dev/null || printf '?') commits · $(sget "$f" path)"
+    done
+    say "Para verlos trabajar: $(where_to_look)"
+  fi
+}
+
+# Para init.sh: una línea, y solo si hay algo que decir
+cmd_summary() {
+  local ready
+  if in_worker_copy || ! has "$HERDR" || [ -z "$(installed_kinds)" ]; then return 0; fi
+  [ "$(profile_value status)" != "off" ] || return 0
+  if [ -n "$(active_features)" ]; then
+    say "AVISO equipo: en marcha $(active_features | while IFS= read -r f; do printf '%s (%s) ' "$f" "$(sget "$f" agent)"; done)— bash scripts/agent-team status"
+    return 0
+  fi
+  ready="$(plan_lines | awk -F '|' '$2 == "ir"' | wc -l | tr -d ' ')"
+  if [ -f "$PROFILE" ] && ! team_approved; then
+    say "AVISO equipo: propuesta esperando aprobación humana en $PROFILE"
+  elif [ "$ready" -ge 2 ] && [ ! -f "$PROFILE" ]; then
+    say "AVISO equipo: $ready features pueden hacerse a la vez con herdr ($(installed_kinds | tr '\n' ' ')instalados): skill harness-agent-team"
+  elif [ "$ready" -ge 1 ] && team_approved; then
+    say "AVISO equipo: $ready features listas para repartir: bash scripts/agent-team run"
+  fi
+}
+
+cmd_plan() {
+  local lines
+  lines="$(plan_lines)"
+  if [ -z "$lines" ]; then say "No hay features sin terminar en feature_list.json."; return 0; fi
+  printf '%s\n' "$lines" | while IFS='|' read -r f go why; do
+    if [ "$go" = ir ]; then say "▶ $f puede empezar ya"; else say "… $f espera: $why"; fi
+  done
+}
+
+cmd_doctor() {
+  local k ok=0 integrations=""
+  if has "$HERDR"; then
+    integrations="$("$HERDR" integration status 2>/dev/null </dev/null || true)"
+    say "OK herdr instalado ($("$HERDR" --version 2>/dev/null </dev/null | head -n 1))"
+    if [ "${HERDR_ENV:-}" = 1 ]; then
+      say "OK estás dentro de herdr: los agentes saldrán en tu barra lateral"
+    else
+      say "OK fuera de herdr: el equipo usará una sesión propia, sin tocar las tuyas"
+    fi
+  else
+    say "FALTA herdr, que abre y vigila a los agentes. Instálalo tú: brew install herdr, o mira https://herdr.dev/tui/docs/install/"
+    ok=1
+  fi
+  for k in $KINDS; do
+    if ! has "$k"; then continue; fi
+    if signed_in "$k"; then say "OK $k instalado — $(agent_note "$k")"; else say "AVISO $k instalado, pero sin sesión iniciada: ábrelo una vez y entra en tu cuenta"; fi
+    if grep -q "^$k: not installed" <<<"$integrations"; then
+      say "AVISO $k sin la integración de herdr: detectará peor si trabaja o espera. Instálala tú: herdr integration install $k"
+    fi
+  done
+  for k in $OTHER_KINDS; do
+    if has "$k"; then say "AVISO $k instalado, pero agent-team todavía no sabe lanzarlo"; fi
+  done
+  if [ -z "$(installed_kinds)" ]; then say "FALTA algún agente: claude, codex, opencode o agy"; ok=1; fi
+  if git rev-parse -q --verify HEAD >/dev/null 2>&1; then say "OK repositorio git con commits"; else
+    say "FALTA un repositorio git con al menos un commit: cada agente trabaja en una copia sacada de él"; ok=1; fi
+  if [ ! -f "$PROFILE" ]; then say "AVISO equipo sin elegir: bash scripts/agent-team propose"
+  elif [ "$(profile_value status)" = off ]; then say "OK equipo desactivado por el humano ($PROFILE)"
+  elif team_approved; then say "OK equipo aprobado: $(team_agents | tr '\n' ' ')· hasta $(max_parallel) a la vez"
+  else say "AVISO equipo esperando aprobación humana en $PROFILE"; fi
+  return "$ok"
+}
+
+cmd_propose() {
+  local k parallel="3   # features a la vez"
+  # Las fases de una migración suelen ir una detrás de otra
+  if grep -q '^status:[[:space:]]*migrating' docs/stack.md 2>/dev/null; then
+    parallel="1   # features a la vez. Hay una migración en curso: súbelo solo si las fases son independientes"
+  fi
+  [ ! -f "$PROFILE" ] || die "$PROFILE ya existe. Edítalo, o bórralo para empezar de nuevo"
+  [ -n "$(installed_kinds)" ] || die "no hay ningún agente instalado que agent-team sepa lanzar ($KINDS)"
+  mkdir -p .claude
+  {
+    printf -- '---\nharness: agent-team\nstatus: on        # on | off (off: no usar equipo en este proyecto)\nmax_parallel: %s\n---\n' "$parallel"
+    cat <<'EOF'
+
+# Equipo de agentes
+
+Con esto aprobado, `scripts/agent-team` reparte solo las features con spec
+aprobada: un agente implementa, otro distinto revisa y, si pasa las pruebas, se
+une a tu rama en local (nunca hace push). Lo decides una vez por proyecto.
+
+**Marca los agentes que quieras usar.** Cada uno gasta la cuota de su cuenta y
+recibe el código del proyecto. Con dos o más, quien revisa no es quien implementó.
+
+| Usar | Agente | Qué implica |
+|---|---|---|
+EOF
+    for k in $(installed_kinds); do printf '| [ ] | %s | %s |\n' "$k" "$(agent_note "$k")"; done
+    cat <<'EOF'
+
+**Antes de aprobar**, abre una vez cada agente marcado en la carpeta del proyecto
+y acepta que confías en ella (y los hooks, si pregunta). Es una decisión tuya: el
+equipo nunca contesta esos avisos por ti.
+
+- [ ] Aprobado por humano (fecha: ____-__-__) ← AAAA-MM-DD
+EOF
+  } >"$PROFILE"
+  say "Propuesta escrita en $PROFILE: marca los agentes y la aprobación con fecha"
+}
+
+usage() { sed -n '2,/^set -euo/p' "$ROOT/scripts/agent-team" | sed '$d; s/^# \{0,1\}//'; }
+
+command_name="${1:-}"
+[ "$#" -eq 0 ] || shift
+case "$command_name" in
+  doctor) cmd_doctor ;;
+  propose) cmd_propose ;;
+  plan) cmd_plan ;;
+  status) if [ "${1:-}" = "--summary" ]; then cmd_summary; else cmd_status; fi ;;
+  run) require_team; cmd_run ;;
+  specs) require_team; cmd_specs "$@" ;;
+  start|review|fix|integrate)
+    [ -n "${1:-}" ] || die "di qué feature: agent-team $command_name <feature>"
+    require_team
+    "cmd_$command_name" "$1" "${2:-}" ;;
+  stop) cmd_stop "${1:-}" ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

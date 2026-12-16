@@ -2,6 +2,7 @@
 status: pending      # pending | proposed | approved | kept | migrating
 mode: unknown        # idea (desde cero) | existing (proyecto con base) | migration (migrar a un stack elegido)
 fingerprint: none    # bash scripts/detect-stack --fingerprint, al aprobar
+ui_library: pending  # pending | none (componentes propios) | nombres separados por comas: mantine, shadcn… (§5.1)
 updated: AAAA-MM-DD
 tags: [harness, stack]
 ---
@@ -64,12 +65,26 @@ Notas de 0 a 5; criterios y pesos en `.claude/skills/harness-stack-advisor/crite
 | Lenguaje y runtime | | | |
 | Gestor de paquetes | pnpm (JS/TS) | | |
 | Framework | | | |
+| Librería de componentes (si hay interfaz) | Ver §5.1 | | |
 | Base de datos | | | |
 | Acceso a datos / ORM | | | |
 | Tests (unitarios / e2e) | | | |
 | Lint y formato | Formato: oxfmt en JS/TS y web; en otros lenguajes, su formateador oficial (skill `harness-code-format`) | | |
 | Despliegue | | | |
 | CI | GitHub Actions (`.github/workflows/harness.yml`) | | |
+
+### 5.1 Librería de componentes
+
+Solo si el proyecto tiene interfaz. La propone la skill `harness-ui-library`
+según el framework de arriba; **eliges tú**: marca una, varias o "Ninguna".
+Después se busca una skill (o la documentación para IA) de cada elegida.
+
+| Elegir | Librería · versión · licencia | Tipo | Puntuación | A favor | En contra | Apoyo para la IA |
+|---|---|---|---|---|---|---|
+| [ ] | Ninguna: componentes propios | — | — | | | — |
+
+- Si eliges varias, para qué se usa cada una:
+- [ ] Librería elegida por humano (fecha: ____-__-__) ← AAAA-MM-DD
 
 ## 6. Plan
 

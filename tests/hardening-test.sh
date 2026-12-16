@@ -279,8 +279,182 @@ bash "$ROOT_DIR/apply-template.sh" --upgrade "$LEGACY" >"$OUTPUT_FILE" 2>&1 || f
 assert_contains "$OUTPUT_FILE" 'CONFLICTO: CHECKPOINTS.md'
 assert_contains "$LEGACY/.claude/harness-manifest.tsv" '# project: demo'
 
+# ── --upgrade con historial: reconoce versiones anteriores y une cambios ──
+HISTPL="$TMP_DIR/histpl"
+mkdir -p "$HISTPL"
+cp "$ROOT_DIR/apply-template.sh" "$HISTPL/"
+cp -R "$ROOT_DIR/template" "$HISTPL/template"
+(cd "$HISTPL" && git_q init && git_q add -A && git_q commit -m v1) || fail "no se pudo crear la plantilla con historial"
+
+# Proyecto antiguo, sin manifiesto: un archivo intacto, varios con cambios propios
+MERGE="$TMP_DIR/merge"
+mkdir -p "$MERGE"
+bash "$HISTPL/apply-template.sh" "$MERGE" 'Mi & Proyecto' 'go' >/dev/null 2>&1
+rm "$MERGE/.claude/harness-manifest.tsv"
+printf '\n## 99. Lo nuestro\n\nREGLA LOCAL\n' >>"$MERGE/AGENTS.md"
+sed '1s/.*/# Nuestro título/' "$MERGE/CHECKPOINTS.md" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$MERGE/CHECKPOINTS.md"
+printf '\n# local\nmi-carpeta/\n' >>"$MERGE/.gitignore"
+printf '*.psd binary\n' >"$MERGE/.gitattributes"
+printf '\nsin commit\n' >>"$MERGE/GEMINI.md"
+edit_json() { # archivo, expresión sobre j
+  if command -v node >/dev/null 2>&1; then
+    node -e 'const fs=require("fs"),f=process.argv[1],j=JSON.parse(fs.readFileSync(f));eval(process.argv[2]);fs.writeFileSync(f,JSON.stringify(j,null,2)+"\n")' "$1" "$2"
+  else
+    python3 -c 'import json,sys
+f=sys.argv[1]; j=json.load(open(f)); exec(sys.argv[2].replace(".push(",".append(").replace(".shift()",".pop(0)"))
+json.dump(j,open(f,"w"),indent=2)' "$1" "$2"
+  fi
+}
+edit_json "$MERGE/.claude/settings.json" 'j["sandbox"]["excludedCommands"].push("local-cmd *")'
+edit_json "$MERGE/.claude/settings.json" 'j["permissions"]["deny"].shift()'
+removed="$(sed -n '/"deny"/{n;p;}' "$HISTPL/template/.claude/settings.json" | tr -d ' ,')"
+(cd "$MERGE" && git_q init && git_q add -A && git_q commit -m base) || fail "git falló en el proyecto a fusionar"
+printf '\notra sin commit\n' >>"$MERGE/GEMINI.md"
+
+# Versión 2 de la plantilla
+sed 's/^## 3\. .*/## 3. ESTADOS V2/' "$HISTPL/template/AGENTS.md" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$HISTPL/template/AGENTS.md"
+sed '1s/.*/# Título de la plantilla v2/' "$HISTPL/template/CHECKPOINTS.md" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$HISTPL/template/CHECKPOINTS.md"
+printf '\nFINAL V2\n' >>"$HISTPL/template/CHECKPOINTS.md"
+printf '\nV2\n' >>"$HISTPL/template/docs/specs.md"
+printf '\nV2\n' >>"$HISTPL/template/GEMINI.md"
+printf '\nnuevo-v2/\n' >>"$HISTPL/template/.gitignore"
+edit_json "$HISTPL/template/.claude/settings.json" 'j["sandbox"]["excludedCommands"].push("plantilla-v2 *")'
+(cd "$HISTPL" && git_q add -A && git_q commit -m v2) || fail "no se pudo publicar la v2"
+
+(cd "$MERGE" && cp -R . "$TMP_DIR/merge-dry")
+bash "$HISTPL/apply-template.sh" --upgrade --dry-run "$TMP_DIR/merge-dry" >"$OUTPUT_FILE" 2>&1 || fail "--dry-run con historial falló"
+assert_contains "$OUTPUT_FILE" 'FUSIONADO: AGENTS.md'
+[ "$(cd "$TMP_DIR/merge-dry" && git status --porcelain)" = ' M GEMINI.md' ] || fail "--dry-run cambió archivos al fusionar"
+
+bash "$HISTPL/apply-template.sh" --upgrade "$MERGE" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade con historial falló"
+cp "$OUTPUT_FILE" "$TMP_DIR/merge.log"
+assert_contains "$OUTPUT_FILE" 'ACTUALIZADO: docs/specs.md (era una versión anterior, sin cambios tuyos)'
+assert_contains "$OUTPUT_FILE" 'FUSIONADO: AGENTS.md'
+assert_contains "$MERGE/AGENTS.md" 'REGLA LOCAL'
+assert_contains "$MERGE/AGENTS.md" '## 3. ESTADOS V2'
+assert_contains "$MERGE/AGENTS.md" 'Proyecto: **Mi & Proyecto**'
+# Choque de verdad: el tuyo no se toca; el .harness-new trae lo demás unido y la parte marcada
+assert_contains "$OUTPUT_FILE" 'CONFLICTO: CHECKPOINTS.md: 1 parte(s)'
+if grep -Fq 'V2' "$MERGE/CHECKPOINTS.md"; then fail "un conflicto no debía cambiar tu archivo"; fi
+assert_contains "$MERGE/CHECKPOINTS.md.harness-new" '# Nuestro título'
+assert_contains "$MERGE/CHECKPOINTS.md.harness-new" '# Título de la plantilla v2'
+assert_contains "$MERGE/CHECKPOINTS.md.harness-new" 'FINAL V2'
+# Sin commit no hay vuelta atrás: no se fusiona
+assert_contains "$OUTPUT_FILE" 'CONFLICTO: GEMINI.md modificado localmente'
+assert_contains "$MERGE/GEMINI.md" 'otra sin commit'
+# Listas y JSON
+assert_contains "$MERGE/.gitignore" 'mi-carpeta/'
+assert_contains "$MERGE/.gitignore" 'nuevo-v2/'
+if grep -q '^<<<<<<<' "$MERGE/.gitignore"; then fail ".gitignore quedó con marcas de conflicto"; fi
+assert_contains "$MERGE/.gitattributes" '*.psd binary'
+grep -q '^/init\.sh.*eol=lf' "$MERGE/.gitattributes" || fail ".gitattributes no recibió las reglas del harness"
+assert_contains "$MERGE/.claude/settings.json" 'local-cmd *'
+assert_contains "$MERGE/.claude/settings.json" 'plantilla-v2 *'
+if grep -Fq -- "$removed" "$MERGE/.claude/settings.json"; then fail "--upgrade restauró un permiso que el proyecto quitó: $removed"; fi
+[ -x "$MERGE/init.sh" ] || fail "--upgrade con historial dejó init.sh sin permiso de ejecución"
+# Un .gitignore que ya era tuyo: se suman las reglas sin estropear sus excepciones
+OWN="$TMP_DIR/propio"
+mkdir -p "$OWN"
+printf 'node_modules/\n!.env.example\n' >"$OWN/.gitignore"
+printf '# Mi propio archivo\n' >"$OWN/CLAUDE.md"
+bash "$HISTPL/apply-template.sh" "$OWN" demo >/dev/null 2>&1
+(cd "$OWN" && git_q init && git_q add -A && git_q commit -m x)
+bash "$HISTPL/apply-template.sh" --upgrade "$OWN" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade con archivos propios falló"
+assert_contains "$OUTPUT_FILE" 'FUSIONADO: .gitignore'
+assert_contains "$OUTPUT_FILE" 'CONFLICTO: CLAUDE.md modificado localmente'
+[ "$(cat "$OWN/CLAUDE.md")" = '# Mi propio archivo' ] || fail "--upgrade cambió un CLAUDE.md que era tuyo"
+(cd "$OWN" && git check-ignore -q .env) || fail "el .gitignore fusionado debía ignorar .env"
+if (cd "$OWN" && git check-ignore -q --no-index .env.example); then fail "el .gitignore fusionado dejó de versionar .env.example"; fi
+# Ya fusionado, repetir no cambia nada
+rm "$MERGE"/*.harness-new
+(cd "$MERGE" && git_q add -A && git_q commit -m fusionado)
+bash "$HISTPL/apply-template.sh" --upgrade "$MERGE" >"$OUTPUT_FILE" 2>&1 || fail "repetir --upgrade falló"
+assert_contains "$OUTPUT_FILE" '0 actualizados, 0 fusionados, 0 en conflicto'
+
+# Los dos motores de JSON fusionan igual
+if command -v node >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  printf '{"a":[1,2,3],"o":{"x":1,"quitada":1,"y":"ñ"},"s":"v1"}\n' >"$TMP_DIR/j1"
+  printf '{"a":[2,3,9],"o":{"x":1,"y":"ñ","mia":[]},"s":"v1"}\n' >"$TMP_DIR/j2"
+  printf '{"a":[1,2,4],"o":{"x":2,"quitada":1,"y":"ñ","nueva":true},"s":"v2"}\n' >"$TMP_DIR/j3"
+  printf '{"a":[],"o":{"x":7},"s":"v3"}\n' >"$TMP_DIR/j4"
+  sed -n '/^merge_json() {/,/^}/p' "$ROOT_DIR/apply-template.sh" >"$TMP_DIR/merge.sh"
+  sed 's/command -v node/command -v no-hay-node/' "$TMP_DIR/merge.sh" >"$TMP_DIR/merge-py.sh"
+  for engine in merge merge-py; do
+    bash -c ". '$TMP_DIR/$engine.sh'; merge_json '$TMP_DIR/j1' '$TMP_DIR/j2' '$TMP_DIR/j3'" | tr -d ' \n' >"$TMP_DIR/$engine.out"
+    [ "$(cat "$TMP_DIR/$engine.out")" = '{"a":[2,9,4],"o":{"x":2,"y":"ñ","mia":[],"nueva":true},"s":"v2"}' ] ||
+      fail "$engine fusionó mal: $(cat "$TMP_DIR/$engine.out")"
+    if bash -c ". '$TMP_DIR/$engine.sh'; merge_json '$TMP_DIR/j1' '$TMP_DIR/j4' '$TMP_DIR/j3'" >/dev/null 2>&1; then
+      fail "$engine debía rechazar un valor que cambiaron los dos"
+    fi
+  done
+fi
+
+# Skills anteriores al registro: se avisa al actualizar, no después
+mkdir -p "$MERGE/.claude/skills/vieja"
+printf -- '---\nname: vieja\ndescription: x\n---\n' >"$MERGE/.claude/skills/vieja/SKILL.md"
+bash "$HISTPL/apply-template.sh" --upgrade "$MERGE" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade con una skill sin registrar falló"
+assert_contains "$OUTPUT_FILE" 'ya tenías estas skills sin registrar y ./init.sh no pasará hasta que lo estén: vieja'
+
+# ── Varias features en progreso: solo las que permita el humano ──
+PAR="$TMP_DIR/paralelo"
+new_project "$PAR"
+ready() { sed "s/^status: [a-z]*/status: $2/; s/- \[ \] Aprobado por humano (fecha: ____-__-__)/- [x] Aprobado por humano (fecha: 2026-12-16)/" "$PAR/$1" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$PAR/$1"; }
+ready docs/product.md skipped
+ready docs/stack.md kept
+for f in uno dos; do
+  mkdir -p "$PAR/specs/$f"
+  printf -- '---\nstatus: approved\n---\n- **R1**: x\n\n- [x] Aprobado por humano (fecha: 2026-12-16)\n' >"$PAR/specs/$f/requirements.md"
+  printf '| R1 | pendiente | pendiente |\n' >"$PAR/specs/$f/traceability.md"
+done
+printf '[{"id":1,"name":"uno","status":"in_progress"},{"id":2,"name":"dos","status":"in_progress"}]\n' >"$PAR/feature_list.json"
+sed 's/Features completadas\*\*: 0\/0/Features completadas**: 0\/2/' "$PAR/STATUS.md" >"$TMP_DIR/st" && cat "$TMP_DIR/st" >"$PAR/STATUS.md"
+init_fails "$PAR" 'Más de 1 feature en in_progress (2): uno, dos.' --harness-only
+assert_contains "$OUTPUT_FILE" 'MAX_IN_PROGRESS'
+printf 'MAX_IN_PROGRESS=2\n' >>"$PAR/init.config.sh"
+init_ok "$PAR" --harness-only
+assert_contains "$OUTPUT_FILE" 'Features en progreso (2 de 2 permitidas): uno, dos'
+printf 'MAX_IN_PROGRESS=muchas\n' >>"$PAR/init.config.sh"
+init_fails "$PAR" 'no es un número mayor que 0' --harness-only
+
 if bash "$ROOT_DIR/apply-template.sh" --dry-run "$APP" demo >"$OUTPUT_FILE" 2>&1; then
   fail "--dry-run sin --upgrade debe rechazarse"
+fi
+
+# ── --upgrade y la huella de las skills de terceros ───────────
+SKUP="$TMP_DIR/skill-upgrade"
+mkdir -p "$SKUP"
+bash "$ROOT_DIR/apply-template.sh" "$SKUP" demo >/dev/null
+# Un cambio propio aceptado con relock sigue valiendo tras actualizar
+printf '\nnota propia\n' >>"$SKUP/.claude/skills/fixing-accessibility/SKILL.md"
+(cd "$SKUP" && bash scripts/skills-lock relock fixing-accessibility) >/dev/null
+# Y una revisión nueva que ya no trae un archivo no deja el viejo suelto
+SKTPL="$TMP_DIR/skill-template"
+mkdir -p "$SKTPL"
+cp -R "$ROOT_DIR/template" "$ROOT_DIR/apply-template.sh" "$SKTPL/"
+dropped=.claude/skills/diagram-design/references/type-wardley.md
+[ -f "$SKTPL/template/$dropped" ] || fail "la prueba necesita $dropped"
+rm "$SKTPL/template/$dropped"
+(cd "$SKTPL/template" && HARNESS_ROOT="$SKTPL/template" bash scripts/skills-lock relock diagram-design) >/dev/null
+bash "$SKTPL/apply-template.sh" --upgrade --dry-run "$SKUP" >"$OUTPUT_FILE" 2>&1 || fail "--dry-run falló"
+[ -f "$SKUP/$dropped" ] || fail "--dry-run no debía borrar nada"
+bash "$SKTPL/apply-template.sh" --upgrade "$SKUP" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade con cambios en skills falló"
+assert_contains "$OUTPUT_FILE" 'skill fixing-accessibility con cambios tuyos'
+assert_contains "$OUTPUT_FILE" "ELIMINADO: $dropped"
+[ ! -e "$SKUP/$dropped" ] || fail "quedó un archivo que la skill ya no trae"
+assert_contains "$SKUP/.claude/skills/fixing-accessibility/SKILL.md" 'nota propia'
+(cd "$SKUP" && bash scripts/skills-lock verify) >"$OUTPUT_FILE" 2>&1 || fail "--upgrade dejó skills.lock sin cuadrar"
+
+# ── Git para Windows (core.autocrlf): el harness sigue en LF ──
+if command -v git >/dev/null 2>&1; then
+  WIN="$TMP_DIR/win"
+  mkdir -p "$WIN"
+  bash "$ROOT_DIR/apply-template.sh" "$WIN" demo >/dev/null
+  (cd "$WIN" && git init -q && git add -A && git -c user.name=t -c user.email=t@t.invalid commit -qm x) >/dev/null 2>&1 ||
+    fail "no se pudo preparar el repositorio de prueba"
+  git clone -q -c core.autocrlf=true "$WIN" "$WIN-clon" || fail "git clone falló"
+  (cd "$WIN-clon" && bash init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 || fail "init.sh debía funcionar en un clon con core.autocrlf"
+  bash "$ROOT_DIR/apply-template.sh" --upgrade "$WIN-clon" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade en el clon falló"
+  assert_contains "$OUTPUT_FILE" 'Resumen: 0 nuevos, 0 actualizados, 0 fusionados, 0 en conflicto, 0 con cambios tuyos'
 fi
 
 printf 'PASS: secretos, skills.lock, permisos, C8, --upgrade y CI del proyecto verificados\n'

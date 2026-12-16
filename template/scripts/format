@@ -26,7 +26,7 @@
 #
 # Nunca toca los archivos del harness (los de .claude/harness-manifest.tsv),
 # .claude/, docs/, specs/, progress/, los mapas generados (graphify-out/,
-# .archify/, .stack-diagram/), dependencias, lockfiles ni lo ignorado por git.
+# .archify/, .stack-diagram/, .flow-diagram/), dependencias, lockfiles ni lo ignorado por git.
 # Para excluir más: FORMAT_EXCLUDE en init.config.sh (patrones separados por
 # espacios, p. ej. "src/generated/* legacy/*").
 #
@@ -189,7 +189,7 @@ HARNESS_FILES="$NL$(manifest_paths)$NL"
 is_excluded() {
   local pattern
   case "$1" in
-    .claude/*|docs/*|specs/*|progress/*|graphify-out/*|.archify/*|.stack-diagram/*|\
+    .claude/*|docs/*|specs/*|progress/*|graphify-out/*|.archify/*|.stack-diagram/*|.flow-diagram/*|.agent-team/*|\
     .git/*|node_modules/*|*/node_modules/*|vendor/*|dist/*|build/*|target/*|coverage/*|\
     .venv/*|venv/*|__pycache__/*|*/__pycache__/*|.next/*|.nuxt/*|.svelte-kit/*|.turbo/*)
       return 0 ;;
@@ -232,7 +232,8 @@ list_files() {
 }
 
 # Reparte los archivos por formateador: $WORK/tool.<nombre> (NUL),
-# $WORK/missing.<nombre> y $WORK/manual (lenguaje por línea)
+# $WORK/missing.<nombre>, $WORK/manual (lenguaje por línea) y
+# $WORK/manual-files (archivo por línea)
 classify() {
   local file tool found
   while IFS= read -r -d '' file; do
@@ -252,7 +253,10 @@ classify() {
       fi
     else
       set_manual "$REL"
-      [ -z "$MANUAL" ] || printf '%s\n' "$MANUAL" >>"$WORK/manual"
+      if [ -n "$MANUAL" ]; then
+        printf '%s\n' "$MANUAL" >>"$WORK/manual"
+        printf '%s\n' "$REL" >>"$WORK/manual-files"
+      fi
     fi
   done
 }
@@ -310,6 +314,20 @@ run_tool() {
   esac
 }
 
+# Archivos sin formateador con líneas de más de 100 caracteres: "ruta (líneas 3, 8)".
+# Cuenta caracteres y no bytes en cualquier awk: descarta los bytes de
+# continuación de UTF-8, para que las tildes no alarguen la línea.
+long_lines() {
+  local file
+  while IFS= read -r file; do
+    LC_ALL=C awk -v file="$file" '
+      { sub(/\r$/, ""); gsub(/[\200-\277]/, "") }
+      length($0) > 100 { n++; if (n <= 5) at = at (at ? ", " : "") NR }
+      END { if (n) printf "  %s (líneas %s%s)\n", file, at, (n > 5 ? "… " n " en total" : "") }
+    ' "$file"
+  done <"$WORK/manual-files"
+}
+
 count_nul() { tr -cd '\0' <"$1" | wc -c | tr -d ' '; }
 
 cmd_format() {
@@ -353,6 +371,13 @@ cmd_format() {
   done
   if [ -f "$WORK/manual" ]; then
     say "AVISO sin formateador automático: $(LC_ALL=C sort "$WORK/manual" | uniq -c | awk '{n = $1; $1 = ""; sub(/^ /, ""); printf "%s%s (%d)", sep, $0, n; sep = ", "}'). Los formatea el agente con la skill harness-code-format"
+    long_lines >"$WORK/long"
+    if [ -s "$WORK/long" ]; then
+      say "AVISO líneas de más de 100 caracteres en esos archivos: pártelas a mano"
+      sed -n '1,10p' "$WORK/long"
+      n="$(wc -l <"$WORK/long" | tr -d ' ')"
+      [ "$n" -le 10 ] || say "  … y $((n - 10)) archivo(s) más"
+    fi
   fi
 
   if [ "$failed" -gt 0 ]; then

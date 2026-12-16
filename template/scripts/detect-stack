@@ -41,7 +41,8 @@ root="$(cd "$root" && pwd)"
 lower() { tr '[:upper:]' '[:lower:]'; }
 
 # Reglas: ecosistema<TAB>regex (sobre el token en minúsculas, anclada)<TAB>categoría<TAB>tecnología
-# Ecosistema "file" = ruta relativa del manifiesto encontrado.
+# Ecosistema "file" = ruta relativa del manifiesto encontrado. "shadcn" = dominio
+# del $schema de components.json: copia componentes sin dejar una dependencia.
 rules() {
   cat <<'RULES'
 file	(.*/)?package\.json	lang	javascript
@@ -92,6 +93,7 @@ npm	@sveltejs/kit	framework	sveltekit
 npm	@angular/core	framework	angular
 npm	astro	framework	astro
 npm	@remix-run/.*|@react-router/dev	framework	remix
+npm	react-router|react-router-dom	framework	react-router
 npm	solid-js	framework	solid
 npm	express	framework	express
 npm	fastify	framework	fastify
@@ -103,8 +105,44 @@ npm	react-native	framework	react-native
 npm	expo	framework	expo
 npm	tailwindcss|@tailwindcss/.*	ui	tailwind
 npm	@shadcn/ui|shadcn	ui	shadcn
+npm	shadcn-vue	ui	shadcn-vue
+npm	shadcn-svelte	ui	shadcn-svelte
+shadcn	ui\.shadcn\.com	ui	shadcn
+shadcn	(.*\.)?shadcn-vue\.com	ui	shadcn-vue
+shadcn	(.*\.)?shadcn-svelte\.com	ui	shadcn-svelte
 npm	@mui/material	ui	material-ui
+npm	@mantine/core	ui	mantine
+npm	@chakra-ui/react	ui	chakra-ui
+npm	antd	ui	ant-design
+npm	@heroui/react|@nextui-org/react	ui	heroui
+npm	@base-ui/react|@base-ui-components/react	ui	base-ui
+npm	react-aria-components	ui	react-aria
+npm	radix-ui|@radix-ui/react-.*	ui	radix
+npm	@headlessui/.*	ui	headless-ui
+npm	@fluentui/react-components	ui	fluent-ui
+npm	bootstrap|react-bootstrap|bootstrap-vue-next|@ng-bootstrap/ng-bootstrap	ui	bootstrap
+npm	daisyui	ui	daisyui
+npm	flowbite|flowbite-.*	ui	flowbite
+npm	@nuxt/ui	ui	nuxt-ui
+npm	vuetify	ui	vuetify
+npm	element-plus	ui	element-plus
+npm	quasar	ui	quasar
+npm	naive-ui	ui	naive-ui
+npm	reka-ui	ui	reka-ui
+npm	primevue	ui	primevue
+npm	@angular/material	ui	angular-material
+npm	ng-zorro-antd	ui	ng-zorro
+npm	@spartan-ng/.*	ui	spartan-ui
+npm	primeng	ui	primeng
+npm	@skeletonlabs/skeleton.*	ui	skeleton
+npm	bits-ui	ui	bits-ui
+npm	react-native-paper	ui	react-native-paper
+npm	@gluestack-ui/.*	ui	gluestack-ui
+npm	tamagui|@tamagui/core	ui	tamagui
+npm	heroui-native	ui	heroui-native
 npm	three|@react-three/fiber	ui	threejs
+npm	@react-three/fiber	ui	react-three-fiber
+npm	gsap|@gsap/react	ui	gsap
 npm	prisma|@prisma/client	data	prisma
 npm	drizzle-orm	data	drizzle
 npm	typeorm	data	typeorm
@@ -209,7 +247,7 @@ list_manifests() {
        -o -name dist -o -name build -o -name target -o -name .next \
        -o -name .venv -o -name venv -o -name __pycache__ -o -name .terraform \) -prune \
     -o -type f \( \
-       -name package.json -o -name 'tsconfig*.json' -o -name deno.json -o -name deno.jsonc \
+       -name package.json -o -name components.json -o -name 'tsconfig*.json' -o -name deno.json -o -name deno.jsonc \
        -o -name pyproject.toml -o -name 'requirements*.txt' -o -name Pipfile -o -name Pipfile.lock \
        -o -name setup.py -o -name setup.cfg -o -name poetry.lock -o -name uv.lock \
        -o -name go.mod -o -name Cargo.toml -o -name composer.json -o -name Gemfile \
@@ -234,6 +272,7 @@ list_manifests() {
 eco_for() {
   case "$1" in
     package.json|deno.json|deno.jsonc) echo npm ;;
+    components.json) echo shadcn ;;
     pyproject.toml|pipfile|setup.cfg|setup.py|requirements*.txt) echo py ;;
     go.mod) echo go ;;
     cargo.toml) echo rust ;;
@@ -252,8 +291,14 @@ extract_deps() {
   local base="$1" file="$2"
   case "$base" in
     package.json|deno.json|deno.jsonc|composer.json)
-      # Todas las claves JSON: incluye dependencies y devDependencies.
-      grep -oE '"[^"]+"[[:space:]]*:' "$file" | sed -E 's/^"([^"]+)".*/\1/' ;;
+      # Todas las claves JSON: incluye dependencies y devDependencies. Un script
+      # llamado "bootstrap" ("yarn", "lerna bootstrap") no es la librería: solo
+      # cuenta si su valor es una versión, una etiqueta o un protocolo.
+      sed -E -e 's#"bootstrap"([[:space:]]*:[[:space:]]*"([v^~<>= ]*[0-9][^"/&]*|[*]|latest|next|(workspace|catalog|npm|file|link|git[a-z+]*|https?):[^"]*)")#"bootstrap@lib"\1#g' \
+        -e 's#"bootstrap"[[:space:]]*:##g' -e 's#"bootstrap@lib"#"bootstrap"#g' "$file" |
+        grep -oE '"[^"]+"[[:space:]]*:' | sed -E 's/^"([^"]+)".*/\1/' ;;
+    components.json)
+      sed -nE 's#.*"\$schema"[[:space:]]*:[[:space:]]*"https?://([^/"]+).*#\1#p' "$file" ;;
     pyproject.toml|pipfile|setup.cfg|requirements*.txt)
       # Token inicial de cada línea: cubre requirements, PEP 621 ("pkg>=1",) y Poetry (pkg = "^1").
       sed -nE "s/^[[:space:]]*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*).*/\\1/p" "$file" | tr '_' '-' ;;
@@ -306,8 +351,8 @@ emit_tokens() {
 
   # GitHub Actions cuenta solo si hay workflows además del del propio harness.
   if [ -d "$root/.github/workflows" ] &&
-    find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) \
-      ! -name harness.yml | grep -q .; then
+    [ -n "$(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) \
+      ! -name harness.yml)" ]; then
     printf 'file\tgithub-workflows\t.github/workflows/\n'
   fi
 }
@@ -372,7 +417,8 @@ case "$mode" in
         $2 ~ /^(@apollo\/server|apollo-server(-.+)?|graphql-yoga|mercurius|@nestjs\/graphql|type-graphql|graphql-http|express-graphql|@pothos\/core|nexus)$/ { gql = 1 }
         END {
           for (f in dom) if (!(f in native)) web = 1
-          printf " %s %s \n", (web ? "web-react" : "-"), (gql ? "graphql-server" : "-")
+          for (f in native) app = 1
+          printf " %s %s %s \n", (web ? "web-react" : "-"), (gql ? "graphql-server" : "-"), (app ? "native-app" : "-")
         }')"
       printf '%s\n' "$results" |
         awk -F '\t' -v hints="$hints" '
@@ -381,6 +427,9 @@ case "$mode" in
             for (i in a) role[a[i]] = "frontend"
             split("react-native expo flutter", a, " ")
             for (i in a) role[a[i]] = "mobile"
+            # También funcionan en web (Tamagui con Next.js): móviles solo con una app nativa
+            split("react-native-paper gluestack-ui tamagui heroui-native", a, " ")
+            for (i in a) if (index(hints, " native-app ")) role[a[i]] = "mobile"
             split("express fastify nestjs hono koa django django-rest-framework fastapi flask gin echo fiber chi axum actix-web rocket laravel symfony rails sinatra spring-boot quarkus ktor aspnetcore phoenix graphql trpc", a, " ")
             for (i in a) role[a[i]] = "backend"
             split("prisma drizzle typeorm mongodb postgresql mysql redis supabase firebase sqlalchemy alembic gorm diesel sqlx hibernate efcore ecto", a, " ")
@@ -390,7 +439,8 @@ case "$mode" in
           $2 == "react" && index(hints, " web-react ") == 0 { next }
           $2 == "graphql" && index(hints, " graphql-server ") == 0 { next }
           {
-            r = ($1 == "ui") ? "frontend" : role[$2]
+            r = role[$2]
+            if (r == "" && $1 == "ui") r = "frontend"
             if (r == "") next
             techs[r] = techs[r] (techs[r] == "" ? "" : ", ") $2
           }

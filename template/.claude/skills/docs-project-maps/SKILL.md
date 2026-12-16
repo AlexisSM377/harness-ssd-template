@@ -1,6 +1,6 @@
 ---
 name: docs-project-maps
-description: Keep the project's maps up to date as it grows — a graphify knowledge graph so agents can navigate the code without grepping everything, archify diagrams (docs/maps/) so people can understand how the code is structured, and an optional stack-diagram picture of the technologies and services with their official logos. Use when setting them up, when init.sh warns that the graph or the diagrams are stale, when closing a feature that changed the architecture or the stack, or when someone asks to explain the project visually.
+description: Keep the project's maps up to date as it grows — a graphify knowledge graph so agents can navigate the code without grepping everything, archify diagrams (docs/maps/) so people can understand how the code is structured, an optional stack-diagram picture of the technologies and services with their official logos, and diagram-design flow diagrams, always 100% in Spanish, that explain to anyone how the system works. Use when setting them up, when init.sh warns that the graph or the diagrams are stale, when closing a feature that changed the architecture or the stack, when a feature changes what the system does for its users, or when someone asks to explain or present the project visually.
 ---
 
 # docs-project-maps
@@ -10,23 +10,32 @@ description: Keep the project's maps up to date as it grows — a graphify knowl
 | **Grafo** | Agentes de IA | [graphify](https://github.com/Graphify-Labs/graphify) (`graphifyy` en PyPI) | `graphify-out/GRAPH_REPORT.md`, `graphify-out/graph.json` | En cada commit (hook opcional) y siempre al cerrar una feature |
 | **Diagramas** | Personas | [archify](https://github.com/tt-a1i/archify) | `docs/maps/<nombre>.html` + fuente `docs/maps/src/<nombre>.<tipo>.json` | Al cerrar una feature que cambia la arquitectura, y cuando `init.sh` avisa |
 | **Diagrama del stack** | Personas | [stack-diagram](https://github.com/caru-ini/stack-diagram) | `docs/maps/<nombre>.html` + fuente `docs/maps/src/<nombre>.stack.html` y `<nombre>.icons` | Al aprobar o cambiar el stack (`docs/stack.md`), al añadir o quitar un servicio externo, y cuando `init.sh` avisa |
+| **Diagramas de flujo** | Cualquiera: clientes, equipo, quien no programa | [diagram-design](https://github.com/cathrynlavery/diagram-design) | `docs/maps/<nombre>.html` + fuente `docs/maps/src/<nombre>.flow.html` | Al cerrar una feature que cambia lo que el sistema hace para sus usuarios, y cuando `init.sh` avisa |
 
-Las tres herramientas son opcionales e independientes. `bash scripts/project-maps
-doctor` dice cuáles están disponibles.
+diagram-design **viene con la plantilla**: no hay que instalarla ni aprobarla. Las
+otras tres son opcionales. `bash scripts/project-maps doctor` dice cuáles están
+disponibles.
 
-**Archify o stack-diagram.** Archify dibuja la estructura del código (capas,
-módulos, flujos, datos) a partir del propio código. stack-diagram dibuja qué
-tecnologías y servicios usa el proyecto y cómo se conectan, con sus logotipos
-oficiales, al estilo de los diagramas de los proveedores de nube. "El diagrama de
-arquitectura" es archify; "el stack", "la infraestructura" o "dónde corre cada
-cosa" es stack-diagram.
+**Cuál usar.** Depende de la pregunta que responde el diagrama:
+
+| Te piden | Herramienta |
+|---|---|
+| "Cómo funciona", "explícame el sistema", "para presentar el proyecto", "el flujo de…" | diagram-design (§5), **siempre en español** |
+| "La arquitectura", "los módulos", "el modelo de datos": cómo está hecho el código | archify (§3) |
+| "El stack", "la infraestructura", "dónde corre cada cosa" | stack-diagram (§4) |
+| Un agente necesita orientarse en el código | graphify (§2) |
+
+**No uses Mermaid, PlantUML ni dibujos con caracteres** para ninguno de estos
+diagramas. Si el proyecto ya tiene un Mermaid, un draw.io o un Excalidraw que
+explica un flujo, diagram-design lo lee y lo vuelve a dibujar (su `SKILL.md` §11).
 
 ---
 
 ## 1. Puesta en marcha (una vez, con aprobación humana)
 
-Las tres son software de terceros: se proponen en `.claude/stack-profile.md`
-(sección "Herramientas propuestas") y se instalan solo si el humano las marca.
+graphify, archify y stack-diagram son software de terceros: se proponen en
+`.claude/stack-profile.md` (sección "Herramientas propuestas") y se instalan solo
+si el humano las marca. diagram-design ya está incluida.
 
 ### Graphify
 
@@ -117,6 +126,47 @@ Las tres son software de terceros: se proponen en `.claude/stack-profile.md`
    ofrezcas: publicaría la arquitectura del proyecto. Solo si el humano lo pide
    por su cuenta, y aun así el guardián (`.claude/hooks/guard`) pedirá su
    confirmación antes de `share.py submit`.
+
+### diagram-design
+
+1. **Revisión hecha el 15-12-2026** sobre el commit
+   `649625125295c9befca4151a6c06838d2f735fd4` (v2.6, licencia MIT): 342 archivos
+   (HTML de ejemplo, guías en Markdown y 12 scripts de Python con la biblioteca
+   estándar; solo exportar a PNG o PDF usa Playwright, opcional). Puntuación con
+   la tabla de `harness-stack-skills/sources.md`: **49/100**.
+
+   | Señal | Puntos | Motivo |
+   |---|---|---|
+   | Origen | 0 | autor individual, sin otras skills con adopción |
+   | Auditorías | 8 | Socket y Gen Agent Trust Hub `pass`; Snyk `warn` (riesgo medio, 0,30: su script para reportar fallos lee títulos de issues públicos de GitHub) |
+   | Instalaciones | 16 | 46,2K |
+   | Estrellas | 10 | 82,3K |
+   | Mantenimiento | 10 | último cambio el 13-12-2026 |
+   | Ajuste | 5 | genérica, sin versión de tecnología |
+
+   Queda por debajo de 60, el mínimo para proponerla sola. **Está incluida por
+   decisión expresa del responsable de la plantilla (15-12-2026)**, copiada tal
+   cual de ese commit, más su `LICENSE` y `THIRD_PARTY_LICENSES.md`. `skills.lock`
+   guarda su huella. Para cambiar de revisión, repite la revisión completa.
+2. Si un proyecto no la quiere: `bash scripts/skills-lock remove diagram-design`.
+   `apply-template.sh --upgrade` respeta que la quitaste. Para recuperarla, fija
+   el commit (nunca `npx skills add` ni como plugin):
+   ```bash
+   bash scripts/skills-lock install diagram-design https://github.com/cathrynlavery/diagram-design 649625125295c9befca4151a6c06838d2f735fd4 skills/diagram-design
+   ```
+3. Comprueba: `bash scripts/project-maps doctor`. Necesita **Python 3.9 o
+   posterior**. La captura de revisión usa Playwright o el mismo Chrome que
+   archify; sin ninguno de los dos, el diagrama se publica igual y lo revisa el
+   humano en su navegador.
+4. **No la uses por su cuenta**, aunque su descripción encaje: entra siempre por
+   el §5. Respecto a su `SKILL.md`, aquí mandan estas reglas:
+   - **Estilo (§0 y §5 de la skill):** no lances su cuestionario, no edites
+     `references/style-guide.md` (`skills-lock verify` fallaría) ni guardes
+     perfiles en `~/.diagram-design/`. Los colores salen de
+     `docs/visual-direction.md`; si no está aprobado, los de la plantilla.
+   - **Fuentes:** modo `system`, sin Google Fonts. Los mapas funcionan sin conexión.
+   - **Reportar fallos (§13):** no lo hagas. Publica un issue en GitHub con datos
+     del proyecto. Si el humano lo pide, el guardián pedirá su confirmación.
 
 ---
 
@@ -257,7 +307,85 @@ Suele bastar uno: `docs/maps/src/stack.stack.html`. En una migración
 
 ---
 
-## 5. En el ciclo del harness
+## 5. Diagramas de flujo (diagram-design)
+
+Explican **cómo funciona el sistema** a alguien que no lo conoce, para
+presentarlo o enseñarlo. No hablan del código.
+
+### Reglas
+
+1. **100 % en español.** Títulos, nodos, flechas, leyenda, notas y los textos
+   para lectores de pantalla (`<title>`, `<desc>`), con sus tildes también en
+   mayúsculas: `SÍ`, `VALIDACIÓN`. Da igual el idioma del código o de las
+   especificaciones: se traduce. "Login" es "inicio de sesión"; "backend",
+   "servidor"; "email", "correo".
+2. **Los nombres propios no se traducen** (PostgreSQL, Stripe). Si uno contiene
+   una palabra en inglés, decláralo en la fuente:
+   `<!-- nombres-propios: Google Calendar -->`. Es solo para marcas y productos,
+   no para saltarse la regla 1: `flow` los enseña para que el humano los vea.
+   Si lo que marca es español correcto ("el negocio ultima el pedido"), admítelo con
+   `<!-- palabras-admitidas: ultima -->`. También se enseña al humano.
+3. **Con las palabras del producto:** las de `docs/product.md` (vocabulario).
+   Cada paso dice qué hace alguien o qué hace el sistema por esa persona
+   ("Guarda la cita"), no qué función se ejecuta.
+4. **Solo lo que ya existe.** Se dibuja lo que hacen las features `done`,
+   comprobado en el código. Lo previsto no se dibuja como si funcionara.
+5. **Un flujo por diagrama**, como máximo 9 nodos. Si no cabe, un diagrama
+   general y otro de detalle.
+6. **Nada interno:** ni hostnames, ni claves, ni nombres de clientes reales.
+
+### Conjunto base
+
+| Fuente | Qué muestra | Cuándo |
+|---|---|---|
+| `docs/maps/src/como-funciona.flow.html` | El recorrido principal, de principio a fin: quién empieza, qué hace el sistema y qué consigue | Cuando exista el primer flujo completo |
+| `docs/maps/src/<proceso>.flow.html` | Un proceso concreto (`reservar-cita`, `devolver-pedido`) | Solo los que alguien necesita que le expliquen |
+
+| Si quieres contar | Tipo (`references/type-<tipo>.md`) |
+|---|---|
+| Un camino con decisiones | `flowchart` |
+| Varias personas o partes que se pasan el trabajo | `swimlane` |
+| Unos pocos pasos en orden, sin decisiones | `steps` |
+| Por qué estados pasa algo (un pedido, una cita) | `state` |
+| Qué vive el usuario y cómo se siente | `journey` |
+
+### Crear o actualizar
+
+Encárgalo a un subagente: el `SKILL.md` de diagram-design es largo y no hace
+falta en el contexto del leader.
+
+1. La primera vez, copia `.claude/skills/docs-project-maps/plantilla-flujo.html`
+   a `docs/maps/src/<nombre>.flow.html` (no la de la skill, que viene en inglés
+   y con fuentes remotas). Ya trae `lang="es"`, tamaño de diapositiva
+   (1280×720) y sin red. `ejemplo-flujo.html`, al lado, es un diagrama completo
+   que pasa todas las comprobaciones: mira ahí formas, medidas y leyenda. Para
+   actualizar, **edita** la fuente existente.
+2. Lee de la skill el §6 (flechas y etiquetas), el §9 (lista de comprobación) y
+   la guía del tipo elegido. Usa los tamaños de texto `presentation` de
+   `references/output-spec.md`: 16 para los nodos y 12 para las flechas.
+3. El español ocupa más que el inglés. Con esos tamaños, en una caja de 240 caben
+   unos 23 caracteres y en una de 200, unos 19. Ensancha la caja o acorta el
+   texto; no reduzcas la letra.
+4. `bash scripts/project-maps flow` (o `flow <nombre>`). Comprueba el español,
+   que no cargue nada de fuera y que ninguna flecha o texto esté mal colocado.
+   Dice qué corregir y dónde. Solo publica en `docs/maps/<nombre>.html` lo que
+   pasa todo.
+5. **Mira la captura** (`.flow-diagram/check/<nombre>.png`) como imagen:
+   - ¿lo entendería alguien que no conoce el proyecto, sin que se lo expliques?
+   - ¿alguna etiqueta queda lejos de su flecha, o alguna zona amontonada junto a
+     otra vacía?
+   - ¿queda algo en inglés? El verificador detecta lo habitual, no todo.
+6. Para una diapositiva, sirve esa misma captura (doble resolución).
+
+### Qué se versiona
+
+La fuente (`<nombre>.flow.html`), el HTML final y `docs/maps/flow-state.tsv`,
+que guarda contra qué `docs/product.md` y cuántas features cerradas se revisó.
+`.flow-diagram/` (capturas y registros) no se versiona.
+
+---
+
+## 6. En el ciclo del harness
 
 - **Cierre de cada feature** (`leader`, tras la aprobación del reviewer):
   1. `bash scripts/project-maps graph` si graphify está instalado.
@@ -269,6 +397,9 @@ Suele bastar uno: `docs/maps/src/stack.stack.html`. En una migración
   4. Si hay diagrama del stack y la feature añadió, quitó o cambió una
      tecnología o un servicio externo, actualízalo y ejecuta `stack`. `status`
      avisa cuando cambian `docs/stack.md` o las dependencias.
+  5. Si la feature cambió lo que el sistema hace para sus usuarios, actualiza los
+     diagramas de flujo afectados y ejecuta `flow`. Si no cambió nada y `status`
+     avisa solo por "se cerraron features", ejecuta igualmente `flow`.
 - **`./init.sh`** muestra `bash scripts/project-maps status` como aviso, nunca bloquea.
 - Las salidas del grafo y de los diagramas no son código de la aplicación: el
   leader puede generarlas y editarlas.

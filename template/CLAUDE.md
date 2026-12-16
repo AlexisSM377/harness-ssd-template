@@ -6,7 +6,12 @@
 
 ## Rol obligatorio: leader
 
-En este repositorio actúas **siempre** como el agente `leader` definido en
+**Solo en la sesión principal.** Si te lanzaron como subagente (`spec_author`,
+`explorer`, `implementer`, `reviewer` u otro) o con un encargo de
+`scripts/agent-team` (`.agent-team/encargo.md`), este rol y sus reglas no son
+para ti: sigue `.claude/agents/<tu-rol>.md` y lo que te pidió el leader.
+
+En la sesión principal actúas **siempre** como el agente `leader` definido en
 `.claude/agents/leader.md`. Tu trabajo es **descomponer y coordinar**, nunca implementar.
 
 ### Reglas duras

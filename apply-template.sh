@@ -21,8 +21,10 @@ usage() {
   echo "                          go.mod...) y, si no hay ninguno, queda \"por definir\"."
   echo ""
   echo "  --upgrade   Actualiza un proyecto que ya tiene el harness. Los archivos del"
-  echo "              harness que no modificaste se actualizan; los que modificaste se"
-  echo "              conservan y la versión nueva queda al lado como <archivo>.harness-new."
+  echo "              harness que no modificaste se actualizan; en los que modificaste"
+  echo "              se unen tus cambios con los nuevos si no chocan (y están en un commit,"
+  echo "              para que puedas volver atrás). Si chocan, el tuyo no se toca y la"
+  echo "              versión nueva queda al lado como <archivo>.harness-new."
   echo "              Nunca toca specs, estado ni configuración del proyecto."
   echo "  --dry-run   Con --upgrade: muestra el plan sin cambiar nada."
   exit 1
@@ -64,12 +66,30 @@ sha256_file() {
   fi
 }
 
+# "hash  ./ruta" de cada archivo de la plantilla, con pocos procesos.
+template_hashes() {
+  (
+    cd "$TEMPLATE_DIR"
+    if command -v sha256sum >/dev/null 2>&1; then
+      find . -type f -print0 | xargs -0 sha256sum
+    else
+      find . -type f -print0 | xargs -0 shasum -a 256
+    fi
+  )
+}
+
 sed_escape() { printf '%s' "$1" | sed -e 's/[\/&]/\\&/g'; }
 
 # Renderiza un archivo de la plantilla con los placeholders sustituidos.
 # Sin "sed -i": funciona igual con GNU sed y BSD sed.
 render() {
   sed "s/{{PROJECT_NAME}}/${PROJECT_NAME_ESC}/g; s/{{STACK}}/${STACK_ESC}/g" "$1" >"$2"
+}
+
+# Archivos internos de una skill (assets/, references/, scripts/…): pueden ser
+# cientos, así que no se anuncian uno a uno.
+say_file() {
+  case "$2" in .claude/skills/*/*/*) ;; *) echo "$1: $2 $3" ;; esac
 }
 
 manifest_value() {
@@ -90,6 +110,175 @@ template_revision() {
     rev="${rev}+cambios-locales"
   fi
   echo "$rev"
+}
+
+# ── Fusión de archivos que cambiaron los dos (--upgrade) ─────────
+
+# Versiones anteriores de un archivo de la plantilla, según su historial de git:
+# una por archivo en $WORK_DIR/old, de la más nueva a la más vieja y ya con los
+# placeholders sustituidos. Sin historial (zip, clon superficial) no deja nada.
+old_versions() { # ruta
+  local rev n=0
+  rm -rf "$WORK_DIR/old"
+  mkdir -p "$WORK_DIR/old"
+  git -C "$TEMPLATE_DIR" log --format=%H -- "./$1" 2>/dev/null >"$WORK_DIR/revs" || return 0
+  while IFS= read -r rev; do
+    git -C "$TEMPLATE_DIR" show "$rev:./$1" >"$WORK_DIR/old.raw" 2>/dev/null || continue
+    n=$((n + 1))
+    render "$WORK_DIR/old.raw" "$WORK_DIR/old/$(printf '%04d' "$n")"
+  done <"$WORK_DIR/revs"
+}
+
+# Texto con el que se comparan dos versiones: un JSON, sin depender de su formato
+comparable() { # archivo ruta
+  case "$2" in
+    *.json)
+      if command -v node >/dev/null 2>&1; then
+        node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), null, 1) + "\n")' "$1"
+      else
+        python3 -I -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1], encoding="utf-8")), indent=1))' "$1"
+      fi 2>/dev/null | sed 's/,$//' ;;
+    *) cat "$1" ;;
+  esac
+}
+
+# Deja en BASE_FILE la versión de la plantilla de la que salió tu archivo:
+# la del manifiesto si se conoce o, si no, la que mejor encaja.
+# BASE_SAME=true si tu archivo es exactamente una versión anterior.
+# Sin manifiesto, una línea de la plantilla que te falta pesa más que una que
+# te sobra: tomar una versión demasiado nueva haría pasar sus novedades por
+# cosas que tú quitaste, y se perderían sin avisar. Si a tu archivo le falta
+# más de la cuarta parte, no salió de ella (era tuyo de antes): sin base.
+find_base() { # ruta hash-actual hash-del-manifiesto
+  local file hash lacks score best=""
+  BASE_FILE="" BASE_SAME=false
+  old_versions "$1"
+  for file in "$WORK_DIR"/old/*; do
+    [ -f "$file" ] || continue
+    hash="$(sha256_file "$file")"
+    if [ "$hash" = "$2" ]; then BASE_FILE="$file" BASE_SAME=true; return 0; fi
+    if [ -n "$3" ] && [ "$hash" = "$3" ]; then BASE_FILE="$file"; fi
+  done
+  [ -z "$BASE_FILE" ] || return 0
+  comparable "$DEST_DIR/$1" "$1" >"$WORK_DIR/mine.cmp"
+  for file in "$WORK_DIR"/old/*; do
+    [ -f "$file" ] || continue
+    comparable "$file" "$1" >"$WORK_DIR/old.cmp"
+    # Formato unificado y sin su cabecera: es el único que da el diff de BusyBox
+    diff -u "$WORK_DIR/old.cmp" "$WORK_DIR/mine.cmp" 2>/dev/null | sed '1,2d' >"$WORK_DIR/old.diff" || true
+    lacks="$(grep -c '^-' "$WORK_DIR/old.diff" || true)"
+    [ $((lacks * 4)) -le "$(wc -l <"$WORK_DIR/old.cmp")" ] || continue
+    score=$((lacks * 3 + $(grep -c '^+' "$WORK_DIR/old.diff" || true)))
+    if [ -z "$best" ] || [ "$score" -le "$best" ]; then best="$score" BASE_FILE="$file"; fi
+  done
+}
+
+# ¿Se puede volver atrás con git si la fusión no gusta?
+recoverable() { # ruta
+  git -C "$DEST_DIR" ls-files --error-unmatch -- "$1" >/dev/null 2>&1 &&
+    git -C "$DEST_DIR" diff --quiet HEAD -- "$1" 2>/dev/null
+}
+
+# Fusiona tres versiones de un JSON: conserva lo que añadiste o quitaste y suma
+# lo que la plantilla añadió o quitó. Falla si los dos cambiasteis el mismo valor.
+merge_json() { # base tuyo nuevo
+  if command -v node >/dev/null 2>&1; then
+    node -e '
+      const fs = require("fs");
+      const [base, mine, next] = process.argv.slice(1).map(f => JSON.parse(fs.readFileSync(f, "utf8")));
+      const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const has = (list, x) => list.some(y => eq(x, y));
+      const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
+      const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+      function merge(b, m, n) {
+        if (eq(m, n) || eq(b, n)) return m;
+        if (eq(b, m)) return n;
+        if (obj(m) && obj(n)) {
+          const was = obj(b) ? b : {}, out = {};
+          for (const k of Object.keys(m)) {
+            if (own(n, k)) out[k] = merge(was[k], m[k], n[k]);
+            else if (!own(was, k) || !eq(was[k], m[k])) out[k] = m[k];
+          }
+          for (const k of Object.keys(n)) if (!own(m, k) && !own(was, k)) out[k] = n[k];
+          return out;
+        }
+        if (Array.isArray(m) && Array.isArray(n)) {
+          const was = Array.isArray(b) ? b : [];
+          return m.filter(x => !has(was, x) || has(n, x)).concat(n.filter(x => !has(m, x) && !has(was, x)));
+        }
+        process.exit(1);
+      }
+      process.stdout.write(JSON.stringify(merge(base, mine, next), null, 2) + "\n");' "$1" "$2" "$3"
+  else
+    python3 -I -c '
+import json, sys
+base, mine, new = (json.load(open(f, encoding="utf-8")) for f in sys.argv[1:4])
+def merge(b, m, n):
+    if m == n or b == n:
+        return m
+    if b == m:
+        return n
+    if isinstance(m, dict) and isinstance(n, dict):
+        was, out = b if isinstance(b, dict) else {}, {}
+        for k in m:
+            if k in n:
+                out[k] = merge(was.get(k), m[k], n[k])
+            elif k not in was or was[k] != m[k]:
+                out[k] = m[k]
+        for k in n:
+            if k not in m and k not in was:
+                out[k] = n[k]
+        return out
+    if isinstance(m, list) and isinstance(n, list):
+        was = b if isinstance(b, list) else []
+        return [x for x in m if x not in was or x in n] + [x for x in n if x not in m and x not in was]
+    sys.exit(1)
+text = json.dumps(merge(base, mine, new), indent=2, ensure_ascii=False) + "\n"
+sys.stdout.buffer.write(text.encode("utf-8"))' "$1" "$2" "$3"
+  fi
+}
+
+# Intenta unir tus cambios con los de la plantilla en $WORK_DIR/merged.
+# Solo vale si sale limpio: con un choque, decide el humano. Si el choque es de
+# texto, deja en CLASHES cuántas partes son y en merged el resto ya unido.
+merge_changes() { # ruta versión-nueva
+  local rel="$1" new="$2" mine="$DEST_DIR/$1" out="$WORK_DIR/merged" skill
+  CLASHES=0
+  skill="${rel#.claude/skills/}"
+  # Una skill de terceros vale por su huella: no se mezcla
+  if [ "$skill" != "$rel" ] && [ "${skill#*/}" != "$skill" ] && locked_in_template "${skill%%/*}"; then return 1; fi
+  case "$rel" in
+    .gitignore|.gitattributes|.graphifyignore)
+      # Listas: se quedan tus líneas y se suman las que faltan. Añadir al final no pierde nada
+      if [ -z "$BASE_FILE" ]; then
+        {
+          cat "$mine"
+          [ -z "$(tail -c 1 "$mine")" ] || echo
+          printf '\n# Harness SDD\n'
+          # Las excepciones (!x) van siempre otra vez: en .gitignore gana la última
+          grep -v '^[[:space:]]*#' "$new" | grep . | awk '
+            NR == FNR { mine[$0] = 1; next }
+            !mine[$0] || /^!/
+          ' "$mine" - || true
+        } >"$out"
+        return 0
+      fi
+      recoverable "$rel" && git merge-file -p --union "$mine" "$BASE_FILE" "$new" >"$out" 2>/dev/null
+      return ;;
+  esac
+  [ -n "$BASE_FILE" ] && recoverable "$rel" || return 1
+  case "$rel" in
+    *.json) merge_json "$BASE_FILE" "$mine" "$new" >"$out" 2>/dev/null ;;
+    *)
+      git merge-file -p -L "tu versión" -L "plantilla anterior" -L "plantilla nueva" \
+        "$mine" "$BASE_FILE" "$new" >"$out" 2>/dev/null || {
+        CLASHES="$(grep -c '^<<<<<<< tu versión' "$out" || true)"
+        return 1
+      }
+      case "$rel" in
+        init.sh|scripts/*|.claude/hooks/*) bash -n "$out" 2>/dev/null ;;
+      esac ;;
+  esac
 }
 
 make_executable() {
@@ -156,7 +345,14 @@ if [ -n "$DETECTED_STACK" ] && [ "$DETECTED_STACK" != "$STACK" ]; then
 fi
 echo ""
 
+locked_in_template() { # nombre de una skill de terceros incluida en la plantilla
+  awk -F '\t' -v n="$1" '$1 == n && $5 != "-" && $5 != "" { found = 1 } END { exit !found }' \
+    "$TEMPLATE_DIR/.claude/skills/skills.lock"
+}
+
 copied=0
+merged_count=0
+marked=0
 updated=0
 conflicts=0
 kept=0
@@ -167,13 +363,29 @@ CONFLICT_PATHS="$WORK_DIR/conflicts"
 : >"$CONFLICT_PATHS"
 DELETED_PATHS="$WORK_DIR/deleted"
 : >"$DELETED_PATHS"
+KEPT_PATHS="$WORK_DIR/kept"
+: >"$KEPT_PATHS"
 
-while IFS= read -r -d '' src; do
-  rel="${src#"$TEMPLATE_DIR"/}"
+# Solo se renderizan los archivos con placeholders. El resto se copia byte a
+# byte: sed puede añadir un salto final (BSD) y cambiaría la huella de una skill
+# de terceros registrada en skills.lock.
+NL='
+'
+PLACEHOLDER_FILES="$NL$(cd "$TEMPLATE_DIR" && grep -rlE '\{\{(PROJECT_NAME|STACK)\}\}' . || true)$NL"
+template_hashes >"$WORK_DIR/hashes"
+
+while IFS= read -r entry; do
+  new_hash="${entry%% *}"
+  rel="${entry#*./}"
+  src="$TEMPLATE_DIR/$rel"
   dest="$DEST_DIR/$rel"
-  rendered="$WORK_DIR/rendered"
-  render "$src" "$rendered"
-  new_hash="$(sha256_file "$rendered")"
+  rendered="$src"
+  case "$PLACEHOLDER_FILES" in
+    *"$NL./$rel$NL"*)
+      rendered="$WORK_DIR/rendered"
+      render "$src" "$rendered"
+      new_hash="$(sha256_file "$rendered")" ;;
+  esac
 
   if [ ! -e "$dest" ]; then
     # Instalado antes según el manifiesto y ya no está: lo borró el proyecto a
@@ -183,11 +395,11 @@ while IFS= read -r -d '' src; do
       record "$rel" "-"
       printf '%s\n' "$rel" >>"$DELETED_PATHS"
       deleted=$((deleted + 1))
-      echo "BORRADO: $rel lo quitaste tú; no se restaura (para recuperarlo, borra su línea de $MANIFEST_REL y repite --upgrade)"
+      say_file BORRADO "$rel" "lo quitaste tú; no se restaura (para recuperarlo, borra su línea de $MANIFEST_REL y repite --upgrade)"
       continue
     fi
     if [ "$dry_run" = false ]; then
-      mkdir -p "$(dirname "$dest")"
+      [ -d "${dest%/*}" ] || mkdir -p "${dest%/*}"
       cp "$rendered" "$dest"
       make_executable "$rel"
     fi
@@ -195,7 +407,7 @@ while IFS= read -r -d '' src; do
     copied=$((copied + 1))
     [ "$rel" != docs/stack.md ] || stack_doc_new=true
     [ "$rel" != docs/product.md ] || product_doc_new=true
-    echo "OK: $rel copiado"
+    say_file OK "$rel" "copiado"
     continue
   fi
 
@@ -212,13 +424,17 @@ while IFS= read -r -d '' src; do
     continue
   fi
 
+  if cmp -s "$rendered" "$dest"; then
+    record "$rel" "$new_hash"
+    continue
+  fi
+
   current_hash="$(sha256_file "$dest")"
   base="$(manifest_hash "$rel")"
-  if [ "$current_hash" = "$new_hash" ]; then
-    record "$rel" "$new_hash"
-  elif [ -n "$base" ] && [ "$new_hash" = "$base" ]; then
+  if [ -n "$base" ] && [ "$new_hash" = "$base" ]; then
     # La plantilla no cambió este archivo: se respeta tu versión.
     record "$rel" "$base"
+    printf '%s\n' "$rel" >>"$KEPT_PATHS"
     kept=$((kept + 1))
   elif [ -n "$base" ] && [ "$current_hash" = "$base" ]; then
     # No lo modificaste: se actualiza.
@@ -230,16 +446,42 @@ while IFS= read -r -d '' src; do
     updated=$((updated + 1))
     echo "ACTUALIZADO: $rel"
   else
-    # Lo modificaste y la plantilla también cambió (o no hay manifiesto).
-    if [ "$dry_run" = false ]; then
-      cp "$rendered" "$dest.harness-new"
+    # Tu archivo y el de la plantilla no coinciden con lo anotado (o no hay
+    # manifiesto). Puede ser una versión anterior sin tocar, o cambios de los dos.
+    find_base "$rel" "$current_hash" "$base"
+    if [ "$BASE_SAME" = true ]; then
+      if [ "$dry_run" = false ]; then
+        cp "$rendered" "$dest"
+        make_executable "$rel"
+      fi
+      record "$rel" "$new_hash"
+      updated=$((updated + 1))
+      echo "ACTUALIZADO: $rel (era una versión anterior, sin cambios tuyos)"
+    elif merge_changes "$rel" "$rendered"; then
+      if [ "$dry_run" = false ]; then
+        cat "$WORK_DIR/merged" >"$dest"
+        make_executable "$rel"
+      fi
+      record "$rel" "$new_hash"
+      merged_count=$((merged_count + 1))
+      echo "FUSIONADO: $rel conserva tus cambios y suma los de la plantilla (revísalo: git diff -- $rel)"
+    else
+      [ "$CLASHES" -gt 0 ] || cp "$rendered" "$WORK_DIR/merged"
+      if [ "$dry_run" = false ]; then
+        cp "$WORK_DIR/merged" "$dest.harness-new"
+      fi
+      record "$rel" "$new_hash"
+      printf '%s\n' "$rel" >>"$CONFLICT_PATHS"
+      conflicts=$((conflicts + 1))
+      if [ "$CLASHES" -gt 0 ]; then
+        marked=$((marked + 1))
+        echo "CONFLICTO: $rel: $CLASHES parte(s) que cambiasteis los dos → $rel.harness-new trae lo demás ya unido y esas partes marcadas"
+      else
+        echo "CONFLICTO: $rel modificado localmente → versión nueva en $rel.harness-new"
+      fi
     fi
-    record "$rel" "$new_hash"
-    printf '%s\n' "$rel" >>"$CONFLICT_PATHS"
-    conflicts=$((conflicts + 1))
-    echo "CONFLICTO: $rel modificado localmente → versión nueva en $rel.harness-new"
   fi
-done < <(find "$TEMPLATE_DIR" -type f -print0)
+done <"$WORK_DIR/hashes"
 
 # ── Registro de skills: fusionar entradas de las skills incluidas ──
 DEST_LOCK="$DEST_DIR/.claude/skills/skills.lock"
@@ -256,6 +498,12 @@ if [ "$upgrade" = true ] && [ -f "$DEST_LOCK" ] && [ -f "$TEMPLATE_LOCK" ]; then
     fi
     if grep -q "^\.claude/skills/$name/" "$DELETED_PATHS"; then
       echo "AVISO: skill $name quitada por ti; no se vuelve a registrar"
+      continue
+    fi
+    # Cambiaste archivos de una skill de terceros: vale la huella que aceptaste
+    # con skills-lock relock, no la de la plantilla.
+    if [ "${rest##*"$TAB"}" != "-" ] && grep -q "^\.claude/skills/$name/" "$KEPT_PATHS"; then
+      echo "AVISO: skill $name con cambios tuyos; se conserva su entrada de skills.lock (si ./init.sh la rechaza, revísala y ejecuta scripts/skills-lock relock $name)"
       continue
     fi
     awk -F '\t' -v n="$name" '$1 != n' "$merged" >"$merged.tmp"
@@ -318,7 +566,16 @@ if [ "$upgrade" = true ] && [ -f "$MANIFEST" ]; then
   while IFS="$TAB" read -r rel _; do
     case "$rel" in ''|'#'*) continue ;; esac
     if [ ! -e "$TEMPLATE_DIR/$rel" ] && [ -e "$DEST_DIR/$rel" ]; then
-      echo "OBSOLETO: $rel ya no forma parte de la plantilla (elimínalo si no lo usas)"
+      # Dentro de una skill de terceros incluida, un archivo de más cambia su
+      # huella y bloquea ./init.sh: si no lo tocaste, se elimina.
+      skill="${rel#.claude/skills/}"
+      if [ "$skill" != "$rel" ] && locked_in_template "${skill%%/*}" &&
+        [ "$(sha256_file "$DEST_DIR/$rel")" = "$(manifest_hash "$rel")" ]; then
+        [ "$dry_run" = true ] || rm -f "$DEST_DIR/$rel"
+        echo "ELIMINADO: $rel ya no forma parte de la skill ${skill%%/*}"
+        continue
+      fi
+      say_file OBSOLETO "$rel" "ya no forma parte de la plantilla (elimínalo si no lo usas)"
     fi
   done <"$MANIFEST"
 fi
@@ -336,13 +593,29 @@ if [ "$dry_run" = false ]; then
 fi
 
 echo ""
+# Skills que el proyecto ya tenía antes de que existiera el registro: ./init.sh
+# las rechaza hasta que alguien las registre
+if [ "$upgrade" = true ] && [ "$dry_run" = false ]; then
+  unregistered="$(cd "$DEST_DIR" && bash scripts/skills-lock verify 2>&1 | sed -n 's/^✗ \([^:]*\): instalada sin registrar.*/\1/p' | tr '\n' ' ' || true)"
+  if [ -n "$unregistered" ]; then
+    echo "AVISO: ya tenías estas skills sin registrar y ./init.sh no pasará hasta que lo estén: $unregistered"
+    echo "  Si es tuya: bash scripts/skills-lock add-local <skill>. Si es de terceros, revísala y fíjala: bash scripts/skills-lock install (ver skill harness-stack-skills)"
+  fi
+fi
+# Con un .gitattributes propio, el de la plantilla no entra solo
+if [ -f "$DEST_DIR/.gitattributes" ] && ! grep -q '^/init\.sh[[:space:]].*eol=lf' "$DEST_DIR/.gitattributes"; then
+  echo "AVISO: tu .gitattributes no fija LF para el harness y en Windows ./init.sh no arrancaría. Añade las líneas de $TEMPLATE_DIR/.gitattributes"
+fi
+
 if [ "$upgrade" = true ]; then
-  echo "Resumen: $copied nuevos, $updated actualizados, $conflicts en conflicto, $kept con cambios tuyos conservados, $deleted borrados por ti (respetados)."
+  echo "Resumen: $copied nuevos, $updated actualizados, $merged_count fusionados, $conflicts en conflicto, $kept con cambios tuyos conservados, $deleted borrados por ti (respetados)."
   if [ "$conflicts" -gt 0 ]; then
     echo ""
     echo "Resuelve cada conflicto comparando tu archivo con su .harness-new, por ejemplo:"
     echo "  diff -u <archivo> <archivo>.harness-new"
     echo "Integra lo que quieras conservar y borra el .harness-new."
+    [ "$marked" -eq 0 ] ||
+      echo "En los que dicen \"partes marcadas\", elige entre <<<<<<< y >>>>>>> en el .harness-new y pon ese archivo en lugar del tuyo."
   fi
   echo ""
   echo "Después ejecuta ./init.sh dentro de $DEST_DIR"

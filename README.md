@@ -23,15 +23,17 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
 | 2 | Clean Architecture | `template/docs/architecture.md` |
 | 3 | Integración con Obsidian | `template/docs/obsidian.md`, frontmatter + wikilinks en `specs/` y `progress/` |
 | 4 | Coordinación multi-IA | `template/AGENTS.md` (entrada canónica), `template/CLAUDE.md` (wrapper para Claude Code), `template/GEMINI.md` (wrapper para Gemini) |
-| 5 | Jerarquía de agentes/skills | `template/.claude/agents/` (5 roles fijos) + `template/.claude/skills/` (convención plana, ver su README) + skills según el stack (`template/scripts/detect-stack`, skill `harness-stack-skills`) |
+| 5 | Jerarquía de agentes/skills | `template/.claude/agents/` (4 subagentes y el rol `leader` de la sesión principal) + `template/.claude/skills/` (convención plana, ver su README) + skills según el stack (`template/scripts/detect-stack`, skill `harness-stack-skills`) |
 | 6 | Disciplina TDD | `template/docs/verification.md`, `template/specs/_template/tasks.md` |
 | 7 | Trazabilidad Requisito→Test→Commit | `template/specs/_template/traceability.md`, `template/CHECKPOINTS.md` (C4, C5) |
 | 8 | Automatización `init.sh` | `template/init.sh` + `template/init.config.sh` (comandos del proyecto) + `template/.github/workflows/harness.yml` (CI del proyecto) |
 | + | Seguridad | `template/CHECKPOINTS.md` (C8), `template/docs/security.md`, `template/.claude/settings.json` (permisos, hook guardián y sandbox), `template/.claude/hooks/guard`, `template/scripts/audit-deps`, `template/scripts/skills-lock`, skill `security-vuln-patch` |
 | + | Herramientas que faltan | `template/scripts/setup-tools`: dice qué falta (sandbox, gestor de paquetes, formateadores, `REQUIRED_TOOLS`) y cómo instalarlo; `--install` lo instala pidiendo los permisos de administrador en una ventana del sistema |
 | + | Producto y diseño propios | `template/docs/product.md`, `template/docs/visual-direction.md`, skill `harness-product-design` (con `generic-tells.md`), checkpoint C11 y skills por oficio (front, back, fullstack) con `scripts/detect-stack --roles` |
+| + | Librería de componentes | Skill `harness-ui-library` (con `libraries.md`), `template/docs/stack.md` §5.1: compara las mejores para el framework elegido, elige el humano (una, varias o ninguna) y busca la skill de cada una |
 | + | Formato del código | `template/scripts/format`, `template/.claude/hooks/format`, `template/.oxfmtrc.json`, `template/.editorconfig`, skill `harness-code-format`, checkpoint C10 |
-| + | Mapas del proyecto | `template/scripts/project-maps`, skill `docs-project-maps`, `template/docs/maps/`, `template/.graphifyignore`: grafo (graphify), diagramas (archify) y diagrama del stack (stack-diagram), los tres opcionales |
+| + | Mapas del proyecto | `template/scripts/project-maps`, skill `docs-project-maps`, `template/docs/maps/`, `template/.graphifyignore`: grafo (graphify), diagramas del código (archify), diagrama del stack (stack-diagram) y diagramas de flujo en español para presentar el sistema (`diagram-design`, incluida); los otros tres, opcionales |
+| + | Equipo de agentes | `template/scripts/agent-team`, skill `harness-agent-team`: reparte las features aprobadas entre los agentes instalados (Claude Code, Codex, OpenCode, Antigravity) con [herdr](https://herdr.dev) |
 
 ---
 
@@ -51,6 +53,9 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
   (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`…) con
   `scripts/detect-stack`; si no hay ninguno, queda `"por definir"`.
 - Deja `init.sh` ejecutable (`chmod +x`).
+- Incluye un `.gitattributes` que mantiene los archivos del harness con saltos de
+  línea LF: sin él, Git para Windows los cambia y Bash no puede ejecutarlos. Si tu
+  proyecto ya tiene uno, copia en él las líneas de `template/.gitattributes`.
 
 - Guarda en `.claude/harness-manifest.tsv` el hash de cada archivo instalado,
   para poder actualizar después.
@@ -69,7 +74,9 @@ manifiesto, la tuya y la nueva de la plantilla):
 |---|---|
 | No lo modificaste | Se actualiza (`ACTUALIZADO`) |
 | Lo modificaste y la plantilla no cambió | Se respeta tu versión |
-| Lo modificaste y la plantilla también cambió | Tu versión se queda; la nueva va a `<archivo>.harness-new` (`CONFLICTO`). `./init.sh` avisa hasta que lo resuelvas |
+| Es una versión anterior de la plantilla, sin cambios tuyos (aunque no haya manifiesto) | Se actualiza (`ACTUALIZADO`) |
+| Lo modificaste y la plantilla también cambió, sin chocar | Se unen los dos (`FUSIONADO`), solo si tu archivo está en un commit, para que puedas volver atrás. Revísalo con `git diff` |
+| Los dos cambiasteis lo mismo | Tu versión se queda; la nueva va a `<archivo>.harness-new` (`CONFLICTO`), con el resto ya unido y solo esas partes marcadas. `./init.sh` avisa hasta que lo resuelvas |
 | Es nuevo en la plantilla | Se copia |
 | Ya no está en la plantilla | Se avisa (`OBSOLETO`), no se borra |
 
@@ -78,8 +85,9 @@ Nunca toca el contenido del proyecto (`feature_list.json`, `STATUS.md`,
 `docs/architecture.md`, `docs/security.md`, `docs/stack.md`, `docs/product.md`,
 `docs/visual-direction.md`, `.editorconfig`, `.oxfmtrc.json`), y fusiona `skills.lock`
 conservando tus skills. Los proyectos instalados antes de que existiera el
-manifiesto también se pueden actualizar: cualquier diferencia se trata como
-conflicto.
+manifiesto también se pueden actualizar. Para reconocer versiones anteriores y unir
+cambios hace falta el historial de git de esta plantilla (un clon completo); sin
+él, toda diferencia es un conflicto.
 
 Próximos pasos tras aplicar la plantilla (el script los imprime al terminar):
 
@@ -190,14 +198,19 @@ idea o proyecto ──► harness-stack-advisor ──► docs/stack.md ──�
   Al aprobarlo, el estado pasa a `migrating` y se buscan skills para el
   **destino** y para la propia migración. Las que solo sirven durante la
   migración se marcan como temporales y se quitan al terminar.
+- **Librería de componentes, si hay interfaz.** Con el framework decidido, la
+  skill `harness-ui-library` compara 3 o 4 librerías para él (ver
+  [Librería de componentes](#librería-de-componentes)) y tú eliges en la misma
+  aprobación del stack.
 - **Decides tú.** `status: kept` conserva tu stack, y el harness solo te
   ayuda a dejarlo bien. Ninguna feature pasa a `in_progress` sin `approved` o
   `kept` con tu aprobación marcada. `./init.sh` lo comprueba.
 - **pnpm en JS/TS, siempre.** `scripts/stack-check` avisa de lockfiles de
   npm, yarn o bun, de la falta de `packageManager: "pnpm@X.Y.Z"`, de Node sin
   versión fijada, de monorepos sin `pnpm-workspace.yaml`, de Python sin
-  lockfile y de imágenes Docker sin versión. Los permisos piden confirmación
-  ante `npm install`, `yarn add` o `bun add`.
+  lockfile, de imágenes Docker sin versión y de Tailwind v4 escaneando
+  `.claude/` (genera clases que no usas; dice qué línea añadir). Los permisos
+  piden confirmación ante `npm install`, `yarn add` o `bun add`.
 - **C9** obliga a que cada dependencia nueva entre con el gestor del proyecto,
   sea estable y mantenida, no duplique otra y no añada avisos de `stack-check`.
 - **C10** obliga a que el código de cada feature quede con formato (ver
@@ -206,6 +219,37 @@ idea o proyecto ──► harness-stack-advisor ──► docs/stack.md ──�
 Criterios, señales de alerta y perfiles de partida (web con SEO, panel interno,
 API, datos/IA, móvil, CLI, escritorio):
 `template/.claude/skills/harness-stack-advisor/criteria.md`.
+
+---
+
+## Librería de componentes
+
+```
+framework elegido ──► harness-ui-library ──► docs/stack.md §5.1 ──► ELIGES TÚ ──► harness-stack-skills ──► feature
+                      (compara y puntúa       (3-4 opciones y        (una, varias    (skill de cada una,     (instala y conecta
+                       las mejores)            "ninguna")             o ninguna)      o su MCP o llms.txt)    el tema con tus tokens)
+```
+
+- **Depende del framework:** `libraries.md` trae candidatas para React, Vue y
+  Nuxt, Angular, Svelte, HTML del servidor o cualquier framework (daisyUI,
+  Bootstrap) y móvil. Versión, licencia y mantenimiento se comprueban en npm
+  antes de proponerlas.
+- **Puntuación sobre 100:** encaje con el framework, accesibilidad, adaptación a
+  tu diseño, cobertura de lo que necesita el producto, mantenimiento y licencia,
+  y apoyo para la IA.
+- **Una, varias o ninguna:** si eliges dos kits con estilo completos, te avisa del
+  coste (dos sistemas visuales, más peso), pero decides tú.
+- **Una skill por librería elegida**, con la misma revisión y la misma casilla que
+  las demás. Muchas librerías publican la suya (Nuxt UI, Material UI, Chakra,
+  daisyUI…). Si la oficial no pasa la revisión de seguridad, como la de
+  shadcn/ui en la revisión del 2026-12-15, se usa su MCP o su `llms.txt` oficial.
+- **Avisa de las licencias:** PrimeVue 5 y PrimeNG 22, por ejemplo, ya no son de
+  código abierto.
+
+`./init.sh` avisa si hay interfaz y el stack está aprobado pero no se ha decidido
+la librería, y falla si `ui_library` tiene un valor sin tu casilla con fecha. Los
+proyectos cuyo `docs/stack.md` es anterior a esta decisión no reciben avisos:
+pídesela al leader cuando quieras.
 
 ---
 
@@ -235,6 +279,52 @@ pending ──────────► spec_ready ─────────
 Detalle completo del proceso: `template/docs/specs.md`.
 
 ---
+
+## Varias features a la vez: equipo de agentes
+
+Con [herdr](https://herdr.dev) y uno o más agentes instalados (Claude Code, Codex,
+OpenCode o Antigravity), el harness reparte las features entre ellos. Pídele al
+leader "usa varios agentes", o hazle caso a `./init.sh` cuando avise de que hay
+features que pueden ir a la vez.
+
+```
+              ┌─ copia «reservas»:  Claude implementa → Codex revisa ─┐
+specs         ├─ copia «pagos»:     Codex implementa → Claude revisa ─┤ se une a tu rama,
+aprobadas ────┤                                                       ├ ./init.sh en verde
+por ti        └─ «avisos» espera: depende de «reservas»  ─────────────┘ e integra (sin push)
+```
+
+| Tú decides | Lo hace solo |
+|---|---|
+| Qué agentes participan y cuántas features a la vez: una vez por proyecto (`.claude/agent-team.md`) | Detectar herdr y los agentes (`agent-team doctor`) |
+| Aprobar las specs, todas juntas | Escribirlas a la vez, una por agente (`agent-team specs`), con las preguntas para ti al final |
+| Contestar si un agente pregunta algo | Ver qué puede ir a la vez (`depends_on` y `files_affected`) y crear una copia (worktree) por feature |
+| El `git push` | Revisar con un agente **distinto** del que implementó, corregir lo rechazado y resolver choques (hasta 3 rondas) |
+| | Relevar al agente que se quede parado, e integrar en local lo que pasa `./init.sh` ya unido |
+
+```bash
+bash scripts/agent-team doctor   # qué hay instalado y qué falta
+bash scripts/agent-team specs    # qué features no tienen spec; con nombres o --all, las escribe
+bash scripts/agent-team plan     # qué puede empezar ya y qué espera
+bash scripts/agent-team run      # todo el ciclo; si se corta, sigue donde estaba
+```
+
+Qué conviene saber:
+
+- **Gasta más, aunque tarde menos.** Cada feature usa al menos dos sesiones de agente,
+  y cada agente recibe el código y gasta la cuota de su cuenta.
+- **No se quitan protecciones.** Claude trabaja en modo `auto`, con los permisos y el
+  guardián del proyecto. Codex, aislado y con su revisión automática de excepciones.
+  OpenCode no tiene aislamiento: por eso se marca aparte al aprobar.
+- **Nadie escribe dentro de un agente.** El encargo va en un archivo al arrancar. La
+  primera vez, Claude y Codex preguntan si confías en la carpeta: ábrelos una vez y
+  respóndelo tú.
+- **"Terminado" se demuestra.** No basta con que herdr lo diga: hace falta el informe
+  en un commit, y que el reviewer no haya tocado código.
+- **Si prefieres coordinar tú varias features a mano**, sube `MAX_IN_PROGRESS` en
+  `init.config.sh`. Por defecto es 1, y `./init.sh` no pasa con más.
+- Fuera de herdr usa una sesión propia del proyecto y no toca las tuyas. Dentro, los
+  agentes aparecen en tu barra lateral.
 
 ## Verificación de la plantilla
 
@@ -285,7 +375,7 @@ lo que la anterior no ve:
 | Capa | Qué hace | Límite |
 |---|---|---|
 | **1. Reglas de permisos** (`permissions`) | `deny`: leer `.env*` reales (a cualquier profundidad), `*.pem`, `*.key`, `~/.ssh`, `~/.aws`; instalar skills con `npx`, `pnpm dlx`, `bunx` o `yarn dlx`; `git push --force`; `npm audit fix --force`. `ask`: `git push`, `git reset --hard`, `git clean`, `git rebase`, cualquier llamada directa a `scripts/skills-lock`, instalar con `npm`, `yarn` o `bun` | Los comandos se comparan por su texto: `grep . .env` o `python3 -c "open('.env')"` no coinciden con `cat .env` |
-| **2. Hook guardián** (`hooks` → `.claude/hooks/guard`) | Revisa **cada** llamada antes de ejecutarla, con el comando completo y las rutas. Bloquea leer o enviar secretos con cualquier comando (`grep`, `python3`, `curl -F @.env`, `< .env`, `. ./.env`) o herramienta (Read, Grep, Edit), e instalar skills con el CLI aunque se escriba con comillas o en un comando compuesto. Pide confirmación para otros usos de `.env` (`cp .env.example .env`), copiar o clonar en `.claude/skills/` (copiar desde una skill, como sus plantillas, no pregunta), crear una skill nueva, tocar `skills.lock`, los permisos o los hooks, y publicar en la galería pública de stack-diagram | Analiza el texto: un comando ofuscado (base64, variables) puede pasar |
+| **2. Hook guardián** (`hooks` → `.claude/hooks/guard`) | Revisa **cada** llamada antes de ejecutarla, con el comando completo y las rutas. Bloquea leer o enviar secretos con cualquier comando (`grep`, `python3`, `curl -F @.env`, `< .env`, `. ./.env`) o herramienta (Read, Grep, Edit), e instalar skills con el CLI aunque se escriba con comillas o en un comando compuesto. Pide confirmación para otros usos de `.env` (`cp .env.example .env`), copiar o clonar en `.claude/skills/` (copiar desde una skill, como sus plantillas, no pregunta), crear una skill nueva, tocar `skills.lock`, los permisos o los hooks, y publicar en la galería pública de stack-diagram. Mencionar `.env` en un documento, en el mensaje de un commit o en lo que buscas con `grep` no cuenta como leerlo | Analiza el texto: un comando ofuscado (base64, variables) puede pasar |
 | **3. Sandbox** (`sandbox`) | El sistema operativo aísla los comandos de Bash: no pueden leer `.env` (`denyRead`) ni escribir fuera del proyecto (salvo las cachés de pnpm y uv) ni tocar `.claude/settings*` ni `.claude/hooks`, y la red solo llega a npm, GitHub, PyPI y OSV (otro dominio te pide permiso). No depende de cómo se escriba el comando | Necesita Seatbelt (macOS, incluido) o `bubblewrap` + `socat` (Linux y WSL2). En Windows nativo no existe. Las herramientas Read, Edit y Write, los hooks y WebFetch corren fuera del sandbox: por eso existen las capas 1 y 2 |
 
 Detalles del sandbox:
@@ -297,9 +387,10 @@ Detalles del sandbox:
   Windows y en máquinas sin esas herramientas. `./init.sh` avisa de lo que falta
   (`sudo apt install bubblewrap socat` en Debian y Ubuntu), y `/sandbox` dentro
   de Claude Code muestra su estado.
-- **`project-maps render` y `project-maps stack` corren fuera del sandbox** (`excludedCommands`): Chrome
-  no puede arrancar dentro del sandbox de Linux, y archify y stack-diagram lo
-  necesitan para verificar los diagramas.
+- **`project-maps render`, `stack` y `flow` corren fuera del sandbox** (`excludedCommands`): Chrome
+  no puede arrancar dentro del sandbox de Linux, y hace falta para revisar los
+  diagramas. `agent-team` también: tiene que hablar con herdr y crear copias fuera
+  del proyecto. Cada agente que lanza lleva sus propias protecciones.
 - **Si un comando legítimo falla por el sandbox** (otro registro de paquetes,
   una caché en otra ruta), añade el dominio a `network.allowedDomains` o la
   ruta a `filesystem.allowWrite`, en vez de desactivarlo.
@@ -322,12 +413,15 @@ comprobación del `leader` al abrir cada sesión, añade a `"hooks"`:
 ## Skills incluidas y memoria opcional
 
 Cada proyecto recibe `find-skills` para descubrir capacidades,
-`systematic-debugging` para investigar fallos, `docs-readme-sync` para
-mantener su README, `harness-stack-advisor` para decidir o migrar el stack,
+`systematic-debugging` para investigar fallos, `diagram-design` para los
+diagramas de flujo, `fixing-accessibility`, `improve-ui` y `fixing-motion-performance`
+para pulir la interfaz, `docs-readme-sync` para mantener su README, `harness-stack-advisor` para decidir o migrar el stack,
 `harness-stack-skills` para elegir skills según el stack y lo que tenga el
-proyecto (front, back o fullstack), `harness-product-design` para que
+proyecto (front, back o fullstack), `harness-ui-library` para
+comparar y elegir librería de componentes, `harness-product-design` para que
 features e interfaz no salgan genéricas, `security-vuln-patch` para parchear
-vulnerabilidades de dependencias, `docs-project-maps` para los mapas del
+vulnerabilidades de dependencias, `harness-agent-team` para hacer varias features a
+la vez con varios agentes, `docs-project-maps` para los mapas del
 proyecto y `harness-code-format` para que todo el código quede con formato. La lista completa, con su origen, está en
 `template/.claude/skills/README.md`.
 
@@ -392,6 +486,23 @@ auditorías en `fail`). Se vuelven a comprobar antes de proponerlas. Las
 skills de PRD o de specs no se proponen: chocan con el gate de specs del
 harness, y el producto lo define `harness-product-design`.
 
+Para la interfaz se apoya también en [UI Skills](https://github.com/ibelick/ui-skills),
+de tres formas:
+
+- **Incluidas en cada proyecto** (de `ibelick/skills`, fijadas en `skills.lock`):
+  `fixing-accessibility` y `fixing-motion-performance`, que usan el implementer y el
+  reviewer, e `improve-ui`, que audita una pantalla existente y solo informa.
+- **Según el stack**: las mejores de su catálogo para cada tecnología, ya puntuadas
+  y con una revisión previa; el agente las lee enteras antes de proponerlas. Si `detect-stack` encuentra Vue, Nuxt, Svelte, React Native, Expo,
+  Tailwind, React Router, GSAP o Three.js, se proponen en el perfil y tú marcas
+  cuáles quieres. También hay para SwiftUI y Jetpack Compose si `docs/stack.md` los
+  declara.
+- **Su catálogo, solo para descubrir** (casi 900 skills de interfaz por tema) y,
+  con React, su directorio de librerías en `harness-ui-library`. Lo que se
+  encuentra ahí pasa la misma revisión y tu casilla. No se usa `npx ui-skills` ni
+  su MCP para cargar skills: entregan en el momento instrucciones de terceros sin
+  revisar ni fijar.
+
 La skill cubre también **necesidades transversales**: pruebas,
 deploy, seguridad y vulnerabilidades siempre, y **SEO solo si el proyecto es
 público**. Pregunta una vez si el proyecto será `public` (indexable por
@@ -409,7 +520,9 @@ desinstala al cerrar `migracion-limpieza`.
 - `scripts/audit-deps` ejecuta el auditor nativo de cada lockfile que encuentra
   (`npm`/`pnpm`/`yarn`/`bun audit`, `pip-audit`, `govulncheck`, `cargo audit`,
   `bundle-audit`, `composer audit`). Si falta alguno, usa `osv-scanner` como
-  respaldo. `AUDIT_LEVEL` fija la severidad mínima (por defecto `high`).
+  respaldo. `AUDIT_LEVEL` fija la severidad mínima (por defecto `high`) y
+  `AUDIT_EXCLUDE="legacy/*"` se salta código heredado que no puedes parchear; siempre
+  dice qué se saltó.
 - Si se configura `AUDIT_CMD="bash scripts/audit-deps"` en `init.config.sh`,
   `./init.sh` audita en cada entrega y revisión: una vulnerabilidad sobre el
   umbral bloquea el cierre. Viene vacío porque necesita red.
@@ -490,9 +603,46 @@ Todo lo que escribe el agente queda con formato, en tres niveles:
 
 ## Mapas del proyecto: grafo para la IA y diagramas para personas
 
-La skill `docs-project-maps` y `scripts/project-maps` mantienen tres mapas que
-crecen con el proyecto. Los tres son opcionales y se proponen en el perfil de
-`harness-stack-skills`.
+La skill `docs-project-maps` y `scripts/project-maps` mantienen cuatro mapas que
+crecen con el proyecto. Los diagramas de flujo vienen listos; los otros tres son
+opcionales y se proponen en el perfil de `harness-stack-skills`. Cada uno responde a una pregunta distinta:
+
+| Pregunta | Mapa |
+|---|---|
+| ¿Cómo funciona el sistema? (para presentarlo a cualquiera) | Diagramas de flujo, con diagram-design |
+| ¿Cómo está hecho el código? | Diagramas, con archify |
+| ¿Qué tecnologías usa y dónde corre? | Diagrama del stack, con stack-diagram |
+| ¿Dónde está cada cosa? (para la IA) | Grafo, con graphify |
+
+### Diagramas de flujo: cómo funciona el sistema, en español
+
+[diagram-design](https://github.com/cathrynlavery/diagram-design) dibuja flujos,
+carriles por persona, pasos o estados como un HTML que se abre sin conexión,
+con tamaño de diapositiva. Aquí no se usa Mermaid.
+
+```
+docs/maps/src/<nombre>.flow.html ──► project-maps flow ──► docs/maps/<nombre>.html
+ (lo escribe el agente a partir        (¿todo en español?      + captura PNG para revisar
+  de lo que ya funciona)                ¿sin red? ¿bien trazado?)   o poner en una diapositiva
+```
+
+- **100 % en español, y se comprueba.** `project-maps flow` no publica un diagrama
+  con palabras en inglés, tildes o eñes que faltan (`SI`, `VALIDACION`), preguntas
+  sin `¿` o huecos de la plantilla, y dice qué poner en su lugar. Incluye los
+  textos para lectores de pantalla. Las marcas con palabras en inglés se declaran
+  en el propio diagrama (`nombres-propios: Google Calendar`), igual que una palabra
+  correcta que parezca un error (`palabras-admitidas: ultima`). Detecta lo habitual,
+  no es un corrector ortográfico: la captura también se revisa.
+- **Habla del producto, no del código:** usa el vocabulario de `docs/product.md` y
+  dibuja solo lo que ya funciona.
+- **Se mantiene solo lo necesario:** `./init.sh` avisa si cambió el producto o se
+  cerraron features desde la última revisión.
+- **Incluida en cada proyecto**, copiada tal cual del commit revisado y con su huella
+  en `skills.lock`. Puntúa 49/100 con la tabla del harness (autor individual y un
+  aviso de Snyk), así que no se propondría sola: está por decisión expresa. La
+  revisión, y cómo quitarla de un proyecto, en la skill `docs-project-maps` §1.
+
+### Grafo, código y stack
 
 | | Grafo (IA) | Diagramas (personas) | Diagrama del stack (personas) |
 |---|---|---|---|

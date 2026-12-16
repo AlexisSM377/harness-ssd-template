@@ -84,6 +84,31 @@ if command -v python3 >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; then
   fi
 fi
 
+# ── stack-check: Tailwind v4 no debe escanear .claude/
+TW="$TMP_DIR/tailwind"
+mkdir -p "$TW/src/styles" "$TW/apps/web/src" "$TW/.claude"
+printf '{"packageManager":"pnpm@10.0.0","engines":{"node":">=24"}}\n' >"$TW/package.json"
+printf 'body { color: red }\n' >"$TW/src/otro.css"
+check 0 "$TW"
+refute_contains "$OUTPUT_FILE" 'Tailwind'
+printf '@import "tailwindcss";\n' >"$TW/src/styles/app.css"
+check 1 "$TW"
+assert_contains "$OUTPUT_FILE" 'AVISO TW001: src/styles/app.css'
+assert_contains "$OUTPUT_FILE" '@source not "../../.claude";'
+# La línea que propone lo resuelve, igual que acotar el origen
+printf '@import "tailwindcss";\n@source not "../../.claude";\n' >"$TW/src/styles/app.css"
+check 0 "$TW"
+assert_contains "$OUTPUT_FILE" 'OK Tailwind no escanea .claude/'
+printf "@import 'tailwindcss' source('../../src');\n" >"$TW/src/styles/app.css"
+check 0 "$TW"
+# El CSS de una app del monorepo parte de su propia carpeta
+rm "$TW/src/styles/app.css"
+printf '{}\n' >"$TW/apps/web/package.json"
+: >"$TW/pnpm-workspace.yaml"
+printf '@import "tailwindcss";\n' >"$TW/apps/web/src/app.css"
+check 0 "$TW"
+refute_contains "$OUTPUT_FILE" 'TW001'
+
 # ── stack-check: Python
 PY="$TMP_DIR/py"
 mkdir -p "$PY"
@@ -276,4 +301,4 @@ for rule in 'Bash(npm install:*)' 'Bash(yarn add:*)' 'Bash(bun add:*)'; do
   assert_contains "$APP/.claude/settings.json" "$rule"
 done
 
-printf 'PASS: decisión de stack (gate, aprobación y migración), stack-check (pnpm, Python, Docker) e instalador verificados\n'
+printf 'PASS: decisión de stack (gate, aprobación y migración), stack-check (pnpm, Tailwind, Python, Docker) e instalador verificados\n'

@@ -14,6 +14,11 @@
    (`specs/<feature>/requirements.md`).
 5. No instales skills, MCP ni dependencias nuevas sin aprobación humana.
 
+## Si tienes un encargo
+
+Si te piden leer `.agent-team/encargo.md`, trabajas en un equipo: ese archivo dice
+tu rol y tu única feature. No eres el leader.
+
 ## Roles
 
 Los roles de `.claude/agents/` (`leader`, `spec_author`, `explorer`,

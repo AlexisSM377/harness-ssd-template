@@ -127,6 +127,16 @@ assert_contains "$OUTPUT_FILE" '✗ oxfmt: hay archivos sin formato. Ejecuta: ba
 assert_contains "$OUTPUT_FILE" '✗ gofmt: hay archivos sin formato'
 assert_contains "$OUTPUT_FILE" 'AVISO Shell: 1 archivo(s) sin formateador instalado. Instálalo con: bash scripts/setup-tools --install shfmt'
 assert_contains "$OUTPUT_FILE" 'AVISO sin formateador automático: SQL (1). Los formatea el agente con la skill harness-code-format'
+refute_contains "$OUTPUT_FILE" 'más de 100 caracteres'
+# Sin formateador, al menos dice qué líneas son largas (las tildes cuentan una vez)
+{
+  printf -- '-- %s\n' "$(printf 'á%.0s' $(seq 1 90))"
+  printf 'select %s;\n' "$(printf 'x%.0s' $(seq 1 120))"
+} >"$APP/larga.sql"
+fmt --check larga.sql || fail "un aviso de líneas largas no debe hacer fallar --check"
+assert_contains "$OUTPUT_FILE" '  larga.sql (líneas 2)'
+rm "$APP/larga.sql"
+if fmt --check; then fail "--check debía seguir fallando"; fi
 assert_contains "$FMT_LOG" 'oxfmt --check --no-error-on-unmatched-pattern'
 assert_contains "$FMT_LOG" 'ruff format --check src/util.py'
 assert_contains "$FMT_LOG" 'gofmt -l main.go'

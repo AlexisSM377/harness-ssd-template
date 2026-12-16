@@ -11,6 +11,9 @@
 #                Se toma del entorno o de init.config.sh; por defecto, high.
 #                Solo la respetan npm, pnpm, yarn y bun; el resto de auditores
 #                falla con cualquier hallazgo.
+#   AUDIT_EXCLUDE  carpetas que no se auditan (patrones relativos separados por
+#                espacios, p. ej. "legacy/*"). Se toma del entorno o de
+#                init.config.sh. Siempre se dice qué se saltó.
 #
 # Riesgos aceptados: si un auditor falla y TODOS los IDs de su salida (CVE,
 # GHSA, PYSEC, RUSTSEC, GO, PKSA) están en docs/security.md §Riesgos aceptados
@@ -32,7 +35,7 @@ for arg in "$@"; do
     --list) list_only=true ;;
     --strict) strict=true ;;
     -h|--help)
-      sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
       exit 0
       ;;
     -*)
@@ -46,10 +49,17 @@ done
 [ -d "$root" ] || { printf 'No existe el directorio: %s\n' "$root" >&2; exit 2; }
 root="$(cd "$root" && pwd)"
 
-if [ -z "${AUDIT_LEVEL:-}" ] && [ -f "$root/init.config.sh" ]; then
+# Configuración y riesgos aceptados: los del directorio auditado o, si es una
+# carpeta del proyecto (audit-deps api), los del proyecto.
+project="$root"
+[ -f "$root/init.config.sh" ] || project="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+config_value() { # nombre de la variable
+  [ -f "$project/init.config.sh" ] || return 0
   # shellcheck disable=SC1091
-  AUDIT_LEVEL="$(cd "$root" && . ./init.config.sh >/dev/null 2>&1; printf '%s' "${AUDIT_LEVEL:-}")" || AUDIT_LEVEL=""
-fi
+  (cd "$project" && unset "$1" && . ./init.config.sh >/dev/null 2>&1; eval "printf '%s' \"\${$1:-}\"") || true
+}
+[ -n "${AUDIT_LEVEL:-}" ] || AUDIT_LEVEL="$(config_value AUDIT_LEVEL)"
+[ -n "${AUDIT_EXCLUDE:-}" ] || AUDIT_EXCLUDE="$(config_value AUDIT_EXCLUDE)"
 level="${AUDIT_LEVEL:-high}"
 case "$level" in
   low|moderate|high|critical) ;;
@@ -64,6 +74,7 @@ extract_ids() { grep -oiE "$ID_RE" | tr '[:lower:]' '[:upper:]' | sort -u || tru
 # IDs aceptados por un humano en docs/security.md con revisión vigente
 accepted_ids() {
   local doc="$root/docs/security.md"
+  [ -f "$doc" ] || doc="$project/docs/security.md"
   [ -f "$doc" ] || return 0
   awk -v today="$(date +%Y-%m-%d)" '
     /^## / { section = ($0 ~ /Riesgos aceptados/); next }
@@ -73,6 +84,22 @@ accepted_ids() {
       if (date >= today) print
     }
   ' "$doc" | extract_ids
+}
+
+# ¿La carpeta (relativa a la raíz auditada) está en AUDIT_EXCLUDE?
+# "legacy/*", "legacy/" y "legacy" quieren decir lo mismo: todo lo que hay dentro.
+audit_excluded() {
+  local pattern
+  set -f
+  for pattern in $AUDIT_EXCLUDE; do
+    pattern="${pattern#./}"
+    pattern="${pattern%/\*}"
+    pattern="${pattern%/}"
+    # shellcheck disable=SC2254
+    case "$1/" in $pattern/*) set +f; return 0 ;; esac
+  done
+  set +f
+  return 1
 }
 
 # Un auditor por lockfile/manifiesto: "dir<TAB>herramienta<TAB>comando<TAB>archivo".
@@ -115,7 +142,22 @@ plan() {
   done
 }
 
-entries="$(plan)"
+TAB="$(printf '\t')"
+entries=""
+skipped=""
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  rel="${line%%"$TAB"*}"
+  if audit_excluded "$rel"; then
+    skipped="$skipped $rel/${line##*"$TAB"}"
+  else
+    entries="$entries${entries:+
+}$line"
+  fi
+done <<EOF
+$(plan)
+EOF
+[ -z "$skipped" ] || printf 'Sin auditar por AUDIT_EXCLUDE:%s\n' "$skipped" >&2
 
 if [ -z "$entries" ]; then
   printf 'Sin lockfiles ni manifiestos auditables: nada que auditar.\n'

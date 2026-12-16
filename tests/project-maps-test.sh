@@ -59,6 +59,7 @@ maps status || fail "sin herramientas, status no debe avisar"
 assert_contains "$OUTPUT_FILE" 'OK grafo no configurado'
 assert_contains "$OUTPUT_FILE" 'OK diagramas no configurados'
 assert_contains "$OUTPUT_FILE" 'OK diagrama del stack no configurado'
+assert_contains "$OUTPUT_FILE" 'OK diagramas de flujo: se harán cuando haya una feature cerrada'
 assert_contains "$APP/.graphifyignore" '.claude/'
 
 if maps graph; then fail "graph sin graphify debe fallar"; fi
@@ -431,7 +432,7 @@ assert_contains "$OUTPUT_FILE" 'nombre de icono inválido'
 printf 'nextjs:next.js\nuser:generic/user\n' >"$ICONS"
 printf '{"diagram_type":"architecture","meta":{"title":"x","output":"docs/maps/stack.html"}}\n' >"$APP/docs/maps/src/stack.architecture.json"
 if maps stack; then fail "el mismo nombre que un diagrama de archify debía fallar"; fi
-assert_contains "$OUTPUT_FILE" 'ya lo genera un diagrama de archify'
+assert_contains "$OUTPUT_FILE" 'ya lo genera docs/maps/src/stack.architecture.json'
 mv "$APP/docs/maps/src/stack.architecture.json" "$TMP_DIR/"
 maps stack || fail "stack falló tras corregir los errores"
 

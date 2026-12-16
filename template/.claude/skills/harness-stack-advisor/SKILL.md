@@ -71,7 +71,11 @@ estrategias, red de seguridad, fases, criterios de terminado).
    - `bootstrap-proyecto`: scaffolding con `pnpm create …`, lint y formato,
      runner de tests, `.nvmrc`, `packageManager`, CI.
    - `bootstrap-datos`: base de datos, migraciones y su test de conexión.
-6. `status: proposed`, `mode: idea`. **Para** y devuelve:
+6. **Si el proyecto tiene interfaz**, ejecuta `harness-ui-library` (Fase 1) para
+   el framework recomendado: deja en §5.1 las librerías de componentes entre las
+   que elige el humano, y así aprueba el stack y la librería de una vez. Si
+   elige otro framework, repítela para ese.
+7. `status: proposed`, `mode: idea`. **Para** y devuelve:
    `"propuesta de stack → docs/stack.md"`.
 
 ## Modo B — Proyecto existente
@@ -103,7 +107,10 @@ estrategias, red de seguridad, fases, criterios de terminado).
    - **Conservar y endurecer** (siempre presente): solo higiene y soporte, sin
      cambiar piezas. Es lo que se hace si el humano quiere quedarse con su stack.
    - **Mejorar** y, si procede, **migrar**: con esfuerzo, riesgo y orden.
-5. `status: proposed`, `mode: existing`. **Para** y devuelve la ruta.
+5. Si hay interfaz, rellena §5.1 con `harness-ui-library`: conservar la librería
+   que ya usa es la primera opción. Más de un kit con estilo es un hallazgo de
+   "Duplicados".
+6. `status: proposed`, `mode: existing`. **Para** y devuelve la ruta.
    Si el humano elige migrar una pieza, continúa con el Modo C para esa pieza.
 
 ## Modo C — Migración dirigida
@@ -162,8 +169,11 @@ El humano ya eligió el destino. Sigue `migration.md`.
 4. Convierte §6 en features `pending` en `feature_list.json` (una por mejora,
    bloque de bootstrap o fase de migración) y sincroniza `STATUS.md`. Cada una
    pasa por spec y gate.
-5. Ejecuta `harness-stack-skills` (skills para el stack decidido; en una
-   migración, en su modo migración) y `./init.sh --harness-only`.
+5. Si el humano marcó su librería de componentes en §5.1, sigue la Fase 2 de
+   `harness-ui-library`. Si hay interfaz y no la marcó, recuérdaselo antes de seguir.
+   Ejecuta `harness-stack-skills` (skills para el stack decidido y para cada
+   librería elegida; en una migración, en su modo migración) y
+   `./init.sh --harness-only`.
    Si stack-diagram está instalado, dibuja el stack aprobado
    (`docs-project-maps` §4). En una migración, dibuja dos diagramas: el actual
    y el de destino.

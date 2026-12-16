@@ -139,6 +139,12 @@ nada.
   actual".
 - **No hay nada:** sigue al paso 2.
 
+Si `docs/stack.md` §5.1 ya tiene una librería de componentes elegida, tenla en
+cuenta: las direcciones se aplican **a través de su tema**. Di qué se puede
+cambiar en ella y qué costaría. La librería no elige la dirección: si una no
+cabe en su tema, dilo y deja que el humano decida qué cede. Si no hay librería
+decidida, ejecuta antes `harness-ui-library`.
+
 ### 2. Proponer 2 o 3 direcciones distintas
 
 Que difieran en algo de fondo (tipografía, densidad, layout, carácter), no
@@ -203,7 +209,9 @@ Cuando el humano aprueba (en esta sesión o en la siguiente):
    un color o tamaño fuera del sistema no exista (en Tailwind v4,
    `--color-*: initial` dentro de `@theme`; en otros, un tema propio
    completo o una regla de lint) y crear los componentes base de §5 con sus
-   estados.
+   estados. Si hay librería de componentes elegida (`docs/stack.md` §5.1), la
+   feature la instala, conecta su tema con los tokens y usa sus componentes
+   como base.
 2. Actualiza `STATUS.md` (la línea "Features completadas: X/Y" y el estado
    actual) y ejecuta `./init.sh --harness-only`.
 

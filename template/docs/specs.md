@@ -23,7 +23,9 @@
 pending → spec_ready → in_progress → done
 ```
 
-1. **`pending`**: la feature existe en `feature_list.json`, sin spec.
+1. **`pending`**: la feature existe en `feature_list.json`, sin spec o con la spec
+   escrita y esperando al humano (`init.sh` lo recuerda). El `spec_author` no
+   cambia el estado.
 2. **`spec_ready`**: `spec_author` copió `specs/_template/` a
    `specs/<feature>/`, escribió requisitos EARS concretos y medibles en
    `requirements.md`, y un **humano marcó la casilla de aprobación**. Sin esa
@@ -50,7 +52,8 @@ Cada elemento del array es un objeto con estos campos:
 | `priority` | string | no | Valor libre (ej: `P1`/`P2`/`P3` o `alta`/`media`/`baja`) — elegir una convención por proyecto y mantenerla |
 | `description` | string | no | Resumen de qué hace la feature; usado por `spec_author` como contexto inicial |
 | `acceptance_criteria` | string[] | no | Lista de criterios en lenguaje natural; `spec_author` los traduce a requisitos EARS |
-| `files_affected` | string[] | no | Rutas o módulos que probablemente toque la feature; pista para `explorer`/`spec_author`, no una restricción dura |
+| `files_affected` | string[] | no | Rutas o módulos que probablemente toque la feature; pista para `explorer`/`spec_author`, no una restricción dura. `scripts/agent-team` la usa para no dar a la vez dos features que tocan lo mismo |
+| `depends_on` | string[] | no | `name` de las features que tienen que estar `done` antes de empezar esta. `init.sh` rechaza nombres que no existen y ciclos |
 
 Ejemplo:
 
