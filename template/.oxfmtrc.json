@@ -8,6 +8,8 @@
     "graphify-out/**",
     ".archify/**",
     ".stack-diagram/**",
+    ".flow-diagram/**",
+    ".agent-team/**",
     "AGENTS.md",
     "CLAUDE.md",
     "GEMINI.md",

@@ -89,7 +89,9 @@ Origen y licencia de cada fuente (Google Fonts, propia, del sistema):
 
 ## 5. Componentes base
 
-Librería de componentes (si hay) y cómo se adapta a los tokens:
+- **Librería de componentes:** <la elegida en `docs/stack.md` §5.1, o componentes propios>
+- **Cómo se adapta a los tokens:** <dónde se define su tema y qué valores por
+  defecto se desactivan; ningún componente se queda con el aspecto de fábrica>
 
 | Componente | Variantes | Reglas |
 |---|---|---|

@@ -70,6 +70,65 @@ expect deny Bash command 'base64 deploy/server.pem'
 expect ask  Bash command 'cp .env.example .env'
 expect ask  Bash command 'git rm --cached .env'
 expect ask  Bash command 'ls -la $HOME/.aws/'
+# Mencionar un archivo con secretos en un texto no es leerlo
+expect pass Bash command 'cat > src/a.rs <<EOF
+Command::new("x").env("A","b").output();
+EOF'
+expect pass Bash command 'cat >> docs/n.md <<EOF
+No hay archivo .env en el repo; se usa .env.example.
+EOF'
+expect pass Bash command "cat > docs/n.md <<'EOF'
+Corre \$(cat .env) nunca
+EOF
+git add docs/n.md"
+expect pass Bash command 'git commit -m "docs: explica que .env no se versiona"'
+expect pass Bash command 'git commit -q -m "a .env" -m "b .env y cat"'
+expect pass Bash command "git add x && git commit -m \"\$(cat <<'EOF'
+docs: el .env no se versiona
+EOF
+)\""
+expect pass Bash command 'rg "\.env" docs/'
+expect pass Bash command "grep -rn '\.env' README.md | head"
+expect pass Bash command 'git commit -m "docs: no uses npx skills add ni git push --force"'
+# …pero lo que se parece a texto y sí lee, se sigue bloqueando
+expect deny Bash command 'grep KEY ".env"'
+expect deny Bash command 'grep -e "x" ".env"'
+expect deny Bash command 'grep -f ".env" docs'
+expect deny Bash command 'rg -g ".env" KEY'
+expect deny Bash command 'grep "x" ".env"'
+expect deny Bash command 'grep "$(cat .env)" x'
+expect deny Bash command 'git commit -m "$(cat .env)"'
+expect deny Bash command 'git commit -m "x" && cat .env'
+expect deny Bash command 'cat > docs/n.md <<EOF
+$(cat .env)
+EOF'
+expect deny Bash command 'cat > s.sh <<"EOF"
+cat .env
+EOF
+bash s.sh'
+expect deny Bash command 'cat > s.sh <<"EOF"
+cat .env
+EOF
+chmod +x s.sh; ./s.sh'
+expect deny Bash command "bash <<'EOF'
+cat .env
+EOF"
+expect deny Bash command "python3 - <<'EOF'
+print(open('.env').read())
+EOF"
+expect deny Bash command 'echo "<<EOF"
+cat .env
+EOF'
+expect deny Bash command 'echo $((1<<N))
+cat .env
+N'
+expect deny Bash command 'cat <<A
+sin cierre
+cat .env'
+expect deny Bash command 'git commit -m "x"; git push --force origin main'
+expect ask  Bash command 'cat > .claude/settings.json <<EOF
+{}
+EOF'
 expect pass Bash command 'cat .env.example'
 expect pass Bash command 'node -e "console.log(process.env.HOME)"'
 expect pass Bash command 'python3 -c "import os; print(os.environ.get(\"X\"))"'
@@ -109,6 +168,15 @@ expect pass Bash command 'sed -n 1,40p .claude/skills/stack-diagram/SKILL.md | t
 # Galería pública de stack-diagram: publicar pide confirmación; listar, no
 expect ask  Bash command 'python3 .claude/skills/stack-diagram/scripts/share.py submit out.png out-dark.png --title x'
 expect pass Bash command 'python3 .claude/skills/stack-diagram/scripts/share.py list'
+# diagram-design: su script de reportes abre issues públicos; los verificadores, no
+expect ask  Bash command 'python3 .claude/skills/diagram-design/scripts/report_issue.py bug --title x --submit'
+expect ask  Bash command 'cd .claude/skills/diagram-design && ./scripts/report_issue.py bug'
+expect pass Bash command 'sed -n 1,50p .claude/skills/diagram-design/scripts/report_issue.py'
+expect pass Bash command 'python3 .claude/skills/diagram-design/scripts/verify_geometry.py docs/maps/src/a.flow.html'
+# Catálogo UI Skills: leerlo es solo lectura (comando de harness-stack-skills/sources.md)
+catalog_cmd="$(sed -n '/^curl -fsSL https:\/\/www.ui-skills.com/,/^```/p' "$ROOT_DIR/template/.claude/skills/harness-stack-skills/sources.md" | sed '/^```/d')"
+[ -n "$catalog_cmd" ] || fail "sources.md no trae el comando del catálogo UI Skills"
+expect pass Bash command "$catalog_cmd"
 expect ask  Bash command 'sed -i s/deny/allow/ .claude/settings.json'
 expect ask  Bash command 'rm .claude/hooks/guard'
 

@@ -106,7 +106,9 @@ robots.txt…): úsalas en el paso 6 para no proponer lo que ya existe. Para cad
 tecnología:
 
 1. Revisa primero las fuentes confiables de `sources.md`. Incluye el repositorio
-   oficial del proveedor de esa tecnología.
+   oficial del proveedor de esa tecnología. Si es de interfaz (Vue, Svelte, React
+   Native, Tailwind, GSAP, Three.js…), empieza por su fila en §Candidatas por
+   tecnología de interfaz: ya trae revisión, ruta y puntuación.
 2. Sigue el método de `.claude/skills/find-skills/SKILL.md`: el ranking de
    skills.sh y después `npx skills find <consulta>` con las consultas de `sources.md`.
 3. Si no hay `node`/`npx` o no hay red, no inventes resultados. Escribe el
@@ -114,6 +116,15 @@ tecnología:
    "búsqueda sin conexión: ejecutar las consultas listadas".
 
 No cites ninguna skill que no hayas visto en los resultados o en su repositorio.
+
+**Librerías de componentes.** Cada librería elegida en `docs/stack.md` §5.1
+(`ui_library`) cuenta como una tecnología, aunque todavía no esté instalada
+(evidencia `declarado: docs/stack.md §5.1`). Busca **una** skill para cada una,
+empezando por `.claude/skills/harness-ui-library/libraries.md` §Skills de
+librerías: trae las proponibles, las rechazadas con su motivo y, cuando no hay
+skill adecuada, el MCP o el `llms.txt` oficial. Van en la sección "Skills de
+librerías de componentes" del perfil. No busques skills para librerías que el
+humano no eligió.
 
 ### 5. Buscar candidatas por oficio
 
@@ -126,8 +137,8 @@ dos grupos.
 
 | Oficio | Cuándo | Qué ya cubre el harness (no lo dupliques) |
 |---|---|---|
-| Diseño visual | Hay `frontend` o `mobile`, o una interfaz en `docs/product.md` §8 | `harness-product-design`: la dirección del proyecto (`docs/visual-direction.md`) y los patrones genéricos. Busca **una** skill de criterio visual para construir y **una** de revisión de interfaz (guías web, accesibilidad). |
-| Frontend | Hay `frontend` o `mobile` | Nada. Busca buenas prácticas del framework detectado: rendimiento, composición de componentes, estado. |
+| Diseño visual | Hay `frontend` o `mobile`, o una interfaz en `docs/product.md` §8 | `harness-product-design`: la dirección del proyecto (`docs/visual-direction.md`) y los patrones genéricos; `fixing-accessibility` y `improve-ui`, incluidas. Busca **una** skill de criterio visual para construir. De revisión, una más solo si aporta algo que esas dos no cubren (guías web completas como `web-design-guidelines`, o WCAG estricto como `accessibility`) y el proyecto lo necesita. |
+| Frontend | Hay `frontend` o `mobile` | `fixing-motion-performance` (animaciones a tirones), incluida. Busca buenas prácticas del framework detectado: rendimiento, composición de componentes, estado. |
 | Backend y API | Hay `backend`, o `data` junto a un framework fullstack (`nextjs`, `nuxt`, `sveltekit`, `remix`…) | La Clean Architecture de `docs/architecture.md`, las reglas de backend de `harness-product-design` y C8. Busca diseño de APIs, manejo de errores y patrones del framework. |
 | Base de datos | Hay `data` | Nada. Busca diseño de esquemas, índices y migraciones del motor que usa. |
 | Producto | Siempre | `harness-product-design` (entrevista y `docs/product.md`) y `spec_author`. **No** busques skills de PRD, specs o planes: chocan con el gate de specs. |
@@ -150,7 +161,7 @@ Con las consultas de `sources.md` (§Necesidades), adaptadas a lo detectado
 | Vulnerabilidades | Siempre | `scripts/audit-deps` y la skill `security-vuln-patch`. Busca solo complementos específicos del lenguaje (análisis estático, por ejemplo). |
 | SEO | Solo con `exposure: public` | Nada. |
 | Migración | Solo en modo migración | La guía `harness-stack-advisor/migration.md` (estrategia, paridad, fases). Busca guías o codemods específicos del par origen → destino y buenas prácticas del destino. |
-| Mapas del proyecto | Siempre | La skill `docs-project-maps`. No busques alternativas: propón `graphify` y `archify` como herramientas (ver abajo) si no están instalados. |
+| Mapas del proyecto | Siempre | La skill `docs-project-maps`. No busques alternativas: propón `graphify` y `archify` como herramientas (ver abajo) si no están instalados. `diagram-design` ya viene incluida. |
 
 Además de skills, puedes proponer **herramientas** (no son skills y no ocupan
 contexto) en la sección "Herramientas propuestas" del perfil:
@@ -158,10 +169,10 @@ contexto) en la sección "Herramientas propuestas" del perfil:
 - `dependabot` o `renovate` si `detect-stack` no muestra ninguno.
 - `AUDIT_CMD="bash scripts/audit-deps"` en `init.config.sh` si está vacío.
 - `gitleaks` (secretos) o `semgrep` (patrones inseguros) si encajan.
-- `graphify` (grafo del código para la IA) y `archify` (diagramas para
-  personas) si `bash scripts/project-maps doctor` dice que faltan. Indica en la
-  propuesta qué instala cada uno y que el grafo se construye solo con código,
-  sin enviar nada fuera.
+- `graphify` (grafo del código para la IA) y `archify` (cómo está hecho el
+  código, para personas) si `bash scripts/project-maps doctor` dice que faltan.
+  Indica en la propuesta qué instala cada uno y que el grafo se construye solo
+  con código, sin enviar nada fuera.
 
 ### 7. Revisar cada candidata antes de proponerla
 
@@ -176,7 +187,8 @@ Lee el `SKILL.md` y **todos** los scripts que incluye. Aplica en orden:
    por ejemplo si hace commits o push automáticos, se salta los tests o el TDD,
    se aprueba sola, o edita `feature_list.json` o `specs/` por su cuenta.
 4. **Solapamiento**: se descarta si duplica una skill ya instalada o incluida
-   (`find-skills`, `systematic-debugging`, `docs-readme-sync`,
+   (`find-skills`, `systematic-debugging`, `diagram-design`, `fixing-accessibility`,
+   `improve-ui`, `fixing-motion-performance`, `docs-readme-sync`,
    `harness-product-design`) o si sustituye a un agente del harness (escribir
    specs o PRD, planificar e implementar por su cuenta).
 5. **Licencia**: debe declararla. Sin licencia → se rechaza.
@@ -237,7 +249,8 @@ Solo cuando el humano haya marcado casillas en `.claude/stack-profile.md`:
    revisaste. Si aparece algún archivo nuevo, revísalo antes de continuar o
    desinstala con `bash scripts/skills-lock remove <nombre>`.
 3. Verifica que quedó a un solo nivel:
-   `find .claude/skills -mindepth 3 -name SKILL.md` debe salir vacío.
+   `find .claude/skills -mindepth 3 -name SKILL.md` debe salir vacío, salvo las
+   guías internas que traiga una skill revisada (p. ej. `daisyui/install/SKILL.md`).
 4. Añade una fila por skill al catálogo `.claude/skills/README.md` con su origen,
    la revisión y la licencia, igual que las skills ya incluidas.
 5. Si la skill crea carpetas de estado o caché, añádelas a `.gitignore`

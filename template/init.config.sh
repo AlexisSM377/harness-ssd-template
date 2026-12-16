@@ -8,6 +8,12 @@ PROJECT_NAME="{{PROJECT_NAME}}"
 # alguno, bash scripts/setup-tools dice cómo instalarlo (--install lo hace).
 REQUIRED_TOOLS=()
 
+# Features en in_progress a la vez en esta copia del proyecto. Por defecto 1.
+# Lo sube solo el humano, si decide llevar varias en paralelo: cada una en su
+# rama y su copia, con su propio implementer y reviewer. Con scripts/agent-team
+# no hace falta: cada agente ya tiene su copia.
+# MAX_IN_PROGRESS=2
+
 # Variables de entorno críticas, ej: ("DATABASE_URL" "JWT_SECRET")
 REQUIRED_ENV_VARS=()
 
@@ -51,3 +57,7 @@ FORMAT_CMD=""
 # Si se rellena, una vulnerabilidad sobre AUDIT_LEVEL bloquea ./init.sh
 # (y por tanto la entrega y la revisión). AUDIT_LEVEL por defecto: high.
 AUDIT_CMD=""
+# Carpetas que scripts/audit-deps no audita, p. ej. código heredado de solo
+# lectura que no puedes parchear (patrones separados por espacios). La
+# auditoría dice siempre qué se saltó:
+# AUDIT_EXCLUDE="legacy/*"

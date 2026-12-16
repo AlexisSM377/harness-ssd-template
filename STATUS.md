@@ -106,12 +106,42 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
   aprobada exige producto definido (con exención al actualizar), la entrevista
   no sugiere hechos y la dirección visual documenta la interfaz existente en
   vez de rediseñarla.
+- Librería de componentes (plan 022): skill `harness-ui-library` que compara las
+  mejores librerías para el framework elegido; el humano marca una, varias o
+  ninguna en `docs/stack.md` §5.1 (`ui_library`) y `harness-stack-skills` busca
+  la skill de cada una, con alternativas (MCP, `llms.txt`) cuando la oficial no
+  pasa la revisión. `detect-stack` reconoce 31 librerías más, y shadcn por
+  `components.json`.
+- Diagramas de flujo y UI Skills (plan 023): diagram-design, incluida en
+  la plantilla, como cuarto mapa (`project-maps flow`) para explicar y presentar cómo funciona el
+  sistema, 100 % en español y comprobado por `check_flow.py`; tres skills
+  de `ibelick/skills` incluidas (accesibilidad, animaciones, auditoría de
+  interfaz), 16 candidatas puntuadas del catálogo UI Skills que se proponen según
+  el stack detectado, y el catálogo solo para descubrir.
+- Auditoría con ejecución real (plan 024): los cuatro subagentes llevan la cabecera
+  que Claude Code exige para registrarlos (antes no se podían lanzar por su nombre),
+  `--upgrade` respeta las skills modificadas, saltos de línea LF también en Windows
+  y `stack-check` avisa si Tailwind escanea `.claude/`.
+- Equipo de agentes (plan 025): `scripts/agent-team` y la skill `harness-agent-team`
+  detectan herdr y los agentes instalados y, con una aprobación por proyecto,
+  reparten las features con spec aprobada: una copia por feature, implementa uno,
+  revisa otro y se integra en local lo que pasa `./init.sh`. `feature_list.json`
+  admite `depends_on`. `agent-team specs` escribe varias specs a la vez.
+- Mejoras sacadas de dos proyectos reales (plan 026): `--upgrade` reconoce versiones
+  anteriores y une cambios, `MAX_IN_PROGRESS`, `AUDIT_EXCLUDE`, guardián sin falsos
+  positivos por texto, aviso de specs que esperan aprobación y trazabilidad que
+  no cuadra, y lista de entrega del implementer con los rechazos más repetidos.
 - `plans/` — usado por el skill `/improve` para planes de mejora de este
   mismo repo (plantilla). Planes 001-010 ejecutados y mergeados a `main`.
 
 ---
 
 ## Última sesión
+
+**2026-12-15** — Plan 024: auditoría ejecutando el harness de verdad (Claude Code,
+Bash 3.2, ShellCheck, clon con `core.autocrlf`, actualizaciones con cambios
+propios). Cada fallo corregido en código tiene su prueba. Pendiente: macOS real y
+una feature completa con los agentes.
 
 **2026-12-10** — Plan 011: skills según el stack. Nuevo `detect-stack`
 (determinista, sin red, bash 3.2/BSD-compatible), skill `harness-stack-skills`

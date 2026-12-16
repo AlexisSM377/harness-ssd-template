@@ -5,7 +5,7 @@ operation="${1:-}"
 shift || true
 
 if [ -z "$operation" ]; then
-  printf 'Uso: %s <validate|count|first|active> [argumentos]\n' "$0" >&2
+  printf 'Uso: %s <validate|count|first|active|plan|set-status> [argumentos]\n' "$0" >&2
   exit 2
 fi
 
@@ -76,7 +76,7 @@ features.forEach((feature, index) => {
       fail(`${label}.${field} debe ser un string`);
     }
   }
-  for (const field of ['acceptance_criteria', 'files_affected']) {
+  for (const field of ['acceptance_criteria', 'files_affected', 'depends_on']) {
     if (
       feature[field] !== undefined
       && (!Array.isArray(feature[field])
@@ -86,6 +86,23 @@ features.forEach((feature, index) => {
     }
   }
 });
+
+// depends_on: features que existen y sin ciclos (si no, nunca les llegaría el turno)
+const byName = new Map(features.map(feature => [feature.name, feature]));
+const visited = new Map();
+function visit(feature, path) {
+  if (visited.get(feature.name) === 'done') return;
+  if (visited.get(feature.name) === 'open') {
+    fail(`depends_on forma un ciclo: ${[...path, feature.name].join(' → ')}`);
+  }
+  visited.set(feature.name, 'open');
+  for (const name of feature.depends_on || []) {
+    if (!byName.has(name)) fail(`${feature.name}.depends_on nombra una feature que no existe: ${name}`);
+    visit(byName.get(name), [...path, feature.name]);
+  }
+  visited.set(feature.name, 'done');
+}
+features.forEach(feature => visit(feature, []));
 
 switch (operation) {
   case 'validate':
@@ -112,6 +129,22 @@ switch (operation) {
       ))
       .forEach(feature => console.log(`${feature.name}|${feature.status}`));
     break;
+  case 'plan': {
+    // nombre|id|estado|dependencias|archivos (listas separadas por tabuladores)
+    const list = items => (items || []).map(item => item.replace(/[|\t\r\n]/g, '?')).join('\t');
+    features.forEach(feature => console.log([
+      feature.name, feature.id, feature.status, list(feature.depends_on), list(feature.files_affected),
+    ].join('|')));
+    break;
+  }
+  case 'set-status': {
+    const [name, status] = args;
+    if (!byName.has(name)) fail(`no existe la feature ${name}`);
+    if (!allowedStatuses.has(status)) fail(`status no es válido: ${status}`);
+    byName.get(name).status = status;
+    fs.writeFileSync('feature_list.json', `${JSON.stringify(features, null, 2)}\n`);
+    break;
+  }
   default:
     fail(`operación desconocida: ${operation}`);
 }
@@ -176,12 +209,34 @@ for index, feature in enumerate(features, start=1):
     for field in ("priority", "description"):
         if field in feature and not isinstance(feature[field], str):
             fail(f"{label}.{field} debe ser un string")
-    for field in ("acceptance_criteria", "files_affected"):
+    for field in ("acceptance_criteria", "files_affected", "depends_on"):
         if field in feature and (
             not isinstance(feature[field], list)
             or not all(isinstance(item, str) for item in feature[field])
         ):
             fail(f"{label}.{field} debe ser un array de strings")
+
+# depends_on: features que existen y sin ciclos (si no, nunca les llegaría el turno)
+by_name = {feature["name"]: feature for feature in features}
+visited = {}
+
+
+def visit(feature, path):
+    name = feature["name"]
+    if visited.get(name) == "done":
+        return
+    if visited.get(name) == "open":
+        fail("depends_on forma un ciclo: " + " → ".join([*path, name]))
+    visited[name] = "open"
+    for dependency in feature.get("depends_on", []):
+        if dependency not in by_name:
+            fail(f"{name}.depends_on nombra una feature que no existe: {dependency}")
+        visit(by_name[dependency], [*path, name])
+    visited[name] = "done"
+
+
+for feature in features:
+    visit(feature, [])
 
 if operation == "validate":
     pass
@@ -199,6 +254,27 @@ elif operation == "active":
     for feature in features:
         if feature["status"] in {"spec_ready", "in_progress", "done"}:
             print(f'{feature["name"]}|{feature["status"]}')
+elif operation == "plan":
+    # nombre|id|estado|dependencias|archivos (listas separadas por tabuladores)
+    unsafe = str.maketrans({character: "?" for character in "|\t\r\n"})
+    for feature in features:
+        print("|".join([
+            feature["name"],
+            str(feature["id"]),
+            feature["status"],
+            "\t".join(item.translate(unsafe) for item in feature.get("depends_on", [])),
+            "\t".join(item.translate(unsafe) for item in feature.get("files_affected", [])),
+        ]))
+elif operation == "set-status":
+    name, status = args
+    if name not in by_name:
+        fail(f"no existe la feature {name}")
+    if status not in allowed_statuses:
+        fail(f"status no es válido: {status}")
+    by_name[name]["status"] = status
+    with open("feature_list.json", "w", encoding="utf-8") as feature_file:
+        json.dump(features, feature_file, ensure_ascii=False, indent=2)
+        feature_file.write("\n")
 else:
     fail(f"operación desconocida: {operation}")
 PY

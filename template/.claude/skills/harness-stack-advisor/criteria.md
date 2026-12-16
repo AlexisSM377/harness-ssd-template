@@ -97,6 +97,8 @@ recomendar.
 | CLI | TypeScript sobre Node, o Go si se necesita un binario único sin runtime | Distribución sencilla |
 | Escritorio | Tauri (binario pequeño) o Electron (si el equipo solo conoce web y necesita APIs de Node) | Compromiso entre tamaño y familiaridad |
 
+- **Librería de componentes:** no se decide aquí. Con el framework elegido, la
+  compara `harness-ui-library` y la elige el humano (`docs/stack.md` §5.1).
 - **Base de datos por defecto:** PostgreSQL. SQLite para herramientas locales o
   de un solo usuario. Redis y colas solo con una necesidad medida.
 - **Despliegue:** contenedor (Dockerfile con imagen base de versión fijada) o

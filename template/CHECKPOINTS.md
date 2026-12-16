@@ -18,7 +18,9 @@
 
 ## C2 — El estado es coherente
 
-- [ ] Máximo una feature en `in_progress` en `feature_list.json`
+- [ ] Máximo una feature en `in_progress` en `feature_list.json` (en cada copia de
+      trabajo: con `scripts/agent-team`, cada agente tiene la suya), o las que el
+      humano permita con `MAX_IN_PROGRESS` en `init.config.sh`
 - [ ] Toda feature `done` tiene al menos un test que la cubre
 - [ ] `progress/current.md` está vacío (plantilla) o describe la sesión activa
 - [ ] `progress/history.md` tiene entrada de cada sesión cerrada
@@ -105,7 +107,10 @@
 - [ ] Cada dependencia nueva cumple `.claude/skills/harness-stack-advisor/criteria.md`:
       versión estable (no beta, rc ni canary), mantenida, licencia compatible y
       sin compilación nativa si hay alternativa precompilada
-- [ ] No se añadió una segunda librería para algo que ya resuelve otra del proyecto
+- [ ] No se añadió una segunda librería para algo que ya resuelve otra del proyecto.
+      Las librerías de componentes instaladas son las que eligió el humano en
+      `docs/stack.md` §5.1 (`ui_library`). N/A mientras `ui_library` no exista
+      (proyecto anterior a esa decisión) o siga en `pending`
 - [ ] `bash scripts/stack-check` no muestra avisos nuevos respecto a antes de la feature
 - [ ] Si es una fase de migración (`docs/stack.md` en `migrating`): el proyecto
       queda en verde (build y tests), los tests de paridad de §6.3 pasan, el
@@ -145,7 +150,7 @@ reescribe por C11. Una feature listada en `exenta:` de `docs/product.md`
       (o `skipped` por decisión humana) y la feature usa solo sus tokens
       (color, tipografía, espaciado, radios, movimiento). Ningún color, fuente
       o tamaño suelto fuera del sistema, ni la paleta por defecto del
-      framework, ni valores arbitrarios
+      framework o de la librería de componentes, ni valores arbitrarios
 - [ ] Cada pantalla o componente nuevo cubre los estados que pide su spec
       (los de `docs/visual-direction.md` §6 que le aplican)
 - [ ] Los textos son reales y con la voz de `docs/product.md` §7: los botones
@@ -158,9 +163,10 @@ reescribe por C11. Una feature listada en `exenta:` de `docs/product.md`
       verificación manual para el humano
 - [ ] No aparece ningún patrón de `docs/visual-direction.md` §9 ni de
       `.claude/skills/harness-product-design/generic-tells.md` que el producto no pida
-- [ ] Si hay una skill de revisión de interfaz instalada (p. ej.
-      `web-design-guidelines`), su revisión de los archivos de la feature no
-      deja hallazgos sin resolver o justificar en `progress/review_<feature>.md`
+- [ ] En interfaz web, la revisión con `fixing-accessibility` (y con otra skill de
+      revisión si está instalada, p. ej. `web-design-guidelines`) de lo que la
+      feature añade o cambia no deja fallos `critical` sin resolver, ni otros
+      hallazgos sin resolver o justificar en `progress/review_<feature>.md`
 
 ---
 

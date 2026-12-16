@@ -47,14 +47,26 @@ sha256_stdin() {
   fi
 }
 
-# Hash de un directorio: rutas relativas + contenido, en orden estable.
+# Hash de muchos archivos con pocos procesos (una skill puede traer cientos):
+# lee rutas separadas por NUL y escribe "hash  ruta".
+sha256_list() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    xargs -0 sha256sum
+  elif command -v shasum >/dev/null 2>&1; then
+    xargs -0 shasum -a 256
+  else
+    die "se necesita sha256sum o shasum"
+  fi
+}
+
+# Hash de un directorio: rutas relativas + contenido, en orden estable. El
+# formato (ruta, salto de línea, hash) no puede cambiar: es el de los
+# skills.lock que ya existen.
 dir_hash() {
   (
     cd "$1"
-    find . -type f ! -name .DS_Store | LC_ALL=C sort | while IFS= read -r f; do
-      printf '%s\n' "$f"
-      sha256_stdin <"$f"
-    done
+    find . -type f ! -name .DS_Store | LC_ALL=C sort | tr '\n' '\0' | sha256_list |
+      awk '{ hash = $1; sub(/^[^ ]+ [ *]/, ""); print; print hash }'
   ) | sha256_stdin
 }
 

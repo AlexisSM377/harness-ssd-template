@@ -24,6 +24,10 @@ assert_file() {
   [ -f "$1" ] || fail "no se creó el archivo $1"
 }
 
+refute_contains() {
+  if grep -Fq -- "$2" "$1"; then fail "$1 no debía contener: $2"; fi
+}
+
 assert_contains() {
   local file="$1"
   local expected="$2"
@@ -45,11 +49,35 @@ bash "$ROOT_DIR/apply-template.sh" \
 assert_file "$DEST_DIR/AGENTS.md"
 assert_file "$DEST_DIR/.gitignore"
 assert_file "$DEST_DIR/.claude/settings.json"
-for skill in find-skills systematic-debugging; do
+for skill in find-skills systematic-debugging diagram-design \
+  fixing-accessibility improve-ui fixing-motion-performance; do
   assert_contains "$DEST_DIR/.claude/skills/$skill/SKILL.md" "name: $skill"
   assert_file "$DEST_DIR/.claude/skills/$skill/LICENSE"
 done
 assert_file "$DEST_DIR/.claude/skills/systematic-debugging/root-cause-tracing.md"
+# Las skills de terceros se copian byte a byte: su huella está en skills.lock
+diff -r "$ROOT_DIR/template/.claude/skills/diagram-design" "$DEST_DIR/.claude/skills/diagram-design" >/dev/null ||
+  fail "diagram-design no se copió tal cual"
+(cd "$DEST_DIR" && bash scripts/skills-lock verify) >/dev/null || fail "skills-lock verify falló tras instalar"
+assert_contains "$DEST_DIR/.claude/skills/.gitattributes" '* -text'
+assert_contains "$DEST_DIR/.gitattributes" '/init.sh'
+# Cada script del harness está en .gitattributes: si falta, en Windows no arranca
+for script in "$ROOT_DIR"/template/scripts/*; do
+  grep -q "^/scripts/$(basename "$script")[[:space:]].*eol=lf" "$DEST_DIR/.gitattributes" ||
+    fail ".gitattributes no protege scripts/$(basename "$script")"
+done
+[ "$(grep -c '^OK: .claude/skills/diagram-design/' "$OUTPUT_FILE")" -le 3 ] || fail "el instalador anuncia cada archivo interno de una skill"
+refute_contains "$OUTPUT_FILE" 'no fija LF'
+# Un .gitattributes propio se respeta, pero se avisa de lo que falta
+OWN_GA="$TMP_DIR/gitattributes-propio"
+mkdir -p "$OWN_GA"
+printf '*.psd binary\n' >"$OWN_GA/.gitattributes"
+bash "$ROOT_DIR/apply-template.sh" "$OWN_GA" demo >"$TMP_DIR/ga.log" 2>&1 || fail "el instalador falló con un .gitattributes propio"
+[ "$(cat "$OWN_GA/.gitattributes")" = '*.psd binary' ] || fail "se cambió el .gitattributes del proyecto"
+assert_contains "$TMP_DIR/ga.log" 'AVISO: tu .gitattributes no fija LF'
+cat "$ROOT_DIR/template/.gitattributes" >>"$OWN_GA/.gitattributes"
+bash "$ROOT_DIR/apply-template.sh" --upgrade "$OWN_GA" >"$TMP_DIR/ga.log" 2>&1 || fail "--upgrade falló con un .gitattributes propio"
+refute_contains "$TMP_DIR/ga.log" 'no fija LF'
 assert_file "$DEST_DIR/specs/_template/requirements.md"
 assert_file "$DEST_DIR/scripts/feature-list-query"
 assert_file "$DEST_DIR/scripts/validate-feature-gates"

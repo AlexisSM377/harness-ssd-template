@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # stack-check — Revisa la higiene del stack: gestor de paquetes (pnpm en JS/TS),
-# lockfile único, versiones de runtime fijadas e imágenes base con versión.
+# lockfile único, versiones de runtime fijadas, imágenes base con versión y
+# Tailwind v4 sin escanear .claude/.
 # Determinista y sin red. Criterios: .claude/skills/harness-stack-advisor/criteria.md
 #
 # Uso: stack-check [directorio]
@@ -77,6 +78,37 @@ EOF
   else
     warn JS000 "no se pudo leer package.json (JSON inválido, o faltan node y python3)"
   fi
+fi
+
+# ── Tailwind v4 ───────────────────────────────
+# Busca clases en todo lo que no ignora git, también en los HTML y Markdown de
+# .claude/: genera CSS que nadie usa y recompila cuando cambia una skill.
+# Solo si el CSS es del package.json raíz: en un monorepo, Tailwind parte de la
+# carpeta de cada app, que no tiene .claude/.
+if [ -f package.json ] && [ -d .claude ]; then
+  tailwind_found=0
+  tailwind_bad=0
+  while IFS= read -r css; do
+    [ -n "$css" ] || continue
+    grep -Eq "^[[:space:]]*@import[[:space:]]+(url\()?[\"']tailwindcss(/utilities(\.css)?)?[\"']" "$css" || continue
+    dir="$css"
+    up=""
+    nested=0
+    while [ "${dir%/*}" != "$dir" ]; do
+      dir="${dir%/*}"
+      up="../$up"
+      [ ! -f "$dir/package.json" ] || nested=1
+    done
+    [ "$nested" -eq 0 ] || continue
+    tailwind_found=1
+    if ! grep -Eq "@import[[:space:]].*tailwindcss.*[[:space:]]source\(|@source[[:space:]]+not[[:space:]]+[\"'][^\"']*\.claude" "$css"; then
+      warn TW001 "$css: Tailwind escanea también .claude/ y genera clases que nadie usa. Añade tras el @import: @source not \"${up:-./}.claude\"; (Tailwind 4.1 o posterior)"
+      tailwind_bad=1
+    fi
+  done <<EOF
+$(find . -maxdepth 6 $prune -o -type f -name '*.css' -print 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
+EOF
+  [ "$tailwind_found" -eq 0 ] || [ "$tailwind_bad" -eq 1 ] || ok "Tailwind no escanea .claude/"
 fi
 
 # ── Python ────────────────────────────────────

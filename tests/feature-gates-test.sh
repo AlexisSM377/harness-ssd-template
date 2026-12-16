@@ -108,5 +108,22 @@ sed '/| R2 |/d' \
   "$FEATURE_DIR/traceability.md" >"$FEATURE_DIR/traceability.tmp"
 mv "$FEATURE_DIR/traceability.tmp" "$FEATURE_DIR/traceability.md"
 expect_rejection "done" 'exactamente una fila'
+grep -Fq 'Sin fila: R2.' "$OUTPUT_FILE" || fail "el rechazo debía decir qué requisito no tiene fila"
+# El desajuste se avisa ya al aprobar la spec, sin bloquear
+run_gate spec_ready || fail "un desajuste de trazabilidad no debía bloquear spec_ready"
+grep -Fq 'no se podrá cerrar. Sin fila: R2.' "$OUTPUT_FILE" || fail "spec_ready debía avisar de la fila que falta"
+
+# Formas reales de escribir un requisito: ninguna pasa inadvertida
+for form in '- **R2** **(supuesto)**: THE SYSTEM SHALL y' '- **R2:** THE SYSTEM SHALL y' '* **R2** (pregunta 1): THE SYSTEM SHALL y'; do
+  write_approved_requirements
+  awk -v form="$form" '/\*\*R2\*\*/ { print form; next } { print }' "$FEATURE_DIR/requirements.md" >"$FEATURE_DIR/requirements.tmp"
+  mv "$FEATURE_DIR/requirements.tmp" "$FEATURE_DIR/requirements.md"
+  grep -Fq -- "$form" "$FEATURE_DIR/requirements.md" || fail "la prueba no cambió R2"
+  expect_rejection "done" 'Sin fila: R2.'
+  write_complete_traceability
+  run_gate "done" || fail "no reconoció el requisito: $form"
+  sed '/| R2 |/d' "$FEATURE_DIR/traceability.md" >"$FEATURE_DIR/traceability.tmp"
+  mv "$FEATURE_DIR/traceability.tmp" "$FEATURE_DIR/traceability.md"
+done
 
 printf 'PASS: gates de aprobación humana y trazabilidad verificados\n'

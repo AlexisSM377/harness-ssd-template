@@ -155,16 +155,24 @@ FEATURE_QUERY=(bash scripts/feature-list-query)
   fail "feature_list.json no cumple el schema documentado en docs/specs.md"
 ok "feature_list.json válido"
 
-# Verificar máximo 1 feature in_progress
+# Verificar cuántas features hay in_progress: una, salvo que el humano permita
+# más con MAX_IN_PROGRESS (init.config.sh)
+MAX_ACTIVE="${MAX_IN_PROGRESS:-1}"
+case "$MAX_ACTIVE" in
+  *[!0-9]*|0) fail "MAX_IN_PROGRESS='${MAX_ACTIVE}' en init.config.sh no es un número mayor que 0" ;;
+esac
 IN_PROGRESS=$("${FEATURE_QUERY[@]}" count in_progress)
+IN_PROGRESS_NAMES=$("${FEATURE_QUERY[@]}" active |
+  awk -F '|' '$2 == "in_progress" {printf "%s%s", sep, $1; sep = ", "}')
 
 if [ "$IN_PROGRESS" = "0" ]; then
   ok "Sin features en progreso (sesión limpia)"
 elif [ "$IN_PROGRESS" = "1" ]; then
-  FEATURE_NAME=$("${FEATURE_QUERY[@]}" first in_progress name)
-  warn "Feature en progreso: ${FEATURE_NAME}"
+  warn "Feature en progreso: ${IN_PROGRESS_NAMES}"
+elif [ "$IN_PROGRESS" -le "$MAX_ACTIVE" ]; then
+  warn "Features en progreso (${IN_PROGRESS} de ${MAX_ACTIVE} permitidas): ${IN_PROGRESS_NAMES}"
 else
-  fail "Más de 1 feature en in_progress (${IN_PROGRESS}). Resolver antes de continuar."
+  fail "Más de ${MAX_ACTIVE} feature en in_progress (${IN_PROGRESS}): ${IN_PROGRESS_NAMES}. Deja una y devuelve las demás a spec_ready. Si el humano decide llevar varias en paralelo, cada una en su rama y su copia, que suba MAX_IN_PROGRESS en init.config.sh"
 fi
 
 # Verificar aprobación de specs listas/activas y trazabilidad de las completadas
@@ -174,6 +182,23 @@ while IFS='|' read -r name status; do
     fail "Feature '${name}' no supera los gates de aprobación/trazabilidad"
   ok "Feature '${name}' supera los gates para ${status}"
 done < <("${FEATURE_QUERY[@]}" active)
+
+# Specs escritas que esperan al humano: la feature sigue en pending hasta que
+# las aprueba (docs/specs.md §Estados)
+SPECS_WAITING=""
+SPECS_APPROVED=""
+while IFS='|' read -r name _ status _; do
+  if [ "$status" != pending ] || [ ! -f "specs/${name}/requirements.md" ]; then continue; fi
+  if bash scripts/validate-feature-gates "$name" spec_ready >/dev/null 2>&1; then
+    SPECS_APPROVED="${SPECS_APPROVED:+${SPECS_APPROVED}, }${name}"
+  else
+    SPECS_WAITING="${SPECS_WAITING:+${SPECS_WAITING}, }${name}"
+  fi
+done < <("${FEATURE_QUERY[@]}" plan)
+[ -z "$SPECS_WAITING" ] ||
+  warn "Specs escritas que esperan tu aprobación (specs/<feature>/requirements.md): ${SPECS_WAITING}"
+[ -z "$SPECS_APPROVED" ] ||
+  warn "Specs ya aprobadas con la feature aún en pending: ${SPECS_APPROVED}. El leader las pasa a spec_ready"
 
 # Verificar que STATUS.md refleja el conteo real de feature_list.json
 DONE_COUNT=$("${FEATURE_QUERY[@]}" count "done")
@@ -367,15 +392,17 @@ case "$STACK_DECISION" in
 esac
 if [ "$IN_PROGRESS" != "0" ] && [ "$STACK_DECISION" != "approved" ] && [ "$STACK_DECISION" != "kept" ] &&
   [ "$STACK_DECISION" != "migrating" ]; then
-  CURRENT_FEATURE=$("${FEATURE_QUERY[@]}" first in_progress name)
-  if [ -n "$STACK_EXEMPT" ] && [ "$STACK_EXEMPT" = "$CURRENT_FEATURE" ]; then
-    warn "La feature '${CURRENT_FEATURE}' empezó antes del gate de stack (exenta). Decide el stack con harness-stack-advisor antes de la siguiente"
+  NOT_EXEMPT=$(printf '%s' "$IN_PROGRESS_NAMES" | tr ',' '\n' | tr -d ' ' |
+    grep -vxF -f <(printf '%s\n' "$STACK_EXEMPT" | tr ',' '\n' | tr -d ' ') || true)
+  if [ -n "$STACK_EXEMPT" ] && [ -z "$NOT_EXEMPT" ]; then
+    warn "La feature '${IN_PROGRESS_NAMES}' empezó antes del gate de stack (exenta). Decide el stack con harness-stack-advisor antes de la siguiente"
   else
     fail "Hay una feature in_progress sin decisión de stack aprobada. Resuelve docs/stack.md (harness-stack-advisor) antes de implementar"
   fi
 fi
 
-# Dirección visual (docs/visual-direction.md): solo avisa si el proyecto tiene
+# Interfaz del proyecto, para la librería de componentes (docs/stack.md §5.1) y la
+# dirección visual (docs/visual-direction.md). Solo avisan si el proyecto tiene
 # interfaz, según el stack (detect-stack --roles) o las superficies de
 # docs/product.md §8 (cubre las apps que sirven HTML desde el servidor).
 UI_TECHS=""
@@ -397,6 +424,30 @@ if [ -z "$UI_TECHS" ] && [ "$PRODUCT_STATUS" != "foreign" ]; then
     END { if (sep) printf " según docs/product.md §8" }
   ' docs/product.md)
 fi
+# Librería de componentes: la elige el humano (skill harness-ui-library). Un
+# docs/stack.md anterior a esta decisión no tiene la clave: no se avisa.
+UI_LIBRARY=$(frontmatter_value docs/stack.md ui_library)
+case "$UI_LIBRARY" in
+  "") ;;
+  pending)
+    case "$STACK_DECISION" in
+      approved|kept)
+        [ -z "$UI_TECHS" ] ||
+          warn "Proyecto con interfaz (${UI_TECHS}) sin librería de componentes decidida: elige una, varias o ninguna con la skill harness-ui-library (docs/stack.md §5.1)"
+        ;;
+    esac
+    ;;
+  *)
+    grep -Eq '^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Librería elegida por humano[[:space:]]+\(fecha:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}\)' docs/stack.md ||
+      fail "docs/stack.md tiene ui_library: ${UI_LIBRARY} pero falta la línea 'Librería elegida por humano' marcada con fecha AAAA-MM-DD en §5.1 (solo el humano la marca)"
+    if [ "$UI_LIBRARY" = "none" ]; then
+      ok "Sin librería de componentes por decisión humana (docs/stack.md §5.1)"
+    else
+      ok "Librería de componentes elegida (docs/stack.md §5.1: ${UI_LIBRARY})"
+    fi
+    ;;
+esac
+
 if [ "$(frontmatter_value docs/visual-direction.md harness)" != "visual-direction" ]; then
   warn "docs/visual-direction.md no es el del harness (falta 'harness: visual-direction' en su frontmatter). Si es un documento tuyo, renómbralo y vuelve a aplicar la plantilla"
 else
@@ -447,6 +498,12 @@ while IFS= read -r line; do
     "AVISO "*) warn "Mapas: ${line#AVISO }" ;;
   esac
 done < <(bash scripts/project-maps status 2>/dev/null || true)
+
+# Equipo de agentes con herdr (scripts/agent-team): solo habla si hay algo que
+# repartir o en marcha
+while IFS= read -r line; do
+  case "$line" in "AVISO "*) warn "${line#AVISO }" ;; esac
+done < <(bash scripts/agent-team status --summary 2>/dev/null || true)
 
 if [ "$harness_only" = true ]; then
   ok "Estado del harness verificado (${DONE_COUNT}/${TOTAL} features completadas)."
@@ -508,9 +565,10 @@ if [ -n "${AUDIT_CMD:-}" ]; then
   echo "→ Auditoría de dependencias..."
   # init.config.sh se carga sin exportar: el auditor es otro proceso
   [ -z "${AUDIT_LEVEL:-}" ] || export AUDIT_LEVEL
+  [ -z "${AUDIT_EXCLUDE:-}" ] || export AUDIT_EXCLUDE
   (eval "$AUDIT_CMD") 2>&1 ||
     fail "Vulnerabilidades en dependencias sin aceptar. Usa la skill security-vuln-patch para triarlas y parchearlas"
-  ok "Sin vulnerabilidades sobre el umbral (o solo riesgos aceptados y vigentes)"
+  ok "Auditoría sin nada que bloquee (si faltó alguna herramienta o carpeta, lo dice arriba)"
 else
   warn "AUDIT_CMD vacío en init.config.sh — se salta auditoría de dependencias"
 fi

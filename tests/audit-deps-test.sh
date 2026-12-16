@@ -36,6 +36,14 @@ exit "${FAKE_RESULT:-0}"
 SH
   chmod +x "$FAKE_BIN/$tool"
 done
+# cargo sin el subcomando audit: el real busca cargo-audit en ~/.cargo/bin aunque
+# no esté en PATH, y la prueba dependería de lo instalado en cada máquina.
+cat >"$FAKE_BIN/cargo" <<'SH'
+#!/usr/bin/env bash
+printf 'error: no such command: `%s`\n' "${1:-}" >&2
+exit 101
+SH
+chmod +x "$FAKE_BIN/cargo"
 export AUDIT_LOG="$TMP_DIR/calls.log"
 
 # PATH mínimo: utilidades del sistema y las herramientas falsas, sin auditores reales.
@@ -121,6 +129,21 @@ SH
 PATH="$SAFE_PATH" bash "$AUDIT" "$MULTI" >"$OUTPUT_FILE" 2>&1 || fail "el plan con dos lockfiles debía pasar"
 assert_contains "$AUDIT_LOG" 'npm audit'
 assert_contains "$AUDIT_LOG" 'osv-scanner --lockfile=Cargo.lock'
+
+# ── AUDIT_EXCLUDE: se salta lo heredado, pero lo dice
+mkdir -p "$MULTI/legacy/php" "$MULTI/legacy2"
+touch "$MULTI/legacy/php/composer.lock" "$MULTI/legacy2/package-lock.json"
+for pattern in 'legacy/*' 'legacy' './legacy/'; do
+  AUDIT_EXCLUDE="$pattern" bash "$AUDIT" --list "$MULTI" >"$OUTPUT_FILE" 2>&1
+  assert_contains "$OUTPUT_FILE" 'Sin auditar por AUDIT_EXCLUDE: legacy/php/composer.lock'
+  assert_contains "$OUTPUT_FILE" "$(printf 'legacy2\tnpm')"
+  if grep -q "$(printf '^legacy/php\t')" "$OUTPUT_FILE"; then fail "AUDIT_EXCLUDE='$pattern' no excluyó legacy/php"; fi
+done
+printf 'AUDIT_EXCLUDE="legacy/* legacy2"\n' >"$MULTI/init.config.sh"
+bash "$AUDIT" --list "$MULTI" >"$OUTPUT_FILE" 2>&1
+assert_contains "$OUTPUT_FILE" 'legacy2/package-lock.json'
+if grep -q "$(printf '^legacy')" "$OUTPUT_FILE"; then fail "no leyó AUDIT_EXCLUDE de init.config.sh"; fi
+rm -r "$MULTI/legacy" "$MULTI/legacy2" "$MULTI/init.config.sh"
 
 # ── AUDIT_LEVEL: entorno > init.config.sh > high
 printf 'AUDIT_LEVEL="critical"\n' >"$NODE/init.config.sh"

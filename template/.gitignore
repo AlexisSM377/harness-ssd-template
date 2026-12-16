@@ -35,6 +35,11 @@ docs/maps/.last-render.log
 # borrador (docs/maps/src/<nombre>.stack.html), sus iconos (<nombre>.icons) y
 # el HTML final.
 .stack-diagram/
+# Diagramas de flujo: capturas de revisión y registros. Se versionan la fuente
+# (docs/maps/src/<nombre>.flow.html) y el HTML final.
+.flow-diagram/
+# Equipo de agentes (scripts/agent-team): encargos, estado y registros
+.agent-team/
 
 # Obsidian local config (this repo is Obsidian-vault-compatible; see docs/obsidian.md)
 .obsidian/

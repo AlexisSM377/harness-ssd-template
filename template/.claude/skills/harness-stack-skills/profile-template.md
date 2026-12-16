@@ -35,6 +35,15 @@ Solo se proponen las de 60 o más.
 
 Instalación (fijada al commit revisado): `bash scripts/skills-lock install <nombre> https://github.com/owner/repo <sha-40> <ruta>`
 
+## Skills de librerías de componentes
+
+Una por cada librería elegida en `docs/stack.md` §5.1. Si ninguna skill pasa la
+revisión, indica el MCP o el `llms.txt` oficial que se usará en su lugar.
+
+| Aprobar | Librería | Skill | Fuente · revisión · licencia | Puntuación | Señales | Por qué | Revisión de seguridad |
+|---|---|---|---|---|---|---|---|
+| [ ] | mantine | `owner/repo@skill` | … | … | … | … | … |
+
 ## Skills por oficio
 
 Según `bash scripts/detect-stack --roles` (frontend, mobile, backend, data) y
@@ -68,7 +77,7 @@ Roles detectados: `frontend: nextjs, tailwind` · `data: prisma`
 | [ ] | dependabot | PRs automáticos de actualizaciones de seguridad | `.github/dependabot.yml` |
 | [ ] | AUDIT_CMD | Auditar dependencias en cada `./init.sh` | `init.config.sh` |
 | [ ] | graphify | Grafo del código para que la IA lo navegue sin buscar archivo por archivo (solo código, sin red) | `uv tool install graphifyy`; `graphify-out/` |
-| [ ] | archify | Diagramas del proyecto para personas | `skills-lock install archify …`; `docs/maps/` |
+| [ ] | archify | Diagramas de cómo está hecho el código, para personas | `skills-lock install archify …`; `docs/maps/` |
 
 ## Para desinstalar
 

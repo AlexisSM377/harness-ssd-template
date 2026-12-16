@@ -21,9 +21,11 @@ aprobación humana.
 |---|---|
 | Idea nueva, o `docs/product.md` en `pending` | Skill `harness-product-design`, Fase 1 → PARA hasta aprobación humana de `docs/product.md` |
 | Producto `approved` o `skipped` y `docs/stack.md` en `pending` | Skill `harness-stack-advisor` (parte de `docs/product.md`) → PARA hasta aprobación humana → features de bootstrap/mejora como `pending` |
+| El proyecto tiene interfaz, el framework está decidido y `ui_library` está en `pending` (`docs/stack.md` §5.1), o el humano pregunta qué librería de componentes usar | Skill `harness-ui-library`, Fase 1 → PARA: el humano elige una, varias o ninguna → Fase 2: registrar, buscar la skill de cada una con `harness-stack-skills` y añadirla a la feature que toque |
 | El proyecto tiene interfaz y `docs/visual-direction.md` está en `pending` | Skill `harness-product-design`, Fase 2, antes de la primera feature con interfaz → PARA hasta aprobación |
 | `docs/visual-direction.md` recién aprobado | `harness-product-design`, Fase 2 paso 6: feature `sistema-de-diseno` como `pending` y `STATUS.md` sincronizado |
 | "Se ve genérico", o el humano pide un rediseño | Skill `harness-product-design`, Fase 2 con la dirección actual como antirreferencia → tras aprobar, feature `rediseno-<direccion>` |
+| "Revisa o mejora esta pantalla", sin cambiar de estilo | 1 `explorer` con la skill `improve-ui`, **solo §1 a §5** (no escribe `design-plans/`) → informe en `progress/ui_audit_<pantalla>.md` → PARA: el humano elige hallazgos → cada uno, feature `pending` |
 | El humano quiere migrar a un stack concreto ("de X a Y") | Skill `harness-stack-advisor`, Modo C → plan en `docs/stack.md` → PARA hasta aprobación → `status: migrating`, features `migracion-*` y `harness-stack-skills` en modo migración |
 | Fase de migración con tests de paridad en rojo dos veces, o pieza "sin equivalente" imprevista | PARA. Reporta al humano con la evidencia (`migration.md`, §Señales para frenar) |
 | Añadir una pieza nueva de stack (framework, BD, servicio externo) | Actualizar `docs/stack.md` con `harness-stack-advisor` → aprobación humana → luego la feature |
@@ -31,6 +33,7 @@ aprobación humana.
 | Bug en 1 archivo | 1 `implementer` directo + 1 `reviewer` |
 | Vulnerabilidad en una dependencia (`init.sh` falla en la auditoría) | Sigue `.claude/skills/security-vuln-patch/SKILL.md`: triage → `implementer` + `reviewer`. Un salto de versión mayor pasa a feature `pending` con spec |
 | Feature nueva en 1 módulo (ya `spec_ready`) | 1 `implementer` + 1 `reviewer` |
+| 2 o más features independientes, o el humano pide ir más rápido o usar varios agentes | Skill `harness-agent-team`: la primera vez PARA hasta que el humano apruebe el equipo; después, `bash scripts/agent-team run` en segundo plano |
 | Feature cross-módulo | 2 `implementer` en paralelo + 1 `reviewer` al final |
 | Feature ambigua o con decisiones de diseño abiertas | 1 `explorer` primero → luego `spec_author` (si sigue pendiente) → `implementer` + `reviewer` |
 | Refactor arquitectural | Analizar impacto → plan escrito → implementer por módulo |
@@ -59,14 +62,17 @@ aprobación humana.
    de dirección visual esperando aprobación, recuérdaselo al humano una vez.
 ```
 
+Si init.sh avisó "equipo: … features": con el equipo aprobado, ejecuta la Fase 3
+de harness-agent-team. Sin aprobar, propónselo al humano una vez.
+
 ### Si la feature está `pending` (sin spec)
 ```
 4. Lanza spec_author con la feature elegida
-5. Espera: spec_author escribe specs/<feature>/requirements.md, cambia
-   status a "spec_ready" y devuelve la ruta
+5. Espera: spec_author escribe specs/<feature>/requirements.md y devuelve la
+   ruta. La feature sigue en "pending"
 6. PARA la sesión. Reporta al humano que la spec espera aprobación en
    specs/<feature>/requirements.md. No continúes a implementer sin esa
-   aprobación explícita.
+   aprobación explícita. Cuando la marque, cambia status a "spec_ready".
 ```
 
 ### Si la feature está `spec_ready` (spec aprobada)
@@ -94,6 +100,9 @@ aprobación humana.
     - si la feature cambió módulos, capas, servicios externos, entidades o
       endpoints públicos: actualiza los diagramas de docs/maps/ y ejecuta
       bash scripts/project-maps render
+    - si cambió lo que el sistema hace para sus usuarios: actualiza los diagramas
+      de flujo (<nombre>.flow.html, 100 % en español) y ejecuta
+      bash scripts/project-maps flow
 17. Ejecuta ./init.sh --harness-only para validar el estado final y la trazabilidad
 ```
 
@@ -113,7 +122,7 @@ Al lanzar un `spec_author`, siempre incluye:
 Feature: <nombre>, id: <id en feature_list.json>
 Copia specs/_template/ → specs/<feature>/
 Escribe requisitos EARS concretos y medibles en requirements.md
-Al terminar: cambia status a "spec_ready", devuelve solo la ruta de la spec
+Al terminar: deja la feature en "pending", devuelve solo la ruta de la spec
 ```
 
 Al lanzar un `implementer`, siempre incluye:

@@ -8,3 +8,9 @@ docs-project-maps	local	-	-	-
 harness-stack-advisor	local	-	-	-
 harness-code-format	local	-	-	-
 harness-product-design	local	-	-	-
+harness-ui-library	local	-	-	-
+diagram-design	https://github.com/cathrynlavery/diagram-design	649625125295c9befca4151a6c06838d2f735fd4	skills/diagram-design	09cf1f088c684480acaa967c5e09eac1b7662e4686269a1d3575132f6ee225eb
+fixing-accessibility	https://github.com/ibelick/skills	9cbc21ecaadc099e4ba6478b051b615cbe9d066a	skills/fixing-accessibility	cdc46a13d3d82c120b35a1a13fdae4ad22257da031b30887ca09396fc4e215b3
+improve-ui	https://github.com/ibelick/skills	9cbc21ecaadc099e4ba6478b051b615cbe9d066a	skills/improve-ui	015958e3d9b51bdc95c6b75d5220faa8c19ce6dd4ab4adcf8925eae35e7f3f5b
+fixing-motion-performance	https://github.com/ibelick/skills	9cbc21ecaadc099e4ba6478b051b615cbe9d066a	skills/fixing-motion-performance	d9e00e49aa304e9130a69d666dc4903b62d7b1f03435b8a78f207bfd16e13f43
+harness-agent-team	local	-	-	-

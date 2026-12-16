@@ -91,6 +91,10 @@
       "bash scripts/project-maps render *",
       "bash scripts/project-maps stack",
       "bash scripts/project-maps stack *",
+      "bash scripts/project-maps flow",
+      "bash scripts/project-maps flow *",
+      "bash scripts/agent-team",
+      "bash scripts/agent-team *",
       "bash scripts/setup-tools --install",
       "bash scripts/setup-tools --install *"
     ],

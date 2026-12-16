@@ -1,0 +1,393 @@
+#!/usr/bin/env bash
+# scripts/agent-team: reparto de features entre agentes con herdr. herdr y los
+# agentes son simulados; los worktrees, los commits y ./init.sh son reales.
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/harness-agent-team-test.XXXXXX")"
+TMP_DIR="$(cd "$TMP_DIR" && pwd -P)"
+OUTPUT_FILE="$TMP_DIR/output.log"
+APP="$TMP_DIR/app"
+
+cleanup() { rm -rf "$TMP_DIR"; }
+trap cleanup EXIT
+
+fail() {
+  printf 'FAIL: %s\n' "$1" >&2
+  if [ -f "$OUTPUT_FILE" ]; then
+    printf '%s\n' '--- salida ---' >&2
+    cat "$OUTPUT_FILE" >&2
+  fi
+  exit 1
+}
+assert_contains() { grep -Fq -- "$2" "$1" || fail "$1 no contiene: $2"; }
+refute_contains() { if grep -Fq -- "$2" "$1"; then fail "$1 no debía contener: $2"; fi; }
+
+command -v git >/dev/null 2>&1 || { printf 'SKIP: agent-team necesita git\n'; exit 0; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t.invalid
+unset HERDR_ENV HERDR_SOCKET_PATH
+
+# ── herdr simulado ────────────────────────────────────────────
+export FAKE="$TMP_DIR/fake"
+mkdir -p "$FAKE/pane" "$FAKE/ws" "$FAKE/plan" "$TMP_DIR/bin" "$TMP_DIR/copias"
+for agent in claude opencode; do printf '#!/bin/sh\nexit 0\n' >"$TMP_DIR/bin/$agent"; done
+printf '#!/bin/sh\nexit 1\n' >"$TMP_DIR/bin/codex" # instalado, pero sin sesión
+cat >"$TMP_DIR/bin/herdr" <<'HERDR'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$FAKE/log"
+if [ "$1" = --session ]; then printf '%s\n' "$2" >"$FAKE/session"; shift 2; fi
+all="$*"
+opt() { while [ "$#" -gt 1 ]; do if [ "$1" = "$name" ]; then printf '%s' "$2"; return; fi; shift; done; }
+value() { name="$1"; shift; opt "$@"; }
+next() { local n; n=$(($(cat "$FAKE/$1" 2>/dev/null || echo 0) + 1)); echo "$n" >"$FAKE/$1"; echo "$n"; }
+case "$1 ${2:-}" in
+  "--version ") echo "herdr 0.0.0" ;;
+  "server ") touch "$FAKE/running" ;;
+  "session stop") rm -f "$FAKE/running" ;;
+  "session delete") [ ! -f "$FAKE/running" ] && touch "$FAKE/borrada" ;;
+  "workspace list") [ -f "$FAKE/running" ] ;;
+  "workspace get") [ -f "$FAKE/ws/$3" ] ;;
+  "workspace close") rm -f "$FAKE/ws/$3" ;;
+  "integration status") echo "opencode: not installed (x)" ;;
+  "notification show") printf '%s\n' "$all" >>"$FAKE/notified" ;;
+  "worktree create"|"worktree open")
+    ws="w$(next ws-count)"
+    path="$(value --path "$@")"
+    if [ "$2" = create ]; then
+      path="$TMP_COPIES/$(value --label "$@")"
+      git -C "$(value --cwd "$@")" worktree add -q -b "$(value --branch "$@")" "$path" "$(value --base "$@")" >&2
+    fi
+    echo "$path" >"$FAKE/ws/$ws"
+    printf '{"result":{"workspace":{"workspace_id":"%s"},"worktree":{"path":"%s"}}}\n' "$ws" "$path" ;;
+  "worktree remove")
+    path="$(cat "$FAKE/ws/$(value --workspace "$@")")"
+    git -C "$path" worktree remove "$path" ;;
+  "tab create")
+    pane="p$(next pane-count)"
+    value --cwd "$@" >"$FAKE/pane/$pane.cwd"
+    value --env "$@" >"$FAKE/pane/$pane.env"
+    printf '{"result":{"root_pane":{"pane_id":"%s","tab_id":"t-%s"}}}\n' "$pane" "$pane" ;;
+  "tab close") ;;
+  "agent read") cat "$FAKE/pane/$3.screen" 2>/dev/null || true ;;
+  "agent get") [ -f "$FAKE/pane/$3" ] || exit 1; printf '{"result":{"agent":{"agent_status":"%s"}}}\n' "$(cat "$FAKE/pane/$3")" ;;
+  "agent start")
+    pane="$(value --pane "$@")"
+    if [ ! -f "$FAKE/lento" ]; then touch "$FAKE/lento"; echo '{"error":{"code":"pane_busy"}}' >&2; exit 1; fi
+    [ ! -f "$FAKE/pane/$pane" ] || { echo '{"error":{"code":"agent_pane_busy"}}' >&2; exit 1; }
+    (cd "$(cat "$FAKE/pane/$pane.cwd")" && bash "$FAKE/agent" "$(value --kind "$@")" "$pane")
+    # Como el herdr real: si el agente ya está ocupado, start agota el tiempo
+    if [ "$(value --kind "$@")" = codex ]; then echo '{"error":{"code":"timeout"}}' >&2; exit 1; fi ;;
+  # Escribir dentro de un agente está prohibido: el encargo va al arrancarlo
+  *) echo "orden de herdr no permitida: $all" | tee -a "$FAKE/prohibido" >&2; exit 2 ;;
+esac
+HERDR
+export TMP_COPIES="$TMP_DIR/copias"
+
+# Agente simulado. $FAKE/plan/<feature>-<rol>: una línea por arranque con lo que
+# hace esa vez (por defecto, bien).
+cat >"$FAKE/agent" <<'AGENT'
+set -euo pipefail
+kind="$1" pane="$2"
+read -r _ _ role _ f <.agent-team/encargo.md
+echo "$f $role $kind" >>"$FAKE/turnos"
+cp .agent-team/encargo.md "$FAKE/encargo-$f-$role"
+echo idle >"$FAKE/pane/$pane"
+plan="$FAKE/plan/$f-$role" how=bien
+if [ -s "$plan" ]; then how="$(head -n 1 "$plan")"; sed 1d "$plan" >"$plan.n"; mv "$plan.n" "$plan"; fi
+save() { git add -A && git commit -qm "$1"; }
+case "$how" in
+  averiado) echo blocked >"$FAKE/pane/$pane"; printf '  ┃\n     Error: Model unavailable: x/y\n  ┃\n' >"$FAKE/pane/$pane.screen"; exit 0 ;;
+  pregunta) echo blocked >"$FAKE/pane/$pane"; printf ' Trust this folder?\n 1. Trust and continue\n' >"$FAKE/pane/$pane.screen"; echo '{"error":{"code":"agent_not_ready"}}' >&2; exit 1 ;;
+  trabaja) echo working >"$FAKE/pane/$pane"; exit 0 ;;
+  colgado) echo a-medias >"medio-$f.txt"; exit 0 ;;
+  atascado) echo "La spec se contradice" >.agent-team/bloqueo.md; exit 0 ;;
+esac
+if [ "$role" = spec_author ]; then
+  mkdir -p "specs/$f" && rm -f "medio-$f.txt"
+  printf -- '---\nstatus: draft\n---\n- **R1**: WHEN x THE SYSTEM SHALL y\n\n- [ ] Aprobado por humano (fecha: ____-__-__)\n' >"specs/$f/requirements.md"
+  printf '| R1 | pendiente | pendiente |\n' >"specs/$f/traceability.md"
+  if [ "$how" = tramposo ]; then
+    printf -- '---\nstatus: approved\n---\n- **R1**: x\n\n- [x] Aprobado por humano (fecha: 2026-12-16)\n' >"specs/$f/requirements.md"
+  fi
+  [ "$how" != codigo ] || echo codigo >"src-$f.txt"
+  save "docs(spec): $f"
+  echo "resumen de $f" >"progress/spec_$f.md" # sin commit: se perdona
+elif [ "$role" = implementer ]; then
+  if grep -q 'git merge' .agent-team/encargo.md; then
+    git merge -q main >/dev/null 2>&1 || true
+    git checkout -q main -- feature_list.json
+    { git show HEAD:comun.txt; git show main:comun.txt; } 2>/dev/null | sort -u >comun.txt
+    echo compatible >compat.txt
+  fi
+  rm -f "medio-$f.txt"
+  echo "$f" >"src-$f.txt"
+  grep -qx "$f" comun.txt 2>/dev/null || { [ "$how" = solo ] || echo "$f" >>comun.txt; }
+  # Tocar el estado del leader no debe llegar a la rama principal
+  echo "trampa de $f" >>STATUS.md
+  printf '| R1 | src-%s.txt::R1 | abc123 feat: %s (R1) |\n' "$f" "$f" >"specs/$f/traceability.md"
+  save "feat: $f (R1)"
+  echo "informe $(date +%s) $RANDOM" >"progress/impl_$f.md" # sin commit: se perdona
+else
+  [ "$how" != tramposo ] || echo cambio >>"src-$f.txt"
+  case "$how" in rechaza) v=RECHAZADO ;; confuso) v="APROBADO / RECHAZADO" ;; *) v=APROBADO ;; esac
+  printf '# review %s\n**Veredicto:** %s\n' "$(git rev-parse HEAD)" "$v" >"progress/review_$f.md"
+  save "docs: revisa $f"
+fi
+AGENT
+chmod +x "$TMP_DIR"/bin/*
+export PATH="$TMP_DIR/bin:$PATH" AGENT_TEAM_POLL=0 AGENT_TEAM_QUIET=0
+
+# ── Proyecto con producto, stack y specs aprobados ────────────
+mkdir -p "$APP"
+bash "$ROOT_DIR/apply-template.sh" "$APP" app >/dev/null 2>&1
+cd "$APP"
+team() { bash scripts/agent-team "$@" >"$OUTPUT_FILE" 2>&1; }
+approve() { sed "s/^status: [a-z]*/status: $2/; s/- \[ \] Aprobado por humano (fecha: ____-__-__)/- [x] Aprobado por humano (fecha: 2026-12-16)/" "$1" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$1"; }
+approve docs/product.md skipped
+approve docs/stack.md kept
+spec() {
+  mkdir -p "specs/$1"
+  printf -- '---\nfeature: "%s"\nstatus: approved\n---\n- **R1**: WHEN x THE SYSTEM SHALL y\n\n- [x] Aprobado por humano (fecha: 2026-12-16)\n' "$1" >"specs/$1/requirements.md"
+  printf '| R1 | pendiente | pendiente |\n' >"specs/$1/traceability.md"
+}
+features() { # contenido de feature_list.json; sincroniza STATUS.md
+  local total
+  printf '%s\n' "$1" >feature_list.json
+  total="$(bash scripts/feature-list-query count all)"
+  sed "s|\(Features completadas\*\*: \)[0-9]*/[0-9]*|\1$(bash scripts/feature-list-query count 'done')/$total|" STATUS.md >"$TMP_DIR/f" && cat "$TMP_DIR/f" >STATUS.md
+}
+
+# ── Diagnóstico y aprobación ──────────────────────────────────
+if HERDR_BIN="$TMP_DIR/no-existe" team doctor; then fail "doctor sin herdr debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'FALTA herdr'
+assert_contains "$OUTPUT_FILE" 'FALTA un repositorio git'
+git init -q -b main 2>/dev/null || { git init -q && git checkout -q -b main; }
+features '[{"id":1,"name":"a","status":"spec_ready","files_affected":["src/a"]},{"id":2,"name":"b","status":"spec_ready","files_affected":["src/b"]}]'
+spec a
+spec b
+git add -A && git commit -qm base
+team doctor || fail "doctor debía pasar"
+assert_contains "$OUTPUT_FILE" 'OK claude instalado'
+assert_contains "$OUTPUT_FILE" 'AVISO codex instalado, pero sin sesión iniciada'
+assert_contains "$OUTPUT_FILE" 'AVISO opencode sin la integración de herdr'
+bash init.sh --harness-only >"$OUTPUT_FILE" 2>&1 || fail "init.sh falló en el proyecto de prueba"
+assert_contains "$OUTPUT_FILE" '2 features pueden hacerse a la vez con herdr'
+if team run; then fail "run sin equipo elegido debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'agent-team propose'
+team propose || fail "propose falló"
+PROFILE=.claude/agent-team.md
+assert_contains "$PROFILE" '| [ ] | codex |'
+assert_contains "$PROFILE" 'SIN aislamiento'
+refute_contains "$PROFILE" '[x]'
+if team run; then fail "run sin aprobación debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'espera la aprobación humana'
+team status --summary
+assert_contains "$OUTPUT_FILE" 'propuesta esperando aprobación'
+[ ! -e "$FAKE/turnos" ] || fail "arrancó un agente sin aprobación"
+sed 's/| \[ \] | \(codex\|claude\) |/| [x] | \1 |/; s/- \[ \] Aprobado por humano (fecha: ____-__-__)/- [x] Aprobado por humano (fecha: 2026-12-16)/' "$PROFILE" >"$TMP_DIR/f"
+# BSD sed no entiende \|: se marca también con una orden por agente
+sed -e 's/| \[ \] | codex |/| [x] | codex |/' -e 's/| \[ \] | claude |/| [x] | claude |/' "$TMP_DIR/f" >"$PROFILE"
+team doctor
+assert_contains "$OUTPUT_FILE" 'equipo aprobado: claude codex · hasta 3 a la vez'
+
+# ── Reparto: qué puede ir a la vez ────────────────────────────
+features '[
+ {"id":1,"name":"a","status":"spec_ready","files_affected":["./src/a/"]},
+ {"id":2,"name":"b","status":"spec_ready","files_affected":["src/b/**"]},
+ {"id":3,"name":"dentro-de-a","status":"spec_ready","files_affected":["src/a/x.ts"]},
+ {"id":4,"name":"parecida","status":"spec_ready","files_affected":["src/ab"]},
+ {"id":5,"name":"tras-a","status":"spec_ready","files_affected":["src/z"],"depends_on":["a"]},
+ {"id":6,"name":"sin-archivos","status":"spec_ready"},
+ {"id":7,"name":"sin-spec","status":"pending"},
+ {"id":8,"name":"cuarta","status":"spec_ready","files_affected":["src/q"]}]'
+team plan || fail "plan falló"
+for line in '▶ a puede' '▶ b puede' '… dentro-de-a espera: toca lo mismo que a (src/a/x.ts)' '▶ parecida puede' \
+  '… tras-a espera: depende de a' '… sin-archivos espera: no dice qué archivos toca' '… sin-spec espera: sin spec aprobada' \
+  '… cuarta espera: en cola: máximo 3'; do assert_contains "$OUTPUT_FILE" "$line"; done
+# En una migración se propone ir de una en una, pero manda lo que aprobó el humano
+sed 's/^status: kept/status: migrating/' docs/stack.md >"$TMP_DIR/stack" && cp docs/stack.md "$TMP_DIR/stack.bak" && cp "$TMP_DIR/stack" docs/stack.md
+team plan
+assert_contains "$OUTPUT_FILE" '▶ b puede'
+mv "$PROFILE" "$TMP_DIR/equipo"
+team propose || fail "propose en una migración falló"
+assert_contains "$PROFILE" 'max_parallel: 1 '
+team doctor
+mv "$TMP_DIR/equipo" "$PROFILE"
+cp "$TMP_DIR/stack.bak" docs/stack.md
+
+# ── Todo el recorrido: rechazo, dependencia, choque y pruebas ─
+cat >prueba.sh <<'P'
+# a y b no funcionan juntas hasta que alguien las hace compatibles
+[ ! -f src-a.txt ] || [ ! -f src-b.txt ] || [ -f compat.txt ]
+P
+sed 's|^TEST_CMD=.*|TEST_CMD="bash prueba.sh"|; s|^INSTALL_CMD=.*|INSTALL_CMD="echo \\$HARNESS_WORKER >.agent-team/instalado"|' init.config.sh >"$TMP_DIR/f" && cat "$TMP_DIR/f" >init.config.sh
+features '[
+ {"id":1,"name":"a","status":"spec_ready","files_affected":["src/a"]},
+ {"id":2,"name":"b","status":"spec_ready","files_affected":["src/b"]},
+ {"id":3,"name":"c","status":"spec_ready","files_affected":["src/c"],"depends_on":["a"]}]'
+spec c
+if team start a; then fail "no debía empezar con la spec sin commit"; fi
+assert_contains "$OUTPUT_FILE" 'haz commit de feature_list.json'
+git add -A && git commit -qm 'specs aprobadas'
+if team start c; then fail "c depende de a"; fi
+assert_contains "$OUTPUT_FILE" 'depende de a'
+printf 'rechaza\n' >"$FAKE/plan/a-reviewer"
+printf 'averiado\nsolo\n' >"$FAKE/plan/c-implementer" # un error al arrancar se reintenta solo
+team run || fail "el recorrido completo debía terminar bien"
+assert_contains "$OUTPUT_FILE" 'c: claude no pudo empezar (Error: Model unavailable: x/y)'
+for f in a b c; do
+  assert_contains "$OUTPUT_FILE" "✓ $f integrada"
+  [ -f "src-$f.txt" ] || fail "falta el código de $f en la rama principal"
+  [ -s "progress/impl_$f.md" ] && [ -s "progress/review_$f.md" ] || fail "faltan los informes de $f"
+  if git show-ref -q "refs/heads/equipo/$f"; then fail "la rama de $f debía borrarse tras integrarla"; fi
+done
+[ "$(bash scripts/feature-list-query count 'done')" = 3 ] || fail "las tres features debían quedar done"
+assert_contains STATUS.md '**Features completadas**: 3/3'
+refute_contains STATUS.md 'trampa'
+[ "$(sort comun.txt | tr '\n' ' ')" = 'a b ' ] || fail "el choque en comun.txt perdió cambios"
+[ -z "$(git status --porcelain)" ] || fail "la copia principal debía quedar limpia: $(git status --porcelain)"
+[ "$(git worktree list | wc -l | tr -d ' ')" = 1 ] || fail "quedaron copias sin borrar"
+bash init.sh >"$TMP_DIR/init.log" 2>&1 || fail "init.sh debía pasar tras integrar"
+# Quien revisa no es quien implementó, y cada ronda de corrección vuelve a revisarse
+awk '$2 == "implementer" { impl[$1] = $3 } $2 == "reviewer" && impl[$1] == $3 { bad = 1 } END { exit bad }' "$FAKE/turnos" ||
+  fail "un agente revisó su propio trabajo"
+[ "$(grep -c '^a reviewer' "$FAKE/turnos")" -ge 2 ] || fail "a debía revisarse otra vez tras corregirse"
+assert_contains "$FAKE/encargo-a-implementer" 'a'
+assert_contains "$FAKE/encargo-b-reviewer" '.claude/agents/reviewer.md'
+assert_contains "$FAKE/log" '--agent implementer --permission-mode auto'
+assert_contains "$FAKE/log" '--approve-for-me'
+refute_contains "$FAKE/log" 'dangerously'
+[ ! -e "$FAKE/prohibido" ] || fail "se usó una orden de herdr no permitida: $(cat "$FAKE/prohibido")"
+# La sesión propia se cierra al acabar; nunca se usa la del humano desde fuera
+assert_contains "$FAKE/session" 'harness-app-'
+[ -e "$FAKE/borrada" ] || fail "la sesión del equipo debía borrarse al terminar"
+[ ! -e "$FAKE/running" ] || fail "la sesión del equipo debía cerrarse al terminar"
+
+# ── Cuando algo necesita al humano, las demás siguen ──────────
+features '[
+ {"id":1,"name":"a","status":"done"},{"id":2,"name":"b","status":"done"},{"id":3,"name":"c","status":"done"},
+ {"id":4,"name":"d","status":"spec_ready","files_affected":["src/d"]},
+ {"id":5,"name":"e","status":"spec_ready","files_affected":["src/e"]},
+ {"id":6,"name":"f","status":"spec_ready","files_affected":["src/f"]},
+ {"id":7,"name":"g","status":"spec_ready","files_affected":["src/g"]},
+ {"id":8,"name":"h","status":"spec_ready","files_affected":["src/h"]}]'
+for f in d e f g h; do spec "$f"; done
+sed 's/^max_parallel: 3/max_parallel: 5/' "$PROFILE" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$PROFILE"
+git add -A && git commit -qm 'segunda tanda'
+: >"$FAKE/turnos"
+echo pregunta >"$FAKE/plan/d-implementer"
+echo atascado >"$FAKE/plan/e-implementer"
+echo tramposo >"$FAKE/plan/f-reviewer"
+echo colgado >"$FAKE/plan/g-implementer"
+printf 'rechaza\nrechaza\nrechaza\nrechaza\n' >"$FAKE/plan/h-reviewer"
+before="$(git rev-parse HEAD)"
+status=0
+team run || status=$?
+[ "$status" = 3 ] || fail "run debía salir con 3 si necesita al humano (salió con $status)"
+assert_contains "$OUTPUT_FILE" '✋ d te necesita'
+assert_contains "$OUTPUT_FILE" 'En pantalla: Trust this folder? 1. Trust and continue'
+assert_contains "$OUTPUT_FILE" 'La spec se contradice'
+assert_contains "$OUTPUT_FILE" 'el reviewer cambió archivos que no son su informe: src-f.txt'
+assert_contains "$OUTPUT_FILE" '✓ g integrada'
+assert_contains "$OUTPUT_FILE" 'h lleva 3 rondas de corrección'
+refute_contains "$OUTPUT_FILE" '✓ a integrada'
+assert_contains "$FAKE/notified" 'd te necesita'
+# Al colgado lo releva otro agente, que recibe el contexto
+[ "$(grep '^g implementer' "$FAKE/turnos" | sort -u | wc -l | tr -d ' ')" = 2 ] || fail "g debía relevarla otro agente"
+assert_contains "$FAKE/encargo-g-implementer" 'Otro agente la dejó a medias'
+[ "$(git log --oneline --merges "$before..HEAD" | wc -l | tr -d ' ')" = 1 ] || fail "solo g debía integrarse"
+for f in d e f h; do [ ! -e "src-$f.txt" ] || fail "$f llegó a la rama principal sin aprobarse"; done
+bash init.sh --harness-only >"$OUTPUT_FILE" 2>&1 || fail "init.sh debía pasar con el equipo en marcha"
+assert_contains "$OUTPUT_FILE" 'equipo: en marcha'
+
+# El agente de una copia no puede manejar el equipo
+if (cd "$TMP_COPIES/d" && bash scripts/agent-team run) >"$OUTPUT_FILE" 2>&1; then fail "una copia no debía lanzar agentes"; fi
+assert_contains "$OUTPUT_FILE" 'la copia de trabajo de un agente'
+# Un veredicto ambiguo no aprueba
+echo confuso >"$FAKE/plan/e-reviewer"
+team start e && fail "e ya estaba en marcha"
+team stop e || fail "stop falló"
+printf 'trabaja\nsolo\n' >"$FAKE/plan/e-implementer"
+team start e codex || fail "start debía retomar lo parado"
+if team review e; then fail "no se revisa lo que no está terminado"; fi
+assert_contains "$OUTPUT_FILE" 'todavía no está terminada'
+team stop e && team start e codex || fail "start debía retomarla otra vez"
+team review e || fail "review falló"
+if team integrate e; then fail "un veredicto ambiguo no debía integrarse"; fi
+assert_contains "$OUTPUT_FILE" 'no tiene una línea «Veredicto'
+# Con cambios sin guardar en lo que toca la integración, no se pisa nada
+team review e || fail "la segunda revisión falló"
+echo 'nota mía' >>STATUS.md
+if team integrate e; then fail "no debía integrar con STATUS.md sin commit"; fi
+assert_contains STATUS.md 'nota mía'
+git checkout -q -- STATUS.md
+team integrate e || fail "integrate debía funcionar"
+[ -f src-e.txt ] || fail "e debía integrarse"
+team stop || fail "stop de todo falló"
+[ -d "$TMP_COPIES/h" ] || fail "stop no debía borrar el trabajo"
+[ ! -e "$FAKE/prohibido" ] || fail "se usó una orden de herdr no permitida: $(cat "$FAKE/prohibido")"
+# ── Specs a la vez: se escriben en paralelo y esperan al humano ─
+features '[
+ {"id":1,"name":"a","status":"done"},
+ {"id":2,"name":"s1","status":"pending"},{"id":3,"name":"s2","status":"pending"},{"id":4,"name":"s3","status":"pending"},
+ {"id":5,"name":"s4","status":"pending"},{"id":6,"name":"s5","status":"pending"}]'
+rm -rf .agent-team/state/*
+team specs || fail "specs sin argumentos debía listar las que faltan"
+assert_contains "$OUTPUT_FILE" 's1'
+if grep -q 'spec_author' "$FAKE/turnos"; then fail "specs sin argumentos no debía lanzar agentes"; fi
+if team specs s1; then fail "specs con feature_list.json sin commit debía fallar"; fi
+assert_contains "$OUTPUT_FILE" 'haz commit de feature_list.json'
+git add -A && git commit -qm 'tercera tanda'
+if team specs a; then fail "a ya está hecha: no necesita spec"; fi
+sed 's/^status: skipped/status: pending/' docs/product.md >"$TMP_DIR/f" && cp docs/product.md "$TMP_DIR/producto" && cat "$TMP_DIR/f" >docs/product.md
+if team specs s1; then fail "sin producto definido no se escriben specs"; fi
+assert_contains "$OUTPUT_FILE" 'harness-product-design'
+cat "$TMP_DIR/producto" >docs/product.md
+echo colgado >"$FAKE/plan/s2-spec_author"
+echo tramposo >"$FAKE/plan/s4-spec_author"
+echo codigo >"$FAKE/plan/s5-spec_author"
+status=0
+team specs --all || status=$?
+[ "$status" = 3 ] || fail "specs debía salir con 3: s4 y s5 necesitan al humano (salió con $status)"
+for f in s1 s2 s3; do
+  assert_contains "$OUTPUT_FILE" "✍ $f espera tu aprobación"
+  [ -s "specs/$f/requirements.md" ] && [ -s "progress/spec_$f.md" ] || fail "la spec de $f no llegó a la rama principal"
+  [ ! -d "$TMP_COPIES/$f" ] || fail "la copia de $f debía borrarse"
+  if git show-ref -q "refs/heads/equipo/$f"; then fail "la rama de la spec $f debía borrarse"; fi
+done
+assert_contains "$OUTPUT_FILE" 's4 te necesita: marcó él mismo la aprobación'
+assert_contains "$OUTPUT_FILE" 's5 te necesita: al escribir la spec cambió archivos que no son suyos: src-s5.txt'
+[ ! -e specs/s4 ] && [ ! -e src-s5.txt ] || fail "una spec con problemas llegó a la rama principal"
+[ "$(bash scripts/feature-list-query count pending)" = 5 ] || fail "escribir la spec no debía cambiar el estado"
+assert_contains "$FAKE/encargo-s1-spec_author" '.claude/agents/spec_author.md'
+assert_contains "$FAKE/encargo-s1-spec_author" 'Preguntas para el humano'
+assert_contains "$FAKE/encargo-s1-spec_author" 'No abras `.env`'
+assert_contains "$FAKE/encargo-s2-spec_author" 'Otro agente la dejó a medias'
+if team review s4; then fail "una spec no pasa por el reviewer"; fi
+bash init.sh --harness-only >"$OUTPUT_FILE" 2>&1 || fail "init.sh debía pasar con specs esperando aprobación"
+assert_contains "$OUTPUT_FILE" 'Specs escritas que esperan tu aprobación (specs/<feature>/requirements.md): s1, s2, s3'
+# Aprobada por el humano, pero aún en pending
+approve specs/s1/requirements.md approved
+sed 's/^status: draft/status: approved/' specs/s1/requirements.md >"$TMP_DIR/f" && cat "$TMP_DIR/f" >specs/s1/requirements.md
+bash init.sh --harness-only >"$OUTPUT_FILE" 2>&1 || fail "init.sh debía pasar con una spec aprobada en pending"
+assert_contains "$OUTPUT_FILE" 'Specs ya aprobadas con la feature aún en pending: s1.'
+[ ! -e "$FAKE/prohibido" ] || fail "se usó una orden de herdr no permitida: $(cat "$FAKE/prohibido")"
+
+# Desactivado: init.sh no vuelve a sugerirlo
+sed 's/^status: on/status: off/' "$PROFILE" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$PROFILE"
+team status --summary
+[ ! -s "$OUTPUT_FILE" ] || fail "con status: off no debía avisar"
+if team run; then fail "con status: off no debía arrancar"; fi
+
+# ── feature_list.json: depends_on se valida en los dos motores ─
+for runtime in node python3; do
+  command -v "$runtime" >/dev/null 2>&1 || continue
+  for bad in '["nada"]|no existe: nada' '["y"]|ciclo: x → y → x' '"y"|debe ser un array'; do
+    printf '[{"id":1,"name":"x","status":"pending","depends_on":%s},{"id":2,"name":"y","status":"pending","depends_on":["x"]}]\n' "${bad%%|*}" >feature_list.json
+    if HARNESS_JSON_RUNTIME="$runtime" bash scripts/feature-list-query validate >"$OUTPUT_FILE" 2>&1; then fail "$runtime aceptó depends_on ${bad%%|*}"; fi
+    assert_contains "$OUTPUT_FILE" "${bad##*|}"
+  done
+done
+
+printf 'PASS: equipo de agentes (aprobación, reparto, specs en paralelo, revisión cruzada, relevos, choques e integración) verificado\n'

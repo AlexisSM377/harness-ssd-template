@@ -138,8 +138,91 @@ check_path_tool() {
 # ── Comandos de Bash ───────────────────────────────────────────────────
 # Palabras del comando sin comillas ni separadores, una por línea, reducidas a
 # su último componente de ruta (apps/api/.env → .env, /bin/cat → cat).
+# ".env(" es una llamada a un método (Command::new("x").env("A", "b")), no un archivo.
 words() {
-  printf '%s\n' "$1" | tr -d '"'"'"'\\' | tr ' \t;&|()<>`=,{}[]@:' '\n' | sed 's|.*/||'
+  printf '%s\n' "$1" | sed 's/\.env(/ (/g' | tr -d '"'"'"'\\' | tr ' \t;&|()<>`=,{}[]@:' '\n' | sed 's|.*/||'
+}
+
+# El comando sin lo que es solo texto: mencionar .env en un documento, en el
+# mensaje de un commit o en el patrón de una búsqueda no lee ningún secreto.
+# Quita tres cosas, y ante cualquier duda las deja:
+#   - el patrón entre comillas de grep o rg
+#   - los mensajes (-m) de git commit, tag, merge y stash
+#   - el cuerpo de un heredoc que la shell no expande, y solo si todo el comando
+#     son órdenes que escriben o consultan (escribir un script y ejecutarlo en
+#     la misma llamada se revisa entero)
+without_text() {
+  printf '%s\n' "$1" | awk '
+    BEGIN {
+      q = sprintf("%c", 39)
+      text = "(\"[^\"$`]*\"|" q "[^" q "]*" q ")"
+      inert = "^(cat|tee|git|gh|echo|printf|mkdir|touch|ls|cd|pwd|wc|true|test|grep|egrep|fgrep|rg|head|tail)$"
+    }
+    function count(s, ch,   n) { n = gsub(ch, "", s); return n }
+    { line[NR] = $0 }
+    # Borra text al final de lo que casa con lead, tantas veces como aparezca
+    function strip(s, lead,   out, hit, kept) {
+      out = ""
+      while (match(s, lead text)) {
+        hit = substr(s, RSTART, RLENGTH)
+        kept = hit
+        match(kept, lead)
+        kept = substr(kept, 1, RLENGTH)
+        out = out substr(s, 1, match(s, lead text) - 1) kept
+        s = substr(s, RSTART + RLENGTH)
+      }
+      return out s
+    }
+    # Un commit puede llevar varios -m: se repite hasta que no quede ninguno
+    function messages(s,   before) {
+      do {
+        before = s
+        s = strip(s, "git[ \t]+(commit|tag|merge|stash)[ \t]([^;&|\"" q "\n]*[ \t])?(-m|-am|--message)[= \t]*")
+      } while (s != before)
+      return s
+    }
+    END {
+      full = ""; short = ""
+      for (i = 1; i <= NR; i++) {
+        full = full line[i] "\n"; short = short line[i] "\n"
+        s = line[i]
+        gsub(/<<</, "   ", s)
+        before = ""
+        while (match(s, "<<-?[ \t]*(\"[A-Za-z0-9_]+\"|" q "[A-Za-z0-9_]+" q "|[\\\\]?[A-Za-z_][A-Za-z0-9_]*)")) {
+          before = before substr(s, 1, RSTART - 1)
+          token = substr(s, RSTART, RLENGTH)
+          s = substr(s, RSTART + RLENGTH)
+          # Dentro de comillas no es un heredoc, salvo en "$(cat <<EOF
+          if (count(before, q) % 2 || (count(before, "\"") % 2 && before !~ /\$\([ \t]*cat[ \t]*$/)) continue
+          literal = token ~ /["\\]/ || index(token, q)
+          tabs = token ~ /^<<-/
+          name = token; gsub("[^A-Za-z0-9_]", "", name)
+          body = ""; found = 0
+          for (j = i + 1; j <= NR; j++) {
+            l = line[j]
+            if (tabs) sub(/^\t+/, "", l)
+            if (l == name) { found = 1; break }
+            body = body line[j] "\n"
+          }
+          if (!found) break
+          full = full body line[j] "\n"
+          if (!literal && body ~ /[$`]/) short = short body
+          i = j
+        }
+      }
+      # ¿Solo órdenes que escriben o consultan? Se mira la primera palabra de cada una
+      rest = messages(short)
+      n = split(rest, part, /[;&|()\n`]+/)
+      for (k = 1; k <= n; k++) {
+        m = split(part[k], w, /[ \t]+/)
+        for (j = 1; j <= m && (w[j] == "" || w[j] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || w[j] ~ /^["$]+$/); j++) ;
+        if (j <= m && w[j] !~ inert) { short = full; break }
+      }
+      short = messages(short)
+      # Sin -f ni -g: su valor es un archivo, no un patrón
+      short = strip(short, "(^|[;&|(\n])[ \t]*(grep|egrep|fgrep|rg)([ \t]+-[A-Za-eh-zA-Z]+)*[ \t]+")
+      printf "%s", short
+    }'
 }
 
 # Lee, muestra o envía el contenido de un archivo
@@ -199,8 +282,11 @@ writes_into_skills() {
 }
 
 check_bash() {
-  local c="$1" plain
+  local c="$1" plain relevant
   [ -n "$c" ] || return 0
+  # Si algo fallara al separar el texto, se revisa el comando entero
+  relevant="$(without_text "$c" 2>/dev/null || true)"
+  [ -z "$relevant" ] || c="$relevant"
   plain="$(printf '%s\n' "$c" | tr -d '"'"'"'\\')"
 
   # Instalar skills sin fijar la revisión revisada (skills-lock es el camino)
@@ -227,6 +313,10 @@ check_bash() {
   # Galería pública de stack-diagram: lo enviado queda publicado
   if printf '%s\n' "$plain" | grep -qE 'share\.py[[:space:]]+(-[^[:space:]]+[[:space:]]+)*submit([[:space:]]|$)'; then
     ask "el comando publica el diagrama en la galería pública de stack-diagram (stacks.caru.moe). Todo lo enviado será público: revisa que no muestre nombres internos"
+  fi
+  # diagram-design: su script para reportar fallos abre issues públicos (leerlo no)
+  if printf '%s\n' "$plain" | grep -qE '(python[0-9.]*[[:space:]]([^;&|]*[[:space:]/])?|(^|[;&|])[[:space:]]*([^[:space:];&|]*/)?)report_issue\.py([[:space:]]|$)'; then
+    ask "el comando prepara o publica un issue público en el repositorio de diagram-design. Revisa que no incluya datos del proyecto"
   fi
   if printf '%s\n' "$plain" | grep -qE '\.claude/(settings(\.local)?\.json|hooks)'; then
     ask "el comando toca la configuración de permisos o los hooks del agente"

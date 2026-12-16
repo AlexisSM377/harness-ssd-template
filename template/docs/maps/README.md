@@ -19,8 +19,12 @@ _Todavía no hay diagramas. Se generan con `bash scripts/project-maps render`._
 
 ## Cómo se mantienen
 
+- **Para entender o presentar el sistema**, empieza por los de tipo `flujo`:
+  explican cómo funciona, en español y sin hablar del código.
 - La fuente de cada diagrama está en `src/` y el HTML se genera a partir de
-  ella: un JSON para los de archify, y un borrador `.stack.html` con su lista
-  de iconos `.icons` para el diagrama del stack.
-- Se revisan al cerrar cada feature que cambia la arquitectura.
+  ella: un JSON para los de archify, un borrador `.stack.html` con su lista
+  de iconos `.icons` para el diagrama del stack, y un `.flow.html` para los de
+  flujo.
+- Se revisan al cerrar cada feature que cambia la arquitectura o lo que el
+  sistema hace para sus usuarios.
 - Si ves algo desactualizado, avisa: `./init.sh` también lo detecta.

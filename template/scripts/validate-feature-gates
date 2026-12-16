@@ -44,32 +44,52 @@ grep -Eq \
   "$requirements_file" ||
   fail "${requirements_file} necesita la aprobación humana marcada con fecha YYYY-MM-DD"
 
-if [ "$feature_status" != "done" ]; then
-  exit 0
-fi
-
+# La forma de un requisito es "- **R1**: ...", pero se reconocen también
+# "- **R1** **(supuesto)**: ..." y "- **R1:** ...": si no, un requisito escrito
+# así pasaría inadvertido hasta el cierre.
 traceability_file="specs/${feature}/traceability.md"
-[ -f "$traceability_file" ] ||
-  fail "falta ${traceability_file}"
-
 requirement_ids="$(
   sed -n \
-    's/^[[:space:]]*-[[:space:]]*\*\*\(R[0-9][0-9]*\)\*\*:.*/\1/p' \
+    's/^[[:space:]]*[-*][[:space:]]*\*\*\(R[0-9][0-9]*\)[^0-9].*/\1/p' \
     "$requirements_file" |
     sort -u
 )"
-traceability_ids="$(
+traceability_ids=""
+[ ! -f "$traceability_file" ] || traceability_ids="$(
   sed -n \
     's/^|[[:space:]]*\(R[0-9][0-9]*\)[[:space:]]*|.*/\1/p' \
     "$traceability_file" |
     sort -u
 )"
 
+# Los R-ids que están en la primera lista y no en la segunda, en una línea
+only_in_first() {
+  awk 'NR == FNR { seen[$0] = 1; next } $0 != "" && !seen[$0] { printf "%s%s", sep, $0; sep = ", " }' \
+    <(printf '%s\n' "$2") <(printf '%s\n' "$1")
+}
+missing="$(only_in_first "$requirement_ids" "$traceability_ids")"
+extra="$(only_in_first "$traceability_ids" "$requirement_ids")"
+mismatch="${missing:+ Sin fila: ${missing}.}${extra:+ Filas sin requisito en la spec: ${extra}.}"
+
+# Antes del cierre solo avisa: es el mejor momento para arreglarlo, pero la
+# spec ya está aprobada y el trabajo puede seguir.
+if [ "$feature_status" != "done" ]; then
+  if [ -z "$requirement_ids" ]; then
+    printf "Aviso, feature '%s': %s no tiene requisitos con la forma «- **R1**: ...» y no se podrá cerrar\n" "$feature" "$requirements_file" >&2
+  elif [ -n "$mismatch" ]; then
+    printf "Aviso, feature '%s': %s no cuadra con la spec y no se podrá cerrar.%s\n" "$feature" "$traceability_file" "$mismatch" >&2
+  fi
+  exit 0
+fi
+
+[ -f "$traceability_file" ] ||
+  fail "falta ${traceability_file}"
+
 [ -n "$requirement_ids" ] ||
   fail "${requirements_file} no contiene requisitos R<n>"
 
-[ "$requirement_ids" = "$traceability_ids" ] ||
-  fail "${traceability_file} debe tener exactamente una fila por cada requisito"
+[ -z "$mismatch" ] ||
+  fail "${traceability_file} debe tener exactamente una fila por cada requisito.${mismatch}"
 
 awk -F '|' '
   function trim(value) {
@@ -86,12 +106,15 @@ awk -F '|' '
           commit_ref == "" ||
           tolower(test_ref) == "pendiente" ||
           tolower(commit_ref) == "pendiente") {
-        printf "%s tiene test o commit pendiente para %s\n", FILENAME, requirement > "/dev/stderr"
-        invalid = 1
+        pending = pending (pending ? ", " : "") requirement
       }
     }
   }
 
-  END { exit invalid }
+  END {
+    if (!pending) exit 0
+    printf "%s tiene test o commit pendiente para %s\n", FILENAME, pending > "/dev/stderr"
+    exit 1
+  }
 ' "$traceability_file" ||
   fail "${traceability_file} tiene filas incompletas"
