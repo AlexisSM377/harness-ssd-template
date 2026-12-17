@@ -28,7 +28,11 @@ init completo mide instalación, build y tests por separado.
   lo versionado, lo cambiado y lo nuevo sin ignorar. No ve variables de
   entorno ni archivos ignorados (`.env`). Nunca se usa en CI, con `full`, con
   `HARNESS_FRESH=1`, al integrar con `agent-team` ni para el revisor: la
-  verificación final siempre es completa.
+  verificación final siempre es completa. Declara los pasos que dependen de
+  entradas externas en `EXTERNAL_INPUT_CHECKS`. Se excluyen incluso si
+  aparecen en `RESULT_CACHE`. El harness no puede deducir esas dependencias
+  de un comando arbitrario. Antes del primer commit, si falla la lectura de
+  Git o si el árbol cambia durante la ejecución, no se guarda un recibo.
 - **Aprobación firmada.** Con `APPROVERS`, `validate-feature-gates` exige que
   la línea de aprobación haya entrado en un commit con firma válida
   (`git commit -S`) de una de esas identidades.
@@ -36,14 +40,14 @@ init completo mide instalación, build y tests por separado.
   mínimo de controles: `lite` exige tests; `standard`, build y tests; `full`,
   además lint, typecheck, formato y auditoría. Si una feature toca
   `CRITICAL_PATHS`, `agent-team` la prueba con `full` y no deja que la revise
-  el mismo agente que la implementó. Del entorno solo se acepta un perfil más
+  ninguno de los agentes que participaron en su implementación. Del entorno solo se acepta un perfil más
   exigente que el del proyecto.
 - **Salida compacta para agentes.** `HARNESS_COMPACT=1 ./init.sh` guarda la
   salida de cada paso en `.harness-logs/<paso>.log` (fuera de git). En
   pantalla deja solo el resumen y, si algo falla, las líneas de error y el
   final. Comprueba lo mismo con menos texto para el modelo. Lo que parece un
   secreto (`API_KEY=…`, `Bearer …`, `sk-…`, `ghp_…`, contraseñas en URLs)
-  aparece como `[oculto]` en el resumen. Abre el log completo solo si el
+  aparece como `[oculto]` en el resumen. Abre el registro local solo si el
   resumen no basta. Si faltan
 dependencias para empezar el ciclo TDD, instálalas con el comando del proyecto.
 
@@ -54,6 +58,68 @@ Si hay cambios de código, tests o configuración después de la revisión,
 verifica y revisa de nuevo la versión que se va a entregar.
 
 ---
+
+## Acreditar pruebas obligatorias
+
+Con perfil Lite, Standard o Full, con rutas críticas que activen Full o con
+`test` en `REQUIRED_CHECKS`, la suite debe terminar correctamente y generar
+un informe en `$HARNESS_TEST_REPORT`. La ruta se crea para cada ejecución y
+se elimina al terminar. Se rechazan los recuentos aislados, los resultados
+incompletos y las suites sin casos aprobados.
+
+Elige en `init.config.sh` el formato que corresponde al ejecutor. Si usabas
+`HARNESS_TEST_COUNT_FILE`, sustituye el adaptador por la generación del
+informe. Conserva el código de salida del ejecutor en cualquier envoltorio.
+
+### Node.js con TAP plano
+
+```bash
+TEST_REPORT_FORMAT="tap"
+TEST_CMD='set -o pipefail; node --test --test-reporter=tap | tee "$HARNESS_TEST_REPORT"'
+```
+
+El formato predeterminado es TAP plano con plan y casos numerados. El
+validador comprueba la secuencia y el plan, y excluye los casos SKIP y TODO.
+Rechaza fallos, cancelaciones, subplanes y resúmenes contradictorios.
+Si tu suite produce TAP anidado, usa un adaptador que emita un único plan
+con sus casos individuales y conserve los fallos.
+
+### Jest con JSON
+
+```bash
+TEST_REPORT_FORMAT="jest"
+TEST_CMD='pnpm exec jest --ci --json --outputFile="$HARNESS_TEST_REPORT"'
+```
+
+Se necesita Node.js para leer este formato. El validador compara las
+aserciones aprobadas con el total y comprueba fallos e interrupciones.
+Los informes pueden contener información privada. No los publiques sin revisión.
+
+El proyecto controla el comando y el informe. Validar su estructura detecta
+errores del adaptador, pero no demuestra que un comando de origen desconocido
+sea honesto. Revisa el adaptador y conserva la verificación independiente.
+Si el control es opcional, solo se comprueba el código de salida y no se
+proporciona la ruta temporal. Configura el comando de acuerdo con esa política.
+
+## Tamaño de registros y consumo de los trabajadores
+
+`LOG_MAX_KIB` limita cada registro compacto y los de instalación e integración
+del equipo a 4096 KiB por defecto. Se conserva el final del último intento.
+El registro de arranque de Herdr conserva el principio para diagnosticar el
+inicio del servidor. Las métricas y el historial del proyecto se mantienen
+por separado. El límite se aplica por archivo y por copia.
+
+En procesos con `HARNESS_WORKER`, `WORKER_JOBS` fija el paralelismo solicitado
+a Cargo y CMake. Otros comandos pueden leer `HARNESS_BUILD_JOBS`. Por defecto
+se pide un trabajo por compilador. Los límites opcionales
+`WORKER_CPU_SECONDS` y `WORKER_VMEM_MIB` usan `ulimit` por proceso para
+los comandos del proyecto. Un valor de 0 deja el límite del sistema.
+Si el sistema no admite un límite solicitado, falla el paso. La memoria
+virtual puede superar ampliamente la RAM usada, especialmente en Node.js.
+
+Estos valores no limitan la suma de todos los procesos ni las sesiones de IA
+externas. Para imponer cuotas globales, ejecuta el equipo en un entorno con
+límites de grupo. Mantén los mínimos de memoria y disco previos a cada fase.
 
 ## Disciplina TDD
 

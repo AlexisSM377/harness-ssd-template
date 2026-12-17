@@ -306,7 +306,108 @@ is_project_owned() {
 }
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/apply-template.XXXXXX")"
-trap 'rm -rf "$WORK_DIR"' EXIT
+# Solo --upgrade escribe un diario. Se prepara cada reemplazo al lado
+# del destino y se publica con rename después de guardar su versión anterior.
+TX=""
+tx_count=0
+safe_path() {
+  local part="$1"
+  case "/$part/" in *'/../'*|*'/./'*|*'//'*|*'/.git/'*|*'/.harness-upgrade/'*|*$'\n'*|*$'\t'*) return 1 ;; esac
+  while :; do
+    [ ! -L "$DEST_DIR/$part" ] || return 1
+    case "$part" in */*) part="${part%/*}" ;; *) return 0 ;; esac
+  done
+}
+
+write_file() {
+  local src="$1" dst="$2" name="${2#"$DEST_DIR"/}" slot temp old=- new=-
+  if [ "$upgrade" = false ]; then cp "$src" "$dst"; return; fi
+  safe_path "$name" || { echo "Ruta no segura: $name" >&2; return 1; }
+  tx_count=$((tx_count + 1))
+  slot="$TX/$tx_count"
+  if [ -e "$dst" ]; then
+    [ -f "$dst" ] || { echo "Destino inesperado: $name" >&2; return 1; }
+    cp -p "$dst" "$slot.before"
+    old="$(sha256_file "$slot.before")"
+  fi
+  if [ "$src" != - ]; then
+    temp="$(mktemp "$TX/stage.XXXXXX")"
+    if [ -f "$slot.before" ]; then cp -p "$slot.before" "$temp"; else cp -p "$src" "$temp"; fi
+    cat "$src" >"$temp"
+    new="$(sha256_file "$temp")"
+    case "$name" in
+      init.sh|scripts/*|.claude/hooks/*|.githooks/*)
+        bash -n "$temp" || { echo "Sintaxis inválida en $name" >&2; return 1; } ;;
+    esac
+  fi
+  printf '%s\t%s\t%s\n' "$old" "$new" "$name" >"$slot.tmp"
+  mv "$slot.tmp" "$slot.entry"
+  if [ "$old" = - ]; then
+    [ ! -e "$dst" ] && [ ! -L "$dst" ] || return 1
+  else
+    cmp -s "$dst" "$slot.before" || { echo "Cambio concurrente en $name" >&2; return 1; }
+  fi
+  if [ "$src" = - ]; then rm -f "$dst"; else mv -f "$temp" "$dst"; fi
+}
+
+restore_upgrade() {
+  local slot old new name dst current failed=0
+  while [ "$tx_count" -gt 0 ]; do
+    slot="$TX/$tx_count"
+    tx_count=$((tx_count - 1))
+    [ -f "$slot.entry" ] || continue
+    IFS="$TAB" read -r old new name <"$slot.entry" || return 1
+    safe_path "$name" || return 1
+    dst="$DEST_DIR/$name"
+    current=-
+    if [ -e "$dst" ]; then
+      [ -f "$dst" ] || return 1
+      current="$(sha256_file "$dst")" || return 1
+    fi
+    if [ "$current" != "$new" ]; then
+      if [ "$current" != "$old" ]; then
+        echo "Se conserva la edición posterior de $name" >&2
+        failed=1
+      fi
+      continue
+    fi
+    if [ "$old" = - ]; then
+      rm -f "$dst" || return 1
+    else
+      [ "$(sha256_file "$slot.before")" = "$old" ] || return 1
+      cp -p "$slot.before" "$slot.restore" && mv -f "$slot.restore" "$dst" || return 1
+    fi
+  done
+  return "$failed"
+}
+
+finish_install() {
+  local rc=$? keep=0
+  trap - EXIT
+  trap '' INT TERM HUP
+  if [ -n "$TX" ]; then
+    if [ "$rc" -ne 0 ]; then
+      if restore_upgrade; then echo "Actualización revertida" >&2
+      else keep=1; echo "Reversión incompleta. Revisa las copias privadas en $TX" >&2; fi
+    fi
+    if [ "$keep" = 0 ]; then
+      rm -f "$TX"/.gitignore "$TX"/[0-9]*.before "$TX"/[0-9]*.entry "$TX"/[0-9]*.tmp "$TX"/stage.??????
+      rmdir "$TX" || echo "Se conservan archivos adicionales en $TX" >&2
+    fi
+  fi
+  rm -rf "$WORK_DIR"
+  exit "$rc"
+}
+trap finish_install EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+if [ "$upgrade" = true ] && [ "$dry_run" = false ]; then
+  mkdir -m 700 "$DEST_DIR/.harness-upgrade" 2>/dev/null ||
+    { echo "No se pudo reservar $DEST_DIR/.harness-upgrade. Revisa si hay otra actualización o una reversión pendiente" >&2; exit 1; }
+  TX="$DEST_DIR/.harness-upgrade"
+  printf '*\n' >"$TX/.gitignore"
+fi
 NEW_MANIFEST="$WORK_DIR/manifest"
 : >"$NEW_MANIFEST"
 record() { printf '%s\t%s\n' "$1" "$2" >>"$NEW_MANIFEST"; }
@@ -384,6 +485,7 @@ while IFS= read -r entry; do
   rel="${entry#*./}"
   src="$TEMPLATE_DIR/$rel"
   dest="$DEST_DIR/$rel"
+  if [ "$upgrade" = true ]; then safe_path "$rel" || { echo "Ruta no segura: $rel" >&2; exit 1; }; fi
   rendered="$src"
   case "$PLACEHOLDER_FILES" in
     *"$NL./$rel$NL"*)
@@ -405,7 +507,7 @@ while IFS= read -r entry; do
     fi
     if [ "$dry_run" = false ]; then
       [ -d "${dest%/*}" ] || mkdir -p "${dest%/*}"
-      cp "$rendered" "$dest"
+      write_file "$rendered" "$dest"
       make_executable "$rel"
     fi
     record "$rel" "$new_hash"
@@ -444,7 +546,7 @@ while IFS= read -r entry; do
   elif [ -n "$base" ] && [ "$current_hash" = "$base" ]; then
     # No lo modificaste: se actualiza.
     if [ "$dry_run" = false ]; then
-      cp "$rendered" "$dest"
+      write_file "$rendered" "$dest"
       make_executable "$rel"
     fi
     record "$rel" "$new_hash"
@@ -456,7 +558,7 @@ while IFS= read -r entry; do
     find_base "$rel" "$current_hash" "$base"
     if [ "$BASE_SAME" = true ]; then
       if [ "$dry_run" = false ]; then
-        cp "$rendered" "$dest"
+        write_file "$rendered" "$dest"
         make_executable "$rel"
       fi
       record "$rel" "$new_hash"
@@ -464,7 +566,7 @@ while IFS= read -r entry; do
       echo "ACTUALIZADO: $rel (era una versión anterior, sin cambios tuyos)"
     elif merge_changes "$rel" "$rendered"; then
       if [ "$dry_run" = false ]; then
-        cat "$WORK_DIR/merged" >"$dest"
+        write_file "$WORK_DIR/merged" "$dest"
         make_executable "$rel"
       fi
       record "$rel" "$new_hash"
@@ -473,7 +575,7 @@ while IFS= read -r entry; do
     else
       [ "$CLASHES" -gt 0 ] || cp "$rendered" "$WORK_DIR/merged"
       if [ "$dry_run" = false ]; then
-        cp "$WORK_DIR/merged" "$dest.harness-new"
+        write_file "$WORK_DIR/merged" "$dest.harness-new"
       fi
       record "$rel" "$new_hash"
       printf '%s\n' "$rel" >>"$CONFLICT_PATHS"
@@ -517,7 +619,7 @@ if [ "$upgrade" = true ] && [ -f "$DEST_LOCK" ] && [ -f "$TEMPLATE_LOCK" ]; then
   done <"$TEMPLATE_LOCK"
   if ! cmp -s "$merged" "$DEST_LOCK"; then
     echo "ACTUALIZADO: .claude/skills/skills.lock (skills incluidas)"
-    [ "$dry_run" = true ] || cp "$merged" "$DEST_LOCK"
+    [ "$dry_run" = true ] || write_file "$merged" "$DEST_LOCK"
   fi
 fi
 
@@ -538,7 +640,7 @@ if [ "$upgrade" = true ] && [ "$stack_doc_new" = true ] && [ "$dry_run" = false 
       }
       { print }
     ' "$DEST_DIR/docs/stack.md" >"$WORK_DIR/stack.md"
-    cp "$WORK_DIR/stack.md" "$DEST_DIR/docs/stack.md"
+    write_file "$WORK_DIR/stack.md" "$DEST_DIR/docs/stack.md"
     echo "AVISO: '$current' ya estaba in_progress: queda exenta del gate de stack. Decide el stack (harness-stack-advisor) antes de la siguiente feature"
   fi
 fi
@@ -561,7 +663,7 @@ if [ "$upgrade" = true ] && [ "$product_doc_new" = true ] && [ "$dry_run" = fals
       }
       { print }
     ' "$DEST_DIR/docs/product.md" >"$WORK_DIR/product.md"
-    cp "$WORK_DIR/product.md" "$DEST_DIR/docs/product.md"
+    write_file "$WORK_DIR/product.md" "$DEST_DIR/docs/product.md"
     echo "AVISO: specs anteriores al gate de producto, quedan exentas: $exempt. Define el producto (harness-product-design) antes de la siguiente spec"
   fi
 fi
@@ -576,7 +678,7 @@ if [ "$upgrade" = true ] && [ -f "$MANIFEST" ]; then
       skill="${rel#.claude/skills/}"
       if [ "$skill" != "$rel" ] && locked_in_template "${skill%%/*}" &&
         [ "$(sha256_file "$DEST_DIR/$rel")" = "$(manifest_hash "$rel")" ]; then
-        [ "$dry_run" = true ] || rm -f "$DEST_DIR/$rel"
+        [ "$dry_run" = true ] || write_file - "$DEST_DIR/$rel"
         echo "ELIMINADO: $rel ya no forma parte de la skill ${skill%%/*}"
         continue
       fi
@@ -594,7 +696,8 @@ if [ "$dry_run" = false ]; then
     echo "# project: $PROJECT_NAME"
     echo "# stack: $STACK"
     sort "$NEW_MANIFEST"
-  } >"$MANIFEST"
+  } >"$WORK_DIR/final-manifest"
+  write_file "$WORK_DIR/final-manifest" "$MANIFEST"
 fi
 
 echo ""
@@ -603,14 +706,14 @@ echo ""
 # valor vacío o comentado, que no cambia nada hasta que el humano lo decida.
 if [ "$upgrade" = true ] && [ -f "$DEST_DIR/init.config.sh" ] && [ -f "$TEMPLATE_DIR/init.config.sh" ]; then
   new_options="$(awk '
-    FNR == 1 { file++ }
-    file == 1 {
+    FILENAME == ARGV[1] {
+      sub(/^[[:space:]]*(export[[:space:]]+)?/, "")
       if (match($0, /^#? ?[A-Z][A-Z0-9_]*=/)) { v = substr($0, RSTART, RLENGTH); gsub(/[# =]/, "", v); have[v] = 1 }
       next
     }
     { # La plantilla, por párrafos separados por líneas en blanco
       if ($0 ~ /^[[:space:]]*$/) { flush(); next }
-      block = block $0 "\n"
+      block = block ($0 ~ /^#/ ? "" : "# ") $0 "\n"
       if (match($0, /^#? ?[A-Z][A-Z0-9_]*=/)) { v = substr($0, RSTART, RLENGTH); gsub(/[# =]/, "", v); vars = vars " " v }
     }
     function flush(   n, i, list, missing) {
@@ -626,13 +729,16 @@ if [ "$upgrade" = true ] && [ -f "$DEST_DIR/init.config.sh" ] && [ -f "$TEMPLATE
   if [ -n "$new_options" ]; then
     names="$(printf '%s\n' "$new_options" | sed -n 's/^#\{0,1\} \{0,1\}\([A-Z][A-Z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')"
     if [ "$dry_run" = true ]; then
+      printf '%s\n' "$new_options" | sed 's/^/+/'
       echo "init.config.sh: se añadirían opciones nuevas, vacías o comentadas (sin efecto hasta que las rellenes): $names"
     else
       {
+        cat "$DEST_DIR/init.config.sh"
         printf '\n# ── Opciones nuevas del harness (añadidas por --upgrade el %s) ──\n' "$(date +%Y-%m-%d)"
         printf '# Vacías o comentadas no cambian nada: rellénalas si te sirven.\n\n'
         printf '%s\n' "$new_options"
-      } >>"$DEST_DIR/init.config.sh"
+      } >"$WORK_DIR/config.updated"
+      write_file "$WORK_DIR/config.updated" "$DEST_DIR/init.config.sh"
       echo "init.config.sh: añadidas al final opciones nuevas, vacías o comentadas (sin efecto hasta que las rellenes): $names"
     fi
   fi
@@ -653,6 +759,9 @@ if [ -f "$DEST_DIR/.gitattributes" ] && ! grep -q '^/init\.sh[[:space:]].*eol=lf
 fi
 
 if [ "$upgrade" = true ]; then
+  if [ "$dry_run" = false ] && [ -n "${HARNESS_UPGRADE_VERIFY:-}" ]; then
+    (cd "$DEST_DIR" && bash -e -o pipefail -c "$HARNESS_UPGRADE_VERIFY")
+  fi
   echo "Resumen: $copied nuevos, $updated actualizados, $merged_count fusionados, $conflicts en conflicto, $kept con cambios tuyos conservados, $deleted borrados por ti (respetados)."
   if [ "$conflicts" -gt 0 ]; then
     echo ""

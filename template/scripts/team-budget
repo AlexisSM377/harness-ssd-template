@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Contabilidad local de rondas. El adaptador de confianza publica el consumo
+# al cerrar una ronda. Mientras se desconoce se retiene toda la reserva.
+team_budget() (
+  local action="$1" feature="${2:-}" role="${3:-}" agent="${4:-}" dir="$WORK/usage" today id item
+  set +u
+  source "$ROOT/init.config.sh" >/dev/null || { echo "Configuración de presupuesto ilegible" >&2; exit 1; }
+  local tokens="${TEAM_TOKEN_BUDGET:-0}" cost="${TEAM_COST_BUDGET_MICRO_USD:-0}"
+  local rt="${ROUND_TOKEN_RESERVE:-0}" rc="${ROUND_COST_RESERVE_MICRO_USD:-0}" period="${TEAM_BUDGET_PERIOD:-project}"
+  set -u
+  if [ "$action" = report ] && [ ! -s "$dir/rounds.tsv" ]; then
+    echo "Tokens y coste desconocidos. No hay rondas con medición habilitada."
+    return
+  fi
+  if [ "$action" != report ] && [ "$tokens" = 0 ] && [ "$cost" = 0 ] && [ "${TEAM_TRACK_USAGE:-0}" = 0 ]; then return 0; fi
+  for item in "$tokens" "$cost" "$rt" "$rc"; do
+    [[ "$item" =~ ^(0|[1-9][0-9]{0,11})$ ]] || { echo "Presupuesto inválido: usa enteros no negativos" >&2; exit 1; }
+  done
+  case "$period" in project|feature|day|month) ;; *) echo "TEAM_BUDGET_PERIOD inválido" >&2; exit 1 ;; esac
+  if (( (tokens && !rt) || (cost && !rc) )); then
+    echo "Falta reserva por ronda para el presupuesto configurado" >&2; exit 1
+  fi
+  umask 077
+  [ ! -L "$dir" ] && [ ! -L "$dir/rounds.tsv" ] || exit 1
+  mkdir -p "$dir" || exit 1
+  if [ ! -e "$dir/rounds.tsv" ]; then : >"$dir/rounds.tsv" || exit 1; fi
+  today="$(date -u +%Y-%m-%d)"
+  awk -F '\t' -v dir="$dir" -v action="$action" -v feature="$feature" -v today="$today" \
+    -v period="$period" -v tokens="$tokens" -v cost="$cost" -v rt="$rt" -v rc="$rc" '
+    function valid(x) {return x ~ /^(0|[1-9][0-9]*)$/ && length(x)<=12}
+    function error(msg) { print msg > "/dev/stderr"; failed=1; exit 1 }
+    {
+      if (NF!=7 || $1 !~ /^round\.[a-zA-Z0-9]+$/ || seen[$1]++ || !valid($6) || !valid($7))
+        error("Registro de rondas inválido")
+      key=$3
+      if (action!="report" && ((period=="feature" && key!=feature) ||
+        (period=="day" && $2!=today) || (period=="month" && substr($2,1,7)!=substr(today,1,7)))) next
+      path=dir "/" $1 "/usage.tsv"
+      if ((getline line < path) > 0) {
+        if (split(line,a,"\t")!=3 || !valid(a[1]) || !valid(a[2]) || !valid(a[3]) || (getline more < path)!=0)
+          error("Consumo inválido en " path)
+        input+=a[1]; output+=a[2]; paid+=a[3]; actual++
+        used[key]+=a[1]+a[2]; billed[key]+=a[3]
+      } else {
+        if (action!="report" && ((tokens && !$6) || (cost && !$7))) error("Consumo pendiente sin reserva en " $1)
+        reserved+=$6; held+=$7; pending++; missing[key]++
+      }
+      close(path); rounds[key]++
+    }
+    END {
+      if (failed) exit 1
+      if (action=="report") {
+        for (k in rounds) printf "%s: %d rondas, %.0f tokens y %.0f micro-USD registrados, %d pendientes\n", k, rounds[k], used[k], billed[k], missing[k]
+        printf "Medido (%d rondas): %.0f tokens de entrada, %.0f de salida, %.0f micro-USD. Pendientes: %d (reserva %.0f tokens y %.0f micro-USD)\n",actual,input,output,paid,pending,reserved,held
+      } else {
+        if (tokens && input+output+reserved+rt>tokens) error("Presupuesto de tokens insuficiente para otra ronda")
+        if (cost && paid+held+rc>cost) error("Presupuesto de coste insuficiente para otra ronda")
+      }
+    }' "$dir/rounds.tsv" || exit 1
+  if [ "$action" = reserve ]; then
+    id="$(mktemp -d "$dir/round.XXXXXXXX")" || exit 1
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${id##*/}" "$today" "$feature" "$role" "$agent" "$rt" "$rc" >>"$dir/rounds.tsv" || exit 1
+    printf '%s/usage.tsv\n' "$id"
+  fi
+)

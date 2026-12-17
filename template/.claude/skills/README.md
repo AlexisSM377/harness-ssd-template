@@ -22,16 +22,17 @@
 Las skills que instale `harness-stack-skills` se añaden a esta tabla con su
 origen, revisión y licencia, como las importadas de arriba.
 
-### Ver lo que cuestan y compartirlas con otros agentes
+### Estimar el contexto y compartir las skills
 
-- `bash scripts/skills-lock audit` lista cada skill que ven los agentes: si es
-  del proyecto o personal, para qué cliente, si se carga sola o a mano y
-  cuántos tokens ocupa. Avisa si una skill personal choca con la del proyecto.
-  Solo lee: nunca toca tu carpeta personal.
-- `bash scripts/skills-lock sync-clients` copia estas skills a
-  `.agents/skills/`, donde las buscan Codex, Gemini CLI y Antigravity. La
-  fuente sigue siendo esta carpeta. `./init.sh` avisa si las copias se quedan
-  atrás.
+- `bash scripts/skills-lock audit` estima el contexto por cliente a partir
+  del tamaño de las guías. Distingue la carga inicial de la activación manual
+  y avisa de conflictos con guías personales. La estimación es orientativa.
+  Para registrar consumo facturado, consulta la [guía del equipo](../../docs/team-operations.md).
+- `bash scripts/skills-lock sync-clients` copia las guías de esta carpeta a
+  `.agents/skills/`. Si una copia gestionada tiene cambios locales, conserva
+  la copia y avisa del conflicto. Compara ambas versiones, incorpora los
+  cambios compartidos en `.claude/skills/` y guarda las adaptaciones propias
+  fuera de las carpetas generadas antes de volver a sincronizar.
 
 ### Memoria opcional con Claude-Mem
 

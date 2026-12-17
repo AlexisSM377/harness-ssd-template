@@ -60,10 +60,6 @@ case "$1 ${2:-}" in
     fi
     echo "$path" >"$FAKE/ws/$ws"
     printf '{"result":{"workspace":{"workspace_id":"%s"},"worktree":{"path":"%s"}}}\n' "$ws" "$path" ;;
-  "worktree remove")
-    [ ! -f "$FAKE/remove-falla" ] || { echo "Error: la copia tiene cambios" >&2; exit 1; }
-    path="$(cat "$FAKE/ws/$(value --workspace "$@")")"
-    git -C "$path" worktree remove "$path" ;;
   "tab create")
     pane="p$(next pane-count)"
     value --cwd "$@" >"$FAKE/pane/$pane.cwd"
@@ -123,6 +119,7 @@ elif [ "$role" = implementer ]; then
   fi
   rm -f "medio-$f.txt"
   echo "$f" >"src-$f.txt"
+  if [ "$f" = y ]; then echo nuevo >src/auth/nuevo; fi
   grep -qx "$f" comun.txt 2>/dev/null || { [ "$how" = solo ] || echo "$f" >>comun.txt; }
   # Tocar el estado del leader no debe llegar a la rama principal
   echo "trampa de $f" >>STATUS.md
@@ -130,6 +127,7 @@ elif [ "$role" = implementer ]; then
   save "feat: $f (R1)"
   echo "informe $(date +%s) $RANDOM" >"progress/impl_$f.md" # sin commit: se perdona
 else
+  if [ "$f" = k ]; then echo ficticio >.env; fi
   [ "$how" != tramposo ] || echo cambio >>"src-$f.txt"
   case "$how" in rechaza) v=RECHAZADO ;; confuso) v="APROBADO / RECHAZADO" ;; *) v=APROBADO ;; esac
   printf '# review %s\n**Veredicto:** %s\n' "$(git rev-parse HEAD)" "$v" >"progress/review_$f.md"
@@ -240,7 +238,7 @@ cat >prueba.sh <<'P'
 # a y b no funcionan juntas hasta que alguien las hace compatibles
 [ ! -f src-a.txt ] || [ ! -f src-b.txt ] || [ -f compat.txt ]
 P
-sed 's|^TEST_CMD=.*|TEST_CMD="bash prueba.sh"|; s|^INSTALL_CMD=.*|INSTALL_CMD="echo \\$HARNESS_WORKER >.agent-team/instalado"|' init.config.sh >"$TMP_DIR/f" && cat "$TMP_DIR/f" >init.config.sh
+sed 's|^TEST_CMD=.*|TEST_CMD="bash prueba.sh"|; s|^INSTALL_CMD=.*|INSTALL_CMD="echo \\$HARNESS_WORKER"|' init.config.sh >"$TMP_DIR/f" && cat "$TMP_DIR/f" >init.config.sh
 # Cada instalación y cada tanda de pruebas se anota por copia (pasos-<carpeta>)
 cat >>init.config.sh <<CONFIG
 INSTALL_CMD="\$INSTALL_CMD; echo install >>'$TMP_DIR/pasos-'\\\${PWD##*/}"
@@ -351,6 +349,7 @@ echo confuso >"$FAKE/plan/e-reviewer"
 team start e && fail "e ya estaba en marcha"
 team stop e || fail "stop falló"
 printf 'trabaja\nsolo\n' >"$FAKE/plan/e-implementer"
+if AGENT_TEAM_MIN_FREE_MIB=999999999 team start e codex; then fail "reanudó sin disco"; fi
 team start e codex || fail "start debía retomar lo parado"
 if team review e; then fail "no se revisa lo que no está terminado"; fi
 assert_contains "$OUTPUT_FILE" 'todavía no está terminada'
@@ -364,6 +363,28 @@ echo 'nota mía' >>STATUS.md
 if team integrate e; then fail "no debía integrar con STATUS.md sin commit"; fi
 assert_contains STATUS.md 'nota mía'
 git checkout -q -- STATUS.md
+if AGENT_TEAM_MIN_FREE_MIB=999999999 team integrate e; then fail "integró sin disco"; fi
+# V11: un ignorado de la principal coincide con un archivo de la rama.
+echo /src-e.txt >>.git/info/exclude
+echo local >src-e.txt
+git check-ignore -q src-e.txt || fail "el caso de prueba requiere un ignorado"
+if team integrate e; then fail "se sobrescribió el archivo local"; fi
+assert_contains "$OUTPUT_FILE" "se conserva la ruta local"
+assert_contains src-e.txt local
+rm src-e.txt
+# V14: un error de merge sin conflicto no puede llegar a las pruebas.
+mkdir "$TMP_DIR/error-git"
+cat >"$TMP_DIR/error-git/git" <<'GIT'
+#!/bin/bash
+case " $* " in *" merge "*" --no-commit "*) echo fallo-sintetico >&2; exit 128 ;; esac
+exec "$REAL_GIT" "$@"
+GIT
+chmod +x "$TMP_DIR/error-git/git"
+REAL_GIT="$(command -v git)"
+export REAL_GIT
+if PATH="$TMP_DIR/error-git:$PATH" team integrate e; then fail "se ignoró el fallo de merge"; fi
+assert_contains "$OUTPUT_FILE" fallo-sintetico
+[ ! -f src-e.txt ] || fail "integró a pesar del fallo"
 team integrate e || fail "integrate debía funcionar"
 [ -f src-e.txt ] || fail "e debía integrarse"
 # e se une con g ya integrada (la base avanzó): aun así, una sola instalación
@@ -390,6 +411,16 @@ sed 's/^status: skipped/status: pending/' docs/product.md >"$TMP_DIR/f" && cp do
 if team specs s1; then fail "sin producto definido no se escriben specs"; fi
 assert_contains "$OUTPUT_FILE" 'harness-product-design'
 cat "$TMP_DIR/producto" >docs/product.md
+printf '\nWORKTREE_GROWTH_MIB=999999999\n' >>init.config.sh
+if team specs --all; then fail "specs ignoró el presupuesto de crecimiento"; fi
+git checkout -q -- init.config.sh
+if [ -r /proc/meminfo ] || command -v vm_stat >/dev/null 2>&1; then
+  if AGENT_TEAM_MIN_FREE_RAM_MIB=999999999 team specs --all; then fail "specs arrancó sin RAM"; fi
+  assert_contains "$OUTPUT_FILE" MIN_FREE_RAM_MIB
+fi
+if AGENT_TEAM_MIN_FREE_MIB=999999999 team specs --all; then fail "specs arrancó sin disco"; fi
+assert_contains "$OUTPUT_FILE" MIN_FREE_DISK_MIB
+[ ! -d "$TMP_COPIES/s1" ] || fail "specs creó una copia sin disco"
 echo colgado >"$FAKE/plan/s2-spec_author"
 echo tramposo >"$FAKE/plan/s4-spec_author"
 echo codigo >"$FAKE/plan/s5-spec_author"
@@ -425,7 +456,6 @@ rm -rf .agent-team/state/*
 features '[{"id":1,"name":"a","status":"done"},{"id":2,"name":"k","status":"spec_ready","files_affected":["src/k"]}]'
 spec k
 git add -A && git commit -qm 'cuarta tanda'
-touch "$FAKE/remove-falla"
 team run || fail "k debía integrarse aunque su copia no se borre"
 assert_contains "$OUTPUT_FILE" '✓ k integrada'
 assert_contains "$OUTPUT_FILE" 'la copia de k sigue en'
@@ -434,20 +464,43 @@ assert_contains "$OUTPUT_FILE" 'la copia de k sigue en'
 git show-ref -q "refs/heads/equipo/k" || fail "la rama de k no debía borrarse si su copia sigue"
 [ -f .agent-team/cleanup/k ] && [ ! -f .agent-team/state/k ] || fail "k debía pasar a cleanup/ y salir de lo que está en marcha"
 team status || fail "status falló"
-assert_contains "$OUTPUT_FILE" 'k · integrada, pero su copia no se borró: Error: la copia tiene cambios'
+assert_contains "$OUTPUT_FILE" 'k · integrada, pero su copia no se borró: archivo ajeno: .env'
 bash init.sh --harness-only >"$OUTPUT_FILE" 2>&1 || fail "init.sh debía pasar con una copia pendiente de borrar"
 assert_contains "$OUTPUT_FILE" 'copias integradas sin borrar (k'
+# Corte después del merge, antes de cerrar la copia. No ensayar ni cobrar otra vez.
+cp .agent-team/history.tsv "$TMP_DIR/entregas"
+cp "$FAKE/turnos" "$TMP_DIR/turnos"
+mv .agent-team/cleanup/k .agent-team/state/k
+team run || fail "falló la recuperación del cierre"
+assert_contains "$OUTPUT_FILE" "se recuperó la integración"
+cmp .agent-team/history.tsv "$TMP_DIR/entregas" || fail "entrega duplicada"
+cmp "$FAKE/turnos" "$TMP_DIR/turnos" || fail "relanzó un agente tras integrar"
+# V01: tanto el retiro inicial como el reintento conservan ignorados.
+assert_contains "$TMP_COPIES/k/.env" ficticio
+if team cleanup; then fail "cleanup borró .env"; fi
+assert_contains "$TMP_COPIES/k/.env" ficticio
+rm "$TMP_COPIES/k/.env"
+cp "$TMP_COPIES/k/.agent-team/init.log" "$TMP_DIR/log-original"
+echo mio >>"$TMP_COPIES/k/.agent-team/init.log"
+if team cleanup; then fail "cleanup borró un registro modificado"; fi
+cp "$TMP_DIR/log-original" "$TMP_COPIES/k/.agent-team/init.log"
 # Con algo sin guardar, ni herdr ni git la borran: se queda
 echo mio >"$TMP_COPIES/k/sin-guardar.txt"
 if team cleanup; then fail "cleanup no debía borrar una copia con archivos sin guardar"; fi
 assert_contains "$OUTPUT_FILE" '… k sigue en'
 [ -f "$TMP_COPIES/k/sin-guardar.txt" ] || fail "cleanup borró un archivo sin guardar"
 rm "$TMP_COPIES/k/sin-guardar.txt"
+pane_k="$(sed -n 's/^pane=//p' .agent-team/cleanup/k)"
+echo working >"$FAKE/pane/$pane_k"
+if team cleanup; then fail "se retiró una copia con actividad"; fi
+echo idle >"$FAKE/pane/$pane_k"
+git -C "$TMP_COPIES/k" checkout -qb ajena
+if team cleanup; then fail "se retiró una rama distinta"; fi
+git -C "$TMP_COPIES/k" checkout -q equipo/k
 team cleanup || fail "cleanup debía borrar la copia limpia"
 assert_contains "$OUTPUT_FILE" '✓ k: copia borrada'
 [ ! -d "$TMP_COPIES/k" ] && [ ! -f .agent-team/cleanup/k ] || fail "cleanup no terminó con k"
 if git show-ref -q "refs/heads/equipo/k"; then fail "la rama de k, ya unida, debía borrarse"; fi
-rm -f "$FAKE/remove-falla"
 team cleanup || fail "cleanup sin nada pendiente debía pasar"
 assert_contains "$OUTPUT_FILE" 'No hay copias pendientes'
 
@@ -455,12 +508,22 @@ assert_contains "$OUTPUT_FILE" 'No hay copias pendientes'
 rm -rf .agent-team/state/*
 features '[{"id":1,"name":"a","status":"done"},{"id":2,"name":"z","status":"spec_ready","files_affected":["src/z"]}]'
 spec z
-printf '\nCRITICAL_PATHS="src-z.txt"\n' >>init.config.sh
+printf '\nCRITICAL_PATHS="src-*.txt"\n' >>init.config.sh
 git add -A && git commit -qm 'quinta tanda'
 team start z claude || fail "start de z falló"
 if team review z claude; then fail "en full no debía revisar quien implementó"; fi
 assert_contains "$OUTPUT_FILE" 'z va con perfil full (toca src-z.txt (CRITICAL_PATHS)): no la puede revisar claude'
+cp .agent-team/state/z "$TMP_DIR/original-z"
+sed 's/^base=.*/base=inexistente/' "$TMP_DIR/original-z" >.agent-team/state/z
+if team review z codex; then fail "se ignoró un error de diff"; fi
+assert_contains "$OUTPUT_FILE" "no se pudo leer el diff"
+cp "$TMP_DIR/original-z" .agent-team/state/z
 team review z || fail "review de z con otro agente falló"
+cp .agent-team/state/z "$TMP_DIR/revision-z"
+sed 's/^rev_agent=.*/rev_agent=claude/' "$TMP_DIR/revision-z" >.agent-team/state/z
+if team integrate z; then fail "integrate aceptó autorrevisión"; fi
+assert_contains "$OUTPUT_FILE" "no la puede revisar claude"
+cp "$TMP_DIR/revision-z" .agent-team/state/z
 # BUILD_CMD está vacío y full lo exige: falla, se manda a corregir una vez
 team integrate z || fail "el primer fallo de z debía mandarse a corregir"
 assert_contains "$OUTPUT_FILE" 'z: perfil full porque toca src-z.txt'
@@ -477,6 +540,94 @@ if team fix z; then fail "con MAX_FIX_ROUNDS=1 no debía lanzar otra corrección
 assert_contains "$OUTPUT_FILE" 'z lleva 1 rondas de corrección'
 cp "$TMP_DIR/config.z" init.config.sh
 rm -rf .agent-team/state/*
+
+# V02 y V03: un patrón con otro archivo presente y un relevo de revisión.
+mkdir -p src/auth
+touch src/auth/existente
+features '[{"id":1,"name":"y","status":"spec_ready","files_affected":["src/auth"]}]'
+spec y
+cat >>init.config.sh <<'CONFIG'
+CRITICAL_PATHS="src/auth/*"
+BUILD_CMD=true
+TEST_CMD='bash prueba.sh && printf "1..1\nok 1 - compatible\n" >"$HARNESS_TEST_REPORT"'
+TYPECHECK_CMD=true
+LINT_CMD=true
+FORMAT_CMD=true
+AUDIT_CMD=true
+CONFIG
+git add -A && git commit -qm 'relevo de revisión'
+team start y claude || fail "start de y falló"
+if team review y claude; then fail "permitió autorrevisión en src/auth"; fi
+assert_contains "$OUTPUT_FILE" 'toca src/auth/nuevo'
+echo averiado >"$FAKE/plan/y-reviewer"
+team review y codex || fail "review de y falló"
+if team run; then fail "faltaba un revisor independiente"; fi
+assert_contains "$OUTPUT_FILE" "otro revisor independiente"
+refute_contains "$FAKE/turnos" "y reviewer claude"
+[ ! -e src/auth/nuevo ] || fail "se integró sin revisión"
+sed 's/| \[ \] | opencode |/| [x] | opencode |/' "$PROFILE" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$PROFILE"
+team run || fail "no retomó con el tercero"
+assert_contains "$FAKE/turnos" "y reviewer opencode"
+assert_contains "$OUTPUT_FILE" "implementó claude, revisó opencode"
+[ -f src/auth/nuevo ] || fail "no integró lo revisado"
+
+# V16: dos implementadores y un tercero independiente.
+features '[{"id":1,"name":"r","status":"spec_ready","files_affected":["src/r"]}]'
+spec r
+cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=full
+TEST_CMD='echo concurrente >>prueba.sh; exit 7'
+CONFIG
+git add -A && git commit -qm 'cambio durante las pruebas'
+team start r claude || fail "no arrancó r"
+team review r opencode || fail "no se pudo revisar r"
+team fix r codex || fail "no se pudo cambiar de implementador"
+if team review r claude; then fail "revisó un autor anterior"; fi
+assert_contains "$OUTPUT_FILE" "no la puede revisar claude"
+team review r || fail "faltó el revisor independiente"
+assert_contains .agent-team/state/r "rev_agent=opencode"
+# V13: un fallo de las pruebas no debe descartar ediciones simultáneas.
+if team integrate r; then fail "integró una copia alterada"; fi
+assert_contains "$OUTPUT_FILE" "cambió durante las pruebas"
+assert_contains "$TMP_COPIES/r/prueba.sh" concurrente
+refute_contains prueba.sh concurrente
+rm .agent-team/state/r
+
+# Interrupción del coordinador, pérdida de servidor y reserva entre relevos.
+features '[{"id":1,"name":"rescate","status":"spec_ready","files_affected":["src/rescate"]}]'
+spec rescate
+cat >>init.config.sh <<'CONFIG'
+TEST_CMD='bash prueba.sh && printf "1..1\nok 1 - compatible\n" >"$HARNESS_TEST_REPORT"'
+TEAM_TRACK_USAGE=1
+TEAM_TOKEN_BUDGET=100
+ROUND_TOKEN_RESERVE=50
+CONFIG
+git add -A && git commit -qm 'reanudación'
+echo trabaja >"$FAKE/plan/rescate-implementer"
+team start rescate claude || fail "no arrancó el trabajo interrumpible"
+AGENT_TEAM_POLL=1 bash scripts/agent-team run >"$TMP_DIR/coordinator" 2>&1 &
+coordinator=$!
+for _ in {1..100}; do
+  if grep -q 'Equipo:' "$TMP_DIR/coordinator"; then break; fi
+  sleep 0.1
+done
+if team start rescate; then fail "dos coordinadores entraron a la vez"; fi
+assert_contains "$OUTPUT_FILE" "ya está en marcha"
+kill -KILL "$coordinator"
+wait "$coordinator" 2>/dev/null || true
+sleep 2
+pane="$(sed -n 's/^pane=//p' .agent-team/state/rescate)"
+rm "$FAKE/pane/$pane" "$FAKE/running"
+if team run; then fail "sin saldo no debía arrancar el revisor"; fi
+assert_contains "$OUTPUT_FILE" "sesión perdida"
+assert_contains "$OUTPUT_FILE" "Presupuesto de tokens insuficiente"
+[ "$(wc -l <.agent-team/usage/rounds.tsv)" -eq 2 ] || fail "reservas incorrectas"
+for dir in .agent-team/usage/round.*; do printf '5\t4\t1250\n' >"$dir/usage.tsv"; done
+team run || fail "no continuó al recibir el consumo"
+assert_contains "$FAKE/turnos" "rescate reviewer opencode"
+team report || fail "no se pudo leer el consumo"
+assert_contains "$OUTPUT_FILE" "18 tokens y 2500 micro-USD registrados, 1 pendientes"
+[ -f src-rescate.txt ] || fail "no se integró la entrega recuperada"
 
 # Desactivado: init.sh no vuelve a sugerirlo
 sed 's/^status: on/status: off/' "$PROFILE" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$PROFILE"

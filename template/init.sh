@@ -21,6 +21,7 @@ PROFILE_FROM_ENV="${HARNESS_PROFILE:-}"
 
 # shellcheck source=./init.config.sh
 source ./init.config.sh
+source ./scripts/worker-runtime
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -36,6 +37,9 @@ fail() { echo -e "${RED}❌ $1${NC}"; exit 1; }
 # exigido hace fallar init.sh. Los saltados se resumen al final: un verde sin
 # tests no acredita pruebas.
 REQUIRED_CHECKS="${REQUIRED_CHECKS:-}"
+REQUIRED_CHECKS="${REQUIRED_CHECKS//[[:space:]]/ }"
+EXTERNAL_INPUT_CHECKS="${EXTERNAL_INPUT_CHECKS:-}"
+EXTERNAL_INPUT_CHECKS="${EXTERNAL_INPUT_CHECKS//[[:space:]]/ }"
 SKIPPED_CHECKS=""
 
 # Perfil (HARNESS_PROFILE en init.config.sh): lite, standard o full. Cada uno
@@ -68,6 +72,12 @@ for check in $REQUIRED_CHECKS; do
     *) fail "REQUIRED_CHECKS en init.config.sh: '${check}' no existe (usa install build test lint typecheck format audit)" ;;
   esac
 done
+for check in $EXTERNAL_INPUT_CHECKS; do
+  case "$check" in
+    build|test|lint|typecheck) ;;
+    *) fail "EXTERNAL_INPUT_CHECKS en init.config.sh: '$check' no admite recibos" ;;
+  esac
+done
 for check in ${RESULT_CACHE:-}; do
   case "$check" in
     build|test|lint|typecheck) ;;
@@ -78,7 +88,7 @@ done
 # comando va a .harness-logs/<paso>.log y aquí solo se resume: menos texto para
 # el modelo, el mismo resultado. Si falla, muestra las líneas de error y el final.
 # Tapa lo que parece un secreto antes de enseñarlo (el resumen lo lee un
-# modelo). El log completo se queda en local, fuera de git. Sin la opción I de
+# modelo). El registro acotado se queda en local, fuera de git. Sin la opción I de
 # GNU sed, para que funcione igual en macOS.
 redact() {
   sed -E \
@@ -92,26 +102,31 @@ redact() {
 # código (lo versionado, lo cambiado y lo nuevo sin ignorar), el mismo comando
 # y el mismo perfil, no se repite. Nunca en CI, ni con perfil full, ni con
 # HARNESS_FRESH=1 (lo pone agent-team al integrar y al revisor), ni fuera de git.
-receipt_key() { # paso comando
-  local sum="sha256sum"
-  command -v sha256sum >/dev/null 2>&1 || sum="shasum -a 256"
+receipt_key() ( # paso comando
+  set -o pipefail
+  local file hash
   {
-    printf '%s\n%s\n%s\n' "$1" "$2" "${EFFECTIVE_PROFILE:-}"
-    git rev-parse 'HEAD^{tree}' 2>/dev/null || true
-    git diff HEAD --binary 2>/dev/null || true
-    # shellcheck disable=SC2086 # $sum es "sha256sum" o "shasum -a 256"
-    git ls-files -o --exclude-standard -z 2>/dev/null | LC_ALL=C sort -z | xargs -0 $sum 2>/dev/null || true
-  } | $sum | cut -d' ' -f1
-}
+    printf 'v3:%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" "${TEST_REPORT_FORMAT:-tap}"
+    git rev-parse --verify 'HEAD^{tree}' || exit 1
+    git diff --no-ext-diff --no-textconv HEAD --binary -- || exit 1
+    git ls-files -o --exclude-standard -z |
+      while IFS= read -r -d '' file; do
+        [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+        hash="$(git hash-object --no-filters -- "$file")" || exit 1
+        printf '%s\0%s\0' "$file" "$hash"
+      done || exit 1
+  } | git hash-object --stdin
+)
 
 run_step() { # paso comando
-  local key="" receipt=".harness-logs/recibos/$1"
+  local key="" tmp receipt=".harness-logs/recibos/$1"
   case " ${RESULT_CACHE:-} " in
     *" $1 "*)
-      if [ -z "${CI:-}" ] && [ "${HARNESS_FRESH:-0}" != 1 ] && [ "${EFFECTIVE_PROFILE:-}" != full ] &&
+      if [[ " $EXTERNAL_INPUT_CHECKS " != *" $1 "* ]] && [ -z "${CI:-}" ] &&
+        [ "${HARNESS_FRESH:-0}" != 1 ] && [ "${EFFECTIVE_PROFILE:-}" != full ] &&
         git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        key="$(receipt_key "$1" "$2")"
-        if [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$key" ]; then
+        key="$(receipt_key "$1" "$2" 2>/dev/null)" || key=""
+        if [ -n "$key" ] && [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$key" ]; then
           echo "  $1: el mismo código, comando y perfil ya pasaron (recibo ${receipt}); no se repite. HARNESS_FRESH=1 lo repite"
           return 0
         fi
@@ -120,33 +135,69 @@ run_step() { # paso comando
   esac
   # Sin "||": dentro de él bash ignoraría set -e y un fallo a mitad del
   # comando no pararía. Si falla, init.sh termina aquí, como antes
-  run_step_now "$1" "$2"
-  if [ -n "$key" ]; then
+  rm -f "$receipt"
+  if [ "$1" = test ] && [[ " $REQUIRED_CHECKS " = *" test "* ]]; then
+    run_required_tests "$2"
+  else
+    run_step_now "$1" "$2"
+  fi
+  local after
+  if [ -n "$key" ] && after="$(receipt_key "$1" "$2" 2>/dev/null)" && [ "$after" = "$key" ]; then
     mkdir -p .harness-logs/recibos
     [ -f .harness-logs/.gitignore ] || printf '*\n' >.harness-logs/.gitignore
-    printf '%s\n' "$key" >"$receipt"
+    tmp="$(mktemp "$receipt.XXXXXX")"
+    printf '%s\n' "$key" >"$tmp"
+    mv -f "$tmp" "$receipt"
   fi
 }
 
+# Un archivo nuevo por ejecución. Se comprueba el detalle de los casos.
+run_required_tests() (
+  local report count
+  report="$(mktemp -d "${TMPDIR:-/tmp}/harness-tests.XXXXXX")"
+  trap 'rm -rf "$report"' EXIT
+  export HARNESS_TEST_REPORT="$report/results"
+  (run_step_now test "$1")
+  count="$(bash scripts/validate-test-report "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT")" ||
+    fail "Faltan pruebas acreditadas. Revisa HARNESS_TEST_REPORT y TEST_REPORT_FORMAT en docs/verification.md"
+  echo "  Pruebas acreditadas: $count"
+)
+
+record_worker_log() {
+  [ -n "${HARNESS_OUTPUT_MANIFEST:-}" ] || return 0
+  local hash
+  hash="$(git hash-object --no-filters -- "$1")"
+  printf '%s\t%s\n' "$hash" "$1" >>"$HARNESS_OUTPUT_MANIFEST"
+}
+
 run_step_now() { # paso comando
-  local log status
+  local log status codes
   if [ "${HARNESS_COMPACT:-0}" != 1 ]; then
-    eval "$2" 2>&1
+    (worker_limits || exit 1; eval "$2") 2>&1
     return
   fi
   mkdir -p .harness-logs
-  [ -f .harness-logs/.gitignore ] || printf '*\n' >.harness-logs/.gitignore
+  if [ ! -f .harness-logs/.gitignore ]; then
+    printf '*\n' >.harness-logs/.gitignore
+    record_worker_log .harness-logs/.gitignore
+  fi
   log=".harness-logs/$1.log"
   set +e
-  (set -e; eval "$2") >"$log" 2>&1 </dev/null
-  status=$?
+  (set -e; worker_limits; eval "$2") </dev/null 2>&1 | bounded_log "$log"
+  codes=("${PIPESTATUS[@]}")
+  status="${codes[0]}"
   set -e
+  [ "${codes[1]}" = 0 ] || fail "No se pudo guardar $log"
+  if [ "$(wc -c <"$log")" -ge "$((${LOG_MAX_KIB:-4096} * 1024))" ]; then
+    warn "$log alcanzó el límite. Solo se conserva el final"
+  fi
+  record_worker_log "$log"
   if [ "$status" -ne 0 ]; then
     echo "  $1 falló (exit ${status}, $(wc -l <"$log" | tr -d ' ') líneas). Líneas con error:"
     grep -n -m 8 -iE 'error|fail|assert|✗|❌' "$log" | cut -c1-240 | redact | sed 's/^/    /' || true
     echo "  Final de la salida:"
     tail -n 15 "$log" | cut -c1-240 | redact | sed 's/^/    /'
-    echo "  Salida completa: ${log}"
+    echo "  Registro local: ${log}"
     return "$status"
   fi
   echo "  ($(wc -l <"$log" | tr -d ' ') líneas de salida en ${log})"
@@ -672,8 +723,29 @@ echo ""
 echo "→ Ejecutando tests..."
 if [ -n "$TEST_CMD" ]; then
   step_start=$SECONDS
-  run_step test "$TEST_CMD"
-  ok "Tests pasados ($((SECONDS - step_start)) s)"
+  test_command="$TEST_CMD"
+  partial=false
+  if [ "${HARNESS_DEVELOPMENT:-0}" = 1 ] && [ -n "${IMPACT_TEST_CMD:-}" ] &&
+     [ -z "${CI:-}${HARNESS_WORKER:-}" ] && [ "${HARNESS_FRESH:-0}" != 1 ] &&
+     [ "$EFFECTIVE_PROFILE" != full ]; then
+    if selected="$(CRITICAL_PATHS="${CRITICAL_PATHS:-}" TEST_IMPACT_BASE="${TEST_IMPACT_BASE:-HEAD}" bash scripts/test-impact)" &&
+       [ -n "$selected" ]; then
+      IMPACT_FILES=()
+      while IFS= read -r test_path; do IMPACT_FILES+=("$test_path"); done < <(printf '%s\n' "$selected" | LC_ALL=C sort -u)
+      partial=true
+      HARNESS_FRESH=1
+      test_command="$IMPACT_TEST_CMD"' "${IMPACT_FILES[@]}"'
+      warn "Prueba parcial de desarrollo: ${#IMPACT_FILES[@]} archivos. El cierre requiere la suite completa."
+    else
+      echo "Impacto incierto: se ejecuta la suite completa"
+    fi
+  fi
+  run_step test "$test_command"
+  if [[ " $REQUIRED_CHECKS " = *" test "* ]]; then
+    ok "Tests pasados ($((SECONDS - step_start)) s)"
+  else
+    ok "TEST_CMD terminó correctamente (sin verificar número de casos)"
+  fi
 else
   skip_check test "TEST_CMD vacío en init.config.sh — se salta tests"
 fi
@@ -690,8 +762,12 @@ fi
 if [ -n "${FORMAT_CMD:-}" ]; then
   echo ""
   echo "→ Formato..."
-  eval "$FORMAT_CMD" 2>&1 ||
-    fail "Hay código sin formato. Ejecuta: bash scripts/format (skill harness-code-format)"
+  if [ "${HARNESS_COMPACT:-0}" = 1 ]; then
+    run_step format "$FORMAT_CMD"
+  else
+    (worker_limits || exit 1; eval "$FORMAT_CMD") 2>&1 ||
+      fail "Hay código sin formato. Ejecuta: bash scripts/format (skill harness-code-format)"
+  fi
   ok "Código con formato"
 else
   skip_check format "FORMAT_CMD vacío en init.config.sh — se salta la comprobación de formato (el hook sí formatea lo que edita el agente)"
@@ -712,8 +788,12 @@ if [ -n "${AUDIT_CMD:-}" ]; then
   # init.config.sh se carga sin exportar: el auditor es otro proceso
   [ -z "${AUDIT_LEVEL:-}" ] || export AUDIT_LEVEL
   [ -z "${AUDIT_EXCLUDE:-}" ] || export AUDIT_EXCLUDE
-  (eval "$AUDIT_CMD") 2>&1 ||
-    fail "Vulnerabilidades en dependencias sin aceptar. Usa la skill security-vuln-patch para triarlas y parchearlas"
+  if [ "${HARNESS_COMPACT:-0}" = 1 ]; then
+    run_step audit "$AUDIT_CMD"
+  else
+    (worker_limits || exit 1; eval "$AUDIT_CMD") 2>&1 ||
+      fail "Vulnerabilidades en dependencias sin aceptar. Usa la skill security-vuln-patch para triarlas y parchearlas"
+  fi
   ok "Auditoría sin nada que bloquee (si faltó alguna herramienta o carpeta, lo dice arriba)"
 else
   skip_check audit "AUDIT_CMD vacío en init.config.sh — se salta auditoría de dependencias"
@@ -725,7 +805,11 @@ echo "════════════════════════�
 
 PENDING_COUNT=$("${FEATURE_QUERY[@]}" count pending)
 
-echo -e "${GREEN}✅ Todo verde. Listo para trabajar.${NC}"
+if [ "${partial:-false}" = true ]; then
+  warn "Resultado parcial. Ejecuta la suite completa para cerrar."
+else
+  echo -e "${GREEN}✅ Todo verde. Listo para trabajar.${NC}"
+fi
 [ -z "$EFFECTIVE_PROFILE" ] || echo "  Perfil ${EFFECTIVE_PROFILE}: exige ${REQUIRED_CHECKS}"
 if [ -n "$SKIPPED_CHECKS" ]; then
   warn "Verde sin: ${SKIPPED_CHECKS}. Lo que no se ejecutó no está verificado (REQUIRED_CHECKS en init.config.sh lo hace obligatorio)"

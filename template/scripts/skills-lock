@@ -241,46 +241,93 @@ cmd_list() {
 CLIENT_DIR="$ROOT/.agents/skills"
 CLIENT_LIST="$CLIENT_DIR/.harness-copias"
 
+# El registro antiguo solo contenía nombres. Una copia sin huella solo
+# puede adoptarse si aún coincide con la fuente.
+client_hash() {
+  local extra
+  extra="$(find "$1" \( ! -type d ! -type f -o -name .DS_Store -o -name $'*\n*' \) -print)" || return 1
+  [ -z "$extra" ] || die "contenido no verificable en $1. Se conserva la carpeta"
+  dir_hash "$1"
+}
+
+save_client() {
+  local name="$1" hash="${2:-}" tmp
+  tmp="$(mktemp "$CLIENT_LIST.XXXXXX")"
+  awk -F '\t' -v n="$name" '$1 != n' "$CLIENT_LIST" >"$tmp"
+  [ -z "$hash" ] || printf '%s\t%s\n' "$name" "$hash" >>"$tmp"
+  mv "$tmp" "$CLIENT_LIST"
+}
+
 cmd_sync_clients() {
-  local check=false dir name stale=0 copied=0 removed=0
+  local check=false dir name dest previous actual source_hash tmp stale=0 copied=0 removed=0
   [ "${1:-}" != "--check" ] || check=true
   [ -d "$SKILLS_DIR" ] || return 0
+  for dir in "$ROOT/.agents" "$CLIENT_DIR" "$CLIENT_LIST"; do
+    [ ! -L "$dir" ] || die "se conserva el enlace $dir"
+  done
   if [ "$check" = false ]; then mkdir -p "$CLIENT_DIR"; touch "$CLIENT_LIST"; fi
   for dir in "$SKILLS_DIR"/*/; do
     [ -f "${dir}SKILL.md" ] || continue
     name="$(basename "$dir")"
-    if [ -d "$CLIENT_DIR/$name" ] && ! grep -qx "$name" "$CLIENT_LIST" 2>/dev/null; then
-      printf 'aviso: .agents/skills/%s no la copió el harness: no se toca. Si sobra, bórrala tú\n' "$name"
-      continue
+    valid_name "$name"
+    dest="$CLIENT_DIR/$name"
+    [ ! -L "$dest" ] || die "se conserva el enlace $dest"
+    source_hash="$(client_hash "$dir")"
+    if [ -e "$dest" ]; then
+      if [ ! -f "$CLIENT_LIST" ] || ! awk -F '\t' -v n="$name" '$1 == n { found=1 } END {exit !found}' "$CLIENT_LIST"; then
+        printf 'aviso: .agents/skills/%s no la copió el harness: no se toca. Si sobra, bórrala tú\n' "$name"
+        continue
+      fi
+      [ -d "$dest" ] || die "se conserva el archivo $dest"
+      actual="$(client_hash "$dest")"
+      previous="$(awk -F '\t' -v n="$name" '$1 == n {print $2}' "$CLIENT_LIST")"
+      if [ "$actual" = "$source_hash" ]; then
+        if [ "$check" = false ] && [ "$previous" != "$actual" ]; then save_client "$name" "$actual"; fi
+        continue
+      fi
+      if [ "$actual" != "$previous" ]; then
+        printf 'Conflicto en %s: cambios locales o falta la huella anterior. Se conserva la copia.\n' "$dest"
+        stale=$((stale + 1)); continue
+      fi
     fi
-    if [ -d "$CLIENT_DIR/$name" ] && [ "$(dir_hash "$CLIENT_DIR/$name")" = "$(dir_hash "$dir")" ]; then continue; fi
     if [ "$check" = true ]; then
       printf '✗ .agents/skills/%s no está al día con .claude/skills/%s\n' "$name" "$name"; stale=$((stale + 1)); continue
     fi
-    rm -rf "${CLIENT_DIR:?}/$name"
-    mkdir -p "$CLIENT_DIR/$name"
-    (cd "$dir" && tar cf - .) | (cd "$CLIENT_DIR/$name" && tar xf -)
-    grep -qx "$name" "$CLIENT_LIST" || printf '%s\n' "$name" >>"$CLIENT_LIST"
+    tmp="$(mktemp -d "$CLIENT_DIR/.sync.XXXXXX")"
+    (cd "$dir" && tar cf - .) | (cd "$tmp" && tar xf -)
+    [ "$(client_hash "$tmp")" = "$source_hash" ] || die "copia incompleta en $tmp"
+    if [ -d "$dest" ]; then
+      [ "$(client_hash "$dest")" = "$previous" ] || die "cambió $dest durante la sincronización"
+      rm -rf "$dest"
+    fi
+    mv "$tmp" "$dest"
+    save_client "$name" "$source_hash"
     copied=$((copied + 1))
   done
-  # Copias de skills que ya no están en el proyecto
   if [ -f "$CLIENT_LIST" ]; then
-    while IFS= read -r name; do
-      [ -n "$name" ] && [ ! -f "$SKILLS_DIR/$name/SKILL.md" ] || continue
+    while IFS="$TAB" read -r name previous; do
+      [ -n "$name" ] || continue
+      valid_name "$name"
+      [ ! -f "$SKILLS_DIR/$name/SKILL.md" ] || continue
       if [ "$check" = true ]; then
         printf '✗ .agents/skills/%s sobra: ya no está en .claude/skills\n' "$name"; stale=$((stale + 1)); continue
       fi
-      valid_name "$name"
-      rm -rf "${CLIENT_DIR:?}/$name"
-      awk -v n="$name" '$0 != n' "$CLIENT_LIST" >"$CLIENT_LIST.tmp" && mv "$CLIENT_LIST.tmp" "$CLIENT_LIST"
+      dest="$CLIENT_DIR/$name"
+      if [ -e "$dest" ] || [ -L "$dest" ]; then
+        if [ -L "$dest" ] || [ ! -d "$dest" ] || [ -z "$previous" ] || [ "$(client_hash "$dest")" != "$previous" ]; then
+          printf 'Conflicto en %s: se conserva la copia sin fuente.\n' "$dest"
+          stale=$((stale + 1)); continue
+        fi
+        rm -rf "$dest"
+      fi
+      save_client "$name"
       removed=$((removed + 1))
-    done < <(cat "$CLIENT_LIST")
+    done <"$CLIENT_LIST"
   fi
-  if [ "$check" = true ]; then
-    [ "$stale" -eq 0 ] || { printf 'Ponlas al día: bash scripts/skills-lock sync-clients\n'; return 1; }
-    return 0
+  if [ "$check" = false ]; then
+    printf 'Copias para Codex, Gemini y Antigravity en .agents/skills: %s actualizadas, %s borradas\n' "$copied" "$removed"
   fi
-  printf 'Copias para Codex, Gemini y Antigravity en .agents/skills: %s actualizadas, %s borradas\n' "$copied" "$removed"
+  [ "$stale" -eq 0 ] || { printf 'Revisa los conflictos antes de repetir bash scripts/skills-lock sync-clients\n'; return 1; }
 }
 
 # Carpetas donde los clientes buscan skills. Las personales solo se leen:
@@ -308,16 +355,16 @@ skill_rows() {
     for skill in "$dir"/*/SKILL.md; do
       [ -f "$skill" ] || continue
       name="$(basename "$(dirname "$skill")")"
-      meta="$(awk '
+      meta="$(LC_ALL=C awk '
         { sub(/\r$/, "") }
         NR == 1 && $0 == "---" { fm = 1; next }
         fm && $0 == "---" { fm = 0; next }
-        fm && /^description:/ { desc = length($0); indesc = 1; next }
-        fm && indesc && /^[[:space:]]+/ { desc += length($0); next }
+        fm && /^description:/ { desc = length($0) + 1; indesc = 1; next }
+        fm && indesc && /^[[:space:]]+/ { desc += length($0) + 1; next }
         fm { indesc = 0 }
         fm && /^disable-model-invocation:[[:space:]]*true/ { manual = 1 }
         { total += length($0) + 1 }
-        END { printf "%s\t%d\t%d", manual ? "manual" : "auto", desc, total - desc }
+        END { printf "%s\t%d\t%d", manual ? "manual" : "auto", desc, total + (manual ? desc : 0) }
       ' "$skill")"
       shown="$dir"
       [ -z "${HOME:-}" ] || shown="${dir/#"$HOME"/\~}"
@@ -335,10 +382,24 @@ cmd_audit() {
       BEGIN { printf "%-28s %-9s %-17s %-7s %9s %9s\n", "skill", "alcance", "clientes", "carga", "siempre", "al usar" }
       {
         printf "%-28s %-9s %-17s %-7s %8d %8d\n", $1, $2, $3, $4, ($4 == "auto" ? $5 / 4 : 0), $6 / 4
-        if ($4 == "auto") always += $5 / 4
+        n=split($3, clients, ",")
+        for (i=1; i<=n; i++) {
+          c=clients[i]; k=c SUBSEP $1
+          # Estimación: personal primero en Claude, proyecto en los demás.
+          priority=(c == "claude" ? $2 == "personal" : $2 == "proyecto") + 1
+          if (priority > rank[k]) {
+            fixed[c] -= size[k]
+            rank[k]=priority
+            size[k]=($4 == "auto" ? $5 : 0)
+            fixed[c] += size[k]
+          }
+        }
       }
       END {
-        printf "\nContexto fijo por sesión (descripciones de las skills automáticas): ≈ %d tokens (estimado: bytes / 4)\n", always
+        print "\nInventario por carpeta. Estimación por cliente y nombre, sin medir sesiones reales."
+        split("claude codex gemini agy opencode", order, " ")
+        for (i=1; i<=5; i++) if (order[i] in fixed)
+          printf "Contexto fijo por sesión (%s): ≈ %d tokens (estimado: bytes / 4)\n", order[i], fixed[order[i]] / 4
         print "\"al usar\": lo que entra al invocarla. Un subagente con la skill precargada lo paga desde el inicio."
       }'
   fi

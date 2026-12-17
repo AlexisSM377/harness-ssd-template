@@ -14,7 +14,12 @@
 /scripts/setup-tools            text eol=lf
 /scripts/skills-lock            text eol=lf
 /scripts/stack-check            text eol=lf
+/scripts/validate-test-report   text eol=lf
 /scripts/validate-feature-gates text eol=lf
+/scripts/team-budget            text eol=lf
+/scripts/test-impact            text eol=lf
+/scripts/team-control           text eol=lf
+/scripts/worker-runtime         text eol=lf
 /.claude/**            text=auto eol=lf
 /.githooks/**          text eol=lf
 /docs/**               text=auto eol=lf

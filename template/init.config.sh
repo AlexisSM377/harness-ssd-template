@@ -18,12 +18,23 @@ REQUIRED_TOOLS=()
 # en MiB (por defecto 2048; 0 lo desactiva). Súbelo si cada copia instala o
 # compila mucho.
 # MIN_FREE_DISK_MIB=10240
+# Margen adicional por plaza del equipo en cada volumen comprobado.
+# WORKTREE_GROWTH_MIB=512
 # Lo mismo con la memoria disponible para lanzar otro agente, en MiB (por
 # defecto 1024; 0 lo desactiva). Además, nunca va más de un agente por núcleo.
 # MIN_FREE_RAM_MIB=4096
 # Rondas de corrección por feature antes de pararla y preguntarte (por
 # defecto 3). Es el tope de gasto: cada ronda es otro agente trabajando.
 # MAX_FIX_ROUNDS=2
+
+# Límite por registro de paso en modo compacto, en KiB.
+# LOG_MAX_KIB=4096
+
+# Trabajos por compilador en copias del equipo (Cargo, CMake y comandos
+# que lean HARNESS_BUILD_JOBS). Límites por proceso, 0 los desactiva.
+# WORKER_JOBS=1
+# WORKER_CPU_SECONDS=0
+# WORKER_VMEM_MIB=0
 
 # Variables de entorno críticas, ej: ("DATABASE_URL" "JWT_SECRET")
 REQUIRED_ENV_VARS=()
@@ -33,13 +44,18 @@ REQUIRED_ENV_VARS=()
 #   REQUIRED_TOOLS=("node" "pnpm")
 #   INSTALL_CMD="pnpm install"
 #   BUILD_CMD="pnpm run build"
-#   TEST_CMD="pnpm test -- --passWithNoTests"
+#   TEST_REPORT_FORMAT="jest"
+#   TEST_CMD='pnpm exec jest --ci --json --outputFile="$HARNESS_TEST_REPORT"'
 #   LINT_CMD="pnpm run lint"
 #   TYPECHECK_CMD="pnpm exec tsc --noEmit"
 #   FORMAT_CMD="bash scripts/format --check"
 #   AUDIT_CMD="bash scripts/audit-deps"   # usa red; ver scripts/audit-deps --help
 INSTALL_CMD=""
 BUILD_CMD=""
+# Si test es obligatorio, el adaptador TEST_CMD debe propagar los fallos
+# y escribir un informe nuevo en "$HARNESS_TEST_REPORT". Formatos tap
+# (predeterminado) y jest. Ejemplos en docs/verification.md.
+# TEST_REPORT_FORMAT="tap"
 TEST_CMD=""
 LINT_CMD=""
 TYPECHECK_CMD=""
@@ -71,6 +87,8 @@ REQUIRED_CHECKS=""
 # No ven variables de entorno ni archivos ignorados por git (.env).
 # Valores: build test lint typecheck.
 # RESULT_CACHE="lint typecheck test"
+# Excluye pasos con entradas externas, incluso si figuran en RESULT_CACHE.
+# EXTERNAL_INPUT_CHECKS="test"
 
 # Aprobación firmada (opcional): identidades (correo del firmante) que pueden
 # aprobar specs. Con esto, la línea «Aprobado por humano» solo vale si entró en
@@ -106,3 +124,23 @@ AUDIT_CMD=""
 # lectura que no puedes parchear (patrones separados por espacios). La
 # auditoría dice siempre qué se saltó:
 # AUDIT_EXCLUDE="legacy/*"
+
+# Límites conjuntos opcionales. Requieren Linux, systemd de usuario,
+# cgroup v2 y una sesión de Herdr iniciada por el coordinador.
+# TEAM_CPU_PERCENT=150
+# TEAM_MEMORY_MIB=4096
+# TEAM_TASKS_MAX=256
+
+# Selección solo para el ciclo local de desarrollo. Mapa docs/test-impact.tsv.
+# TEST_IMPACT_BASE=HEAD
+# IMPACT_TEST_CMD='set -o pipefail; node --test --test-reporter=tap >"$HARNESS_TEST_REPORT"'
+
+# Medición opcional. El adaptador de confianza escribe HARNESS_USAGE_FILE.
+# TEAM_TRACK_USAGE=1
+
+# Presupuestos de admisión y reservas por ronda (micro-USD y tokens).
+# TEAM_BUDGET_PERIOD=project
+# TEAM_TOKEN_BUDGET=100000
+# ROUND_TOKEN_RESERVE=10000
+# TEAM_COST_BUDGET_MICRO_USD=5000000
+# ROUND_COST_RESERVE_MICRO_USD=500000

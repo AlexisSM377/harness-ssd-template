@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Controles del coordinador. Se cargan desde agent-team.
+
+# Un grupo por proyecto para el coordinador, su servidor y sus descendientes.
+# Nunca se importa una sesión externa a un grupo limitado.
+team_scope() {
+  local cpu ram tasks unit group dir quota period actual
+  local -a props
+  cpu="$(config_value TEAM_CPU_PERCENT strict)" || die "no se pudo leer TEAM_CPU_PERCENT en init.config.sh"
+  ram="$(config_value TEAM_MEMORY_MIB strict)" || die "no se pudo leer TEAM_MEMORY_MIB en init.config.sh"
+  tasks="$(config_value TEAM_TASKS_MAX strict)" || die "no se pudo leer TEAM_TASKS_MAX en init.config.sh"
+  [ -n "$cpu$ram$tasks" ] || return 0
+  for actual in "$cpu" "$ram" "$tasks"; do
+    [ -z "$actual" ] || [[ "$actual" =~ ^[1-9][0-9]{0,7}$ ]] ||
+      die "las cuotas TEAM_* deben ser enteros positivos"
+  done
+  [ -z "${HERDR_SOCKET_PATH:-}" ] && [ "${HERDR_ENV:-}" != 1 ] ||
+    die "las cuotas de equipo requieren una sesión propia fuera de Herdr"
+  has systemd-run && [ -f /sys/fs/cgroup/cgroup.controllers ] ||
+    die "las cuotas del equipo requieren systemd de usuario y cgroup v2"
+  unit="harness-$(printf '%s' "$ROOT" | git hash-object --stdin).scope"
+  group="$(sed -n 's/^0:://p' /proc/self/cgroup)"
+  if [ "${group##*/}" != "$unit" ] && systemctl --user is-active --quiet "$unit"; then
+    # Reanudar dentro del mismo grupo que el servidor, sin sumar otra cuota.
+    busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+      org.freedesktop.systemd1.Manager AttachProcessesToUnit ssau "$unit" "" 1 "$$" ||
+      die "no se pudo volver al grupo del equipo"
+    group="$(sed -n 's/^0:://p' /proc/self/cgroup)"
+    [ "${group##*/}" = "$unit" ] || die "no se pudo verificar el grupo"
+  fi
+  if [ "${group##*/}" != "$unit" ]; then
+    [ -z "${HARNESS_SCOPE_EXPECTED:-}" ] || die "no se pudo entrar en el grupo del equipo"
+    [ -z "$cpu" ] || props+=(-p "CPUQuota=$cpu%")
+    [ -z "$ram" ] || props+=(-p "MemoryMax=${ram}M")
+    [ -z "$tasks" ] || props+=(-p "TasksMax=$tasks")
+    export HARNESS_SCOPE_EXPECTED="$unit"
+    exec systemd-run --user --quiet --scope -p Delegate=yes --unit="$unit" "${props[@]}" \
+      bash "$ROOT/scripts/agent-team" "$@"
+  fi
+  dir="/sys/fs/cgroup$group"
+  if [ -n "$cpu" ]; then
+    read -r quota period <"$dir/cpu.max" || die "no se pudo medir CPUQuota"
+    [[ "$quota" =~ ^[0-9]+$ ]] && ((quota * 100 <= cpu * period)) || die "CPUQuota no se aplicó"
+  fi
+  [ -z "$ram" ] || [ "$(cat "$dir/memory.max")" = "$((ram * 1048576))" ] || die "MemoryMax no se aplicó"
+  [ -z "$tasks" ] || [ "$(cat "$dir/pids.max")" = "$tasks" ] || die "TasksMax no se aplicó"
+  TEAM_INVOCATION="$(systemctl --user show "$unit" -p InvocationID --value)"
+  [ -n "$TEAM_INVOCATION" ] || die "no se pudo comprobar la identidad del grupo"
+  unset HARNESS_SCOPE_EXPECTED
+}
+
+# flock se libera al morir el proceso. En equipos sin flock el directorio
+# conserva el PID y se recupera solo si el titular ya no está vivo.
+team_lock() {
+  local lock="$WORK/coordinator.lock" owner
+  mkdir -p "$WORK"
+  if has flock; then
+    exec 9>>"$WORK/coordinator.flock"
+    flock -n 9 || { echo 'El equipo ya está en marcha en otra terminal' >&2; exit 3; }
+    return
+  fi
+  if ! mkdir "$lock" 2>/dev/null; then
+    owner="$(cat "$lock/pid" 2>/dev/null || true)"
+    if ! [[ "$owner" =~ ^[1-9][0-9]*$ ]] || kill -0 "$owner" 2>/dev/null; then
+      echo "El equipo ya está en marcha o falta confirmar el titular de $lock" >&2
+      exit 3
+    fi
+    mkdir "$lock/recovery" 2>/dev/null || exit 3
+    [ "$(cat "$lock/pid")" = "$owner" ] || { rmdir "$lock/recovery"; exit 3; }
+    printf '%s\n' "$$" >"$lock/pid"
+    rmdir "$lock/recovery"
+  fi
+  printf '%s\n' "$$" >"$lock/pid"
+  trap 'if [ "$(cat "$WORK/coordinator.lock/pid" 2>/dev/null)" = "$$" ]; then rm -f "$WORK/coordinator.lock/pid"; rmdir "$WORK/coordinator.lock"; fi' EXIT
+}
+
+# Un corte después del merge no debe crear una segunda entrega.
+recover_delivery() {
+  local f="$1" candidate path branch base
+  candidate="$(sget "$f" delivery)"
+  [ -n "$candidate" ] || return 1
+  path="$(sget "$f" path)" branch="$(sget "$f" branch)" base="$(sget "$f" base)"
+  if [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] &&
+     [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$branch" ] &&
+     [ "$(git -C "$path" rev-parse HEAD)" = "$candidate" ] &&
+     git merge-base --is-ancestor "$candidate" HEAD; then
+    event "$f: se recuperó la integración ya confirmada"
+    if ! is_spec "$f"; then record_delivery "$f" "$candidate"; fi
+    drop_copy "$f"
+  else
+    sset "$f" attention "cierre interrumpido antes de confirmar $candidate. Revisa la rama $branch y $path"
+  fi
+}
+
+record_delivery() {
+  local f="$1" candidate="$2" minutes
+  if [ -f "$WORK/history.tsv" ] && awk -F '\t' -v id="$candidate" '$7==id {seen=1} END {exit !seen}' "$WORK/history.tsv"; then return; fi
+  minutes=$((($(date +%s) - $(sget "$f" created)) / 60))
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%d)" "$f" "$(implementers "$f")" \
+    "$(sget "$f" rev_agent)" "$(sget "$f" fixes)" "$minutes" "$candidate" >>"$WORK/history.tsv"
+}

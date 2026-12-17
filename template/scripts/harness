@@ -62,7 +62,7 @@ cmd_status() {
 }
 
 cmd_check() {
-  local fresh=0
+  local fresh="${HARNESS_FRESH:-0}"
   [ "${1:-}" != "--fresh" ] || fresh=1
   HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh
 }
@@ -95,7 +95,7 @@ cmd_watch() {
 }
 
 cmd_hooks() {
-  local current
+  local current hook hooks
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { printf 'harness hooks: aquí no hay repositorio git\n' >&2; exit 1; }
   current="$(git config --get core.hooksPath || true)"
   if [ "${1:-}" = "--off" ]; then
@@ -107,6 +107,16 @@ cmd_hooks() {
   if [ -n "$current" ] && [ "$current" != .githooks ]; then
     printf 'harness hooks: core.hooksPath ya apunta a %s (tus hooks). No se cambia: copia o llama a .githooks/pre-commit y .githooks/pre-push desde los tuyos\n' "$current" >&2
     exit 1
+  fi
+  if [ -z "$current" ]; then
+    hooks="$(git rev-parse --git-path hooks)"
+    for hook in "$hooks"/*; do
+      case "$hook" in *.sample) continue ;; esac
+      if [ -f "$hook" ] && [ -x "$hook" ]; then
+        printf 'Se conserva %s. Para combinar los hooks, llama a .githooks/pre-commit y .githooks/pre-push desde los tuyos.\n' "$hook" >&2
+        return 1
+      fi
+    done
   fi
   git config core.hooksPath .githooks
   printf 'Hooks del harness activos (.githooks): pre-commit (secretos y skills) y pre-push (sin push forzado)\n'

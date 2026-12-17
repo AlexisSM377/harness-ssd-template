@@ -3,7 +3,7 @@
 **Última actualización**: 2026-12-17
 **Versión**: Harness SDD 2.0 — etiqueta `v2.0.0` en `main` (PR #4, CI en verde en Ubuntu y macOS)
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 16 suites en `bash tests/run.sh` (~7,5 min en Linux), ShellCheck 0.12 sin avisos
+**Pruebas**: 18 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
@@ -29,6 +29,9 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 ---
 
 ## Estado actual
+
+- Cambios en `main` posteriores a `v2.0.0` en [la revisión V01–V10](plans/032-auditoria-v01-v10.md). La [segunda revisión V11–V18](plans/033-integracion-y-recursos.md) sustituye el recuento por un informe de casos.
+- [Resiliencia y presupuesto](plans/034-resiliencia-y-presupuesto.md) añade cuotas de equipo, recuperación, reversión de actualizaciones, pruebas de concurrencia, selección por impacto y control de gasto.
 
 - Los 8 componentes originales (specs, Clean Architecture, Obsidian,
   multi-IA, agentes, TDD, trazabilidad, `init.sh`) — estables desde
@@ -172,13 +175,16 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 - Probar la 2.0 en un proyecto real: `--upgrade`, `bash scripts/harness hooks`
   y un ciclo completo con `agent-team`.
 
-**Fuera de alcance hasta nuevo aviso** (decisión del humano, 2026-12-17; quizá en
-otro proyecto):
+- Validar los adaptadores de consumo con datos reales del proveedor.
+  El [presupuesto por ronda](template/docs/team-operations.md) conserva la
+  reserva mientras falte el recibo. Una ronda en curso puede superar su reserva.
+- Repetir en macOS la regresión de los planes 032–034 verificada en Linux.
 
-- runtime en Rust con TUI completa;
-- OmniRoute;
-- presupuesto en tokens reales: los clientes no exponen los tokens a los scripts.
-  El tope que sí existe es `MAX_FIX_ROUNDS`.
+## Alcance
+
+Se mantienen los comandos Bash de la plantilla. Una aplicación CLI/TUI
+independiente correspondería a otro repositorio. OmniRoute queda fuera
+del alcance actual.
 
 ---
 

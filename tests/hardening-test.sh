@@ -163,10 +163,30 @@ rm -rf "$SK/.claude/skills/solo-mia"
 after="$(cd "$FAKE_HOME" && find . -type f -exec cksum {} + | LC_ALL=C sort; ls -l .claude/skills/solo-mia/SKILL.md | cut -c1-10)"
 [ "$before" = "$after" ] || fail "audit cambió el perfil personal"
 
+# V09: la descripción larga no debe descontarse también del cuerpo.
+mkdir "$SK/.claude/skills/breve"
+printf -- '---\ndescription: %0100d\n---\nx\n' 1 >"$SK/.claude/skills/breve/SKILL.md"
+audit_local() { (cd "$SK" && HOME='' bash scripts/skills-lock audit) >"$OUTPUT_FILE" 2>&1; }
+audit_local
+grep -Eq '^breve +proyecto +claude +auto +[0-9]+ +0$' "$OUTPUT_FILE" || fail "coste de cuerpo incorrecto"
+rm -rf "$SK/.claude/skills/breve"
+audit_local
+fixed="$(grep '^Contexto fijo por sesión (claude)' "$OUTPUT_FILE")"
+
 # Copias para Codex, Gemini y Antigravity: al día, sin tocar lo ajeno
 mkdir -p "$SK/.agents/skills/ajena" && printf -- '---\nname: ajena\n---\n' >"$SK/.agents/skills/ajena/SKILL.md"
 (cd "$SK" && bash scripts/skills-lock sync-clients) >"$OUTPUT_FILE" 2>&1 || fail "sync-clients falló"
 assert_contains "$OUTPUT_FILE" 'Copias para Codex, Gemini y Antigravity'
+audit_local
+assert_contains "$OUTPUT_FILE" "$fixed"
+assert_contains "$OUTPUT_FILE" "Contexto fijo por sesión (codex)"
+# V10: ni la actualización ni la desaparición de la fuente deben borrar notas.
+copy="$SK/.agents/skills/harness-cambio-minimo"
+echo nota >"$copy/nota"
+if (cd "$SK" && bash scripts/skills-lock sync-clients) >"$OUTPUT_FILE" 2>&1; then fail "se pisó una edición"; fi
+assert_contains "$OUTPUT_FILE" "Conflicto"
+assert_contains "$copy/nota" nota
+rm "$copy/nota"
 [ -f "$SK/.agents/skills/harness-cambio-minimo/SKILL.md" ] || fail "sync-clients no copió harness-cambio-minimo"
 cmp -s "$SK/.claude/skills/find-skills/SKILL.md" "$SK/.agents/skills/find-skills/SKILL.md" || fail "la copia de find-skills no es igual"
 [ -f "$SK/.agents/skills/ajena/SKILL.md" ] || fail "sync-clients borró una skill que no era suya"
@@ -178,6 +198,10 @@ init_fails "$SK" 'no están al día con .claude/skills' --harness-only
 (cd "$SK" && bash scripts/skills-lock sync-clients) >/dev/null 2>&1
 init_ok "$SK" --harness-only
 rm -rf "$SK/.claude/skills/sin-revisar"
+echo nota >"$SK/.agents/skills/sin-revisar/nota"
+if (cd "$SK" && bash scripts/skills-lock sync-clients) >"$OUTPUT_FILE" 2>&1; then fail "se borró una edición"; fi
+assert_contains "$SK/.agents/skills/sin-revisar/nota" nota
+rm "$SK/.agents/skills/sin-revisar/nota"
 (cd "$SK" && bash scripts/skills-lock sync-clients --check) >"$OUTPUT_FILE" 2>&1 && fail "--check debía fallar con una copia que sobra"
 assert_contains "$OUTPUT_FILE" 'sin-revisar sobra'
 (cd "$SK" && bash scripts/skills-lock sync-clients) >/dev/null 2>&1
@@ -199,6 +223,13 @@ if command -v git >/dev/null 2>&1; then
   g init -q && g add -A && g commit -qm base || fail "no se pudo preparar el repositorio de los hooks"
   (cd "$GH" && bash init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 || true
   assert_contains "$OUTPUT_FILE" 'Hooks de git del harness sin activar'
+  # V08: Git debe seguir consultando el hook original.
+  printf '#!/bin/sh\necho rechazo >&2\nexit 1\n' >"$GH/.git/hooks/pre-commit"
+  chmod +x "$GH/.git/hooks/pre-commit"
+  if (cd "$GH" && bash scripts/harness hooks) >"$OUTPUT_FILE" 2>&1; then fail "se ocultó el hook previo"; fi
+  if g commit --allow-empty -qm prueba >"$OUTPUT_FILE" 2>&1; then fail "el hook no rechazó el commit"; fi
+  assert_contains "$OUTPUT_FILE" rechazo
+  rm "$GH/.git/hooks/pre-commit"
   (cd "$GH" && bash scripts/harness hooks) >"$OUTPUT_FILE" 2>&1 || fail "harness hooks falló"
   [ "$(git -C "$GH" config core.hooksPath)" = .githooks ] || fail "harness hooks no activó .githooks"
   (cd "$GH" && bash init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 || true

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Lee un informe recién generado y devuelve los casos que pasaron.
+set -euo pipefail
+file="$2"
+[ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || exit 1
+case "$1" in
+  tap)
+    # TAP plano, con plan y resultados numerados. Se rechazan subplanes
+    # para no contar suites contenedoras como pruebas individuales.
+    awk '
+      { sub(/\r$/, "") }
+      /^TAP version (13|14)$/ { if (NR != 1) bad=1; next }
+      /^1\.\.[0-9]+$/ { if (++plans>1) bad=1; plan=substr($0,4)+0; if (seen) ended=1; next }
+      /^ok [0-9]+([[:space:]]|$)/ {
+        if (ended || ++seen != $2) bad=1
+        if (tolower($0) !~ /#[[:space:]]*(skip|todo)([[:space:]]|$)/) passed++
+        next
+      }
+      /^# (fail|cancelled) [1-9]/ { bad=1 }
+      /^# pass [0-9]+$/ { summary=$3; has_summary=1 }
+      /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+      /^[[:space:]]+---$/ { yaml=1; next }
+      /^[[:space:]]+\.\.\.$/ { yaml=0; next }
+      yaml && /^[[:space:]]+/ { next }
+      { bad=1 }
+      END {
+        if (bad || yaml || plans!=1 || plan!=seen || !passed || (has_summary && summary!=passed)) exit 1
+        print passed
+      }
+    ' "$file" ;;
+  jest)
+    node - "$file" <<'JS'
+const r = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'))
+if (r.success !== true || r.wasInterrupted !== false || r.numFailedTests !== 0 ||
+    r.numFailedTestSuites !== 0 || !Array.isArray(r.testResults)) process.exit(1)
+let passed = 0
+for (const suite of r.testResults) {
+  if (suite.status === 'failed' || !Array.isArray(suite.assertionResults)) process.exit(1)
+  for (const test of suite.assertionResults) {
+    if (test.status === 'passed' && test.title) passed++
+    else if (!['pending', 'todo', 'skipped', 'disabled'].includes(test.status)) process.exit(1)
+  }
+}
+if (!passed || passed !== r.numPassedTests) process.exit(1)
+console.log(passed)
+JS
+    ;;
+  *) echo "TEST_REPORT_FORMAT debe ser tap o jest" >&2; exit 1 ;;
+esac

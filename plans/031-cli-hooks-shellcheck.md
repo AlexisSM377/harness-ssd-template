@@ -26,10 +26,11 @@ dio permiso para descargar shellcheck.
   - aviso de `init.sh`, `--off`, y que no pisa los hooks propios.
 - `guard-test.sh`: `--no-verify` y `core.hooksPath`.
 
-## Sigue fuera (decisión humana)
+## Alcance y evolución
 
-- Runtime en Rust con TUI completa: reescribir el harness es un proyecto
-  aparte; `harness` y `watch` cubren el uso diario.
-- OmniRoute y presupuesto en tokens reales: los clientes no exponen los tokens
-  a los scripts; el tope que sí se controla es `MAX_FIX_ROUNDS`.
-- Licencia y versiones publicadas.
+Los comandos Bash y `watch` cubren el uso diario. Una aplicación CLI/TUI
+independiente correspondería a otro repositorio. OmniRoute queda fuera del plan.
+El [plan 034](034-resiliencia-y-presupuesto.md) añadió presupuestos por ronda
+y recibos de consumo a los límites de rondas de esta versión.
+
+La licencia MIT está en `LICENSE`. La publicación de `v2.0.0` consta en `STATUS.md`.

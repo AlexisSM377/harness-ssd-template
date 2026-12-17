@@ -45,6 +45,11 @@ set -euo pipefail
 
 ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}"
 cd "$ROOT"
+source ./scripts/worker-runtime
+source ./scripts/team-control
+source ./scripts/team-budget
+TEAM_INVOCATION=""
+SESSION_RESTARTED=0
 
 HERDR="${HERDR_BIN:-herdr}"
 WORK="$ROOT/.agent-team"
@@ -258,12 +263,27 @@ ensure_session() {
       printf 'session=%s\n' "$SESSION" >"$WORK/herdr"
     fi
   fi
-  if hd workspace list >/dev/null 2>&1; then return 0; fi
+  if hd workspace list >/dev/null 2>&1; then
+    if [ -n "$TEAM_INVOCATION" ] && [ "$(cat "$WORK/scope-id" 2>/dev/null || true)" != "$TEAM_INVOCATION" ]; then
+      die "Herdr ya está activo fuera de este arranque. Cierra esa sesión antes de aplicar cuotas"
+    fi
+    return 0
+  fi
+  SESSION_RESTARTED=1
+  if [ -n "$TEAM_INVOCATION" ]; then printf '%s\n' "$TEAM_INVOCATION" >"$WORK/scope-id"; else rm -f "$WORK/scope-id"; fi
   if [ -z "$SESSION" ]; then
     rm -f "$WORK/herdr"
     die "la sesión de herdr donde trabajaba el equipo ya no responde. Repite la orden para usar otra"
   fi
-  (unset HERDR_SOCKET_PATH HERDR_ENV && nohup "$HERDR" --session "$SESSION" server >"$WORK/herdr.log" 2>&1 </dev/null &)
+  # Servidor de larga duración: conserva el inicio y drena el resto.
+  local limit
+  limit="$(config_value LOG_MAX_KIB)"
+  limit="${limit:-4096}"
+  [[ "$limit" =~ ^[1-9][0-9]{0,5}$ ]] || die "LOG_MAX_KIB inválido"
+  (exec 9>&-
+   unset HERDR_SOCKET_PATH HERDR_ENV
+   nohup "$HERDR" --session "$SESSION" server 2>&1 </dev/null |
+     { head -c "$((limit * 1024))" >"$WORK/herdr.log"; cat >/dev/null; } &)
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     if hd workspace list >/dev/null 2>&1; then return 0; fi
     [ "$i" = 20 ] || sleep 0.5
@@ -316,11 +336,11 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
         integracion)
           printf '   **Ya está aprobada, pero choca con lo que otros integraron.** Haz\n   `git merge %s`, resuelve los conflictos conservando lo que hacen las dos partes\n   y anótalo en tu informe. En %s quédate\n   con la versión de `%s`.\n' "$base" "$(coordination_list)" "$base" ;;
         pruebas)
-          printf '   **Ya está aprobada, pero unida a `%s` no pasa `./init.sh`** (resumen en\n   `.agent-team/init.log`; salida completa de cada paso en `.harness-logs/`). Haz `git merge %s`, corrige la causa y anótalo en tu informe.\n' "$base" "$base" ;;
+          printf '   **Ya está aprobada, pero unida a `%s` no pasa `./init.sh`** (resumen en\n   `.agent-team/init.log`; final de cada paso en `.harness-logs/`). Haz `git merge %s`, corrige la causa y anótalo en tu informe.\n' "$base" "$base" ;;
         relevo)
           printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
       esac
-      printf '3. Al terminar: `HARNESS_COMPACT=1 ./init.sh` en verde (resume la salida; la completa queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
+      printf '3. Al terminar: `HARNESS_COMPACT=1 ./init.sh` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
       printf '   `progress/impl_%s.md` escrito. Haz commit de todo, también del informe y la\n' "$f"
       printf '   trazabilidad: lo que no esté en un commit no cuenta como terminado.\n\n'
     elif [ "$role" = spec_author ]; then
@@ -360,10 +380,16 @@ coordination_list() {
 launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
   path="$(sget "$f" path)"
-  # El revisor comprueba por su cuenta: sin los recibos de quien implementó
-  [ "$role" != reviewer ] || rm -rf "$path/.harness-logs/recibos"
+  require_capacity "$path"
+  if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
+  local usage
+  usage="$(team_budget reserve "$f" "$role" "$kind" 2>&1)" || die "$usage"
+  # El revisor ignora recibos sin eliminar carpetas de la copia.
+  local fresh="${HARNESS_FRESH:-0}"
+  [ "$role" != reviewer ] || fresh=1
   ensure_workspace "$f"
   write_brief "$f" "$role" "$why"
+  record_output "$f" .agent-team/encargo.md
   agent_args "$kind" "$role" "Lee .agent-team/encargo.md y haz lo que dice."
   round=$(($(sget "$f" round) + 1))
   # Nombre único en herdr: proyecto, feature y ronda
@@ -371,7 +397,7 @@ launch() { # feature rol agente motivo
 
   tab="$(sget "$f" tab)"
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
-    --env "HARNESS_WORKER=$(sget "$f" slot)" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_USAGE_FILE=$usage" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
   pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
   [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
   [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
@@ -386,7 +412,17 @@ launch() { # feature rol agente motivo
   sset "$f" quiet ""
   sset "$f" notified ""
   sset "$f" attention ""
-  if [ "$role" = reviewer ]; then sset "$f" rev_agent "$kind"; else sset "$f" impl_agent "$kind"; fi
+  if [ "$role" = reviewer ]; then
+    sset "$f" rev_agent "$kind"
+  else
+    local authors
+    authors="$(implementers "$f")"
+    case " $authors " in
+      *" $kind "*) ;;
+      *) sset "$f" implementers "${authors:+$authors }$kind" ;;
+    esac
+    sset "$f" impl_agent "$kind"
+  fi
 
   for try in 1 2 3 4 5; do
     # Con el encargo puesto, el agente se pone a trabajar y herdr puede no verlo
@@ -436,7 +472,7 @@ worker_state() {
   fi
   status="$(hd agent get "$(sget "$f" pane)" 2>/dev/null | json_get result.agent.agent_status || true)"
   case "$status" in
-    working) sset "$f" quiet ""; return 0 ;;
+    working) [ "$command_name" = status ] || sset "$f" quiet ""; return 0 ;;
     blocked)
       screen="$(hd agent read "$(sget "$f" pane)" --source visible 2>/dev/null | tr -d '│┃║|' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true)"
       error="$(grep -m 1 '^Error: ' <<<"$screen" | cut -c1-200 || true)"
@@ -456,18 +492,21 @@ worker_state() {
   fi
 
   # Lo único que se perdona sin commit es el propio informe
-  dirty="$(git -C "$path" status --porcelain --untracked-files=all | sed 's/^...//')"
-  if [ "$dirty" = "$report" ]; then
+  dirty="$(git -C "$path" status --porcelain --untracked-files=all | sed 's/^...//')" ||
+    { STATE=problema REASON="no se pudo verificar el estado de la copia"; return 0; }
+  if [ "$dirty" = "$report" ] && [ "$command_name" != status ]; then
     git -C "$path" add -- "$report" &&
       git -C "$path" commit -qm "docs(equipo): informe de $f" >/dev/null 2>&1 && dirty=""
   fi
   if [ -z "$dirty" ] && [ -n "$(git -C "$path" log --format=%h "$start..HEAD" -- "$report")" ]; then
     if [ "$(sget "$f" role)" = implementer ]; then STATE=terminado; return 0; fi
-    others="$(git -C "$path" diff --name-only "$start" HEAD | grep -vxF "$report" || true)"
+    others="$(git -C "$path" diff --no-renames --name-only "$start" HEAD | awk -v report="$report" '$0 != report')" ||
+      { STATE=problema REASON="no se pudo verificar el diff de revisión"; return 0; }
     if is_spec "$f"; then
       # Desde el principio de la rama: quizá la empezó otro agente
-      others="$(git -C "$path" diff --name-only "$(sget "$f" base)...HEAD" | grep -vxF "$report" |
-        awk -v dir="specs/$f/" 'index($0, dir) != 1' || true)"
+      others="$(git -C "$path" diff --no-renames --name-only "$(sget "$f" base)...HEAD" |
+        awk -v report="$report" -v dir="specs/$f/" '$0 != report && index($0, dir) != 1')" ||
+        { STATE=problema REASON="no se pudo verificar el diff de la spec"; return 0; }
       if [ -n "$others" ]; then
         STATE=problema REASON="al escribir la spec cambió archivos que no son suyos: $(printf '%s' "$others" | tr '\n' ' ')"
       elif [ ! -f "$path/specs/$f/requirements.md" ] || [ ! -f "$path/specs/$f/traceability.md" ]; then
@@ -492,9 +531,21 @@ worker_state() {
     return 0
   fi
 
+  if [ -z "$status" ]; then
+    if [ "$SESSION_RESTARTED" = 1 ] && [ -z "$dirty" ] &&
+       [ "$(head_of "$f")" = "$start" ] &&
+       [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
+       [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ]; then
+      STATE=parado REASON="sesión perdida sin cambios, se reanuda desde el último commit"
+    else
+      STATE=problema REASON="no se puede confirmar la actividad. Se conservan los cambios en $path"
+    fi
+    return 0
+  fi
+
   # No trabaja y no ha terminado: puede ser una pausa, o que se quedó sin cuota
   now="$(date +%s)" quiet="$(sget "$f" quiet)"
-  if [ -z "$quiet" ]; then sset "$f" quiet "$now"; return 0; fi
+  if [ -z "$quiet" ]; then [ "$command_name" = status ] || sset "$f" quiet "$now"; return 0; fi
   if [ $((now - quiet)) -ge "$QUIET" ]; then
     STATE=parado REASON="$(sget "$f" agent) lleva $((now - quiet)) s parado sin terminar${dirty:+ (sin commit: $(printf '%s' "$dirty" | tr '\n' ' ' | cut -c1-200))}"
   fi
@@ -565,7 +616,7 @@ commit_bookkeeping() { # copia mensaje
 
 # Valor de una variable de init.config.sh (vacío si no está)
 config_value() { # VARIABLE
-  (cd "$ROOT" && eval "$1=''" && . ./init.config.sh >/dev/null 2>&1 && eval "printf '%s' \"\${$1:-}\"") || true
+  (cd "$ROOT" && eval "$1=''" && . ./init.config.sh >/dev/null 2>&1 && eval "printf '%s' \"\${$1:-}\"") || [ "${2:-}" != strict ]
 }
 
 # Una línea por paso medido en .agent-team/metrics.tsv (agent-team report)
@@ -586,7 +637,15 @@ run_install() { # feature
   cmd="$(config_value INSTALL_CMD)"
   [ -n "$cmd" ] || return 0
   began="$(date +%s)"
-  (cd "$path" && HARNESS_WORKER="$(sget "$1" slot)" bash -c "$cmd") >"$path/.agent-team/install.log" 2>&1 </dev/null || code=$?
+  local jobs cpu mem limit
+  jobs="$(config_value WORKER_JOBS)"
+  cpu="$(config_value WORKER_CPU_SECONDS)"
+  mem="$(config_value WORKER_VMEM_MIB)"
+  limit="$(config_value LOG_MAX_KIB)"
+  (cd "$path" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
+    WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits && bash -c "$cmd") </dev/null 2>&1 |
+    LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/install.log" || code=$?
+  record_output "$1" .agent-team/install.log
   metric "$1" install "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/install.log")"
   return "$code"
 }
@@ -595,16 +654,21 @@ run_install() { # feature
 # toca alguna ruta de CRITICAL_PATHS (init.config.sh). Lo deja en
 # FEATURE_PROFILE, con el motivo en PROFILE_REASON.
 feature_profile() { # feature
-  local f="$1" profile critical file pattern
+  local f="$1" profile critical file pattern diff
+  local -a patterns
   profile="$(config_value HARNESS_PROFILE)" critical="$(config_value CRITICAL_PATHS)" PROFILE_REASON=""
   if [ -n "$critical" ] && [ "$profile" != full ]; then
-    while IFS= read -r file; do
-      [ -n "$file" ] || continue
-      for pattern in $critical; do
+    read -r -a patterns <<<"$critical"
+    diff="$WORK/paths-$f"
+    git -C "$(sget "$f" path)" diff --no-renames --name-only -z "$(sget "$f" base)...HEAD" >"$diff" ||
+      die "no se pudo leer el diff de $f para comprobar CRITICAL_PATHS"
+    while IFS= read -r -d '' file; do
+      for pattern in "${patterns[@]}"; do
         # shellcheck disable=SC2254 # el patrón es un glob a propósito
         case "$file" in $pattern) PROFILE_REASON="toca $file (CRITICAL_PATHS)"; profile=full; break 2 ;; esac
       done
-    done < <(git -C "$(sget "$f" path)" diff --name-only "$(sget "$f" base)...HEAD" 2>/dev/null || true)
+    done <"$diff"
+    rm -f "$diff"
   fi
   FEATURE_PROFILE="$profile"
 }
@@ -627,22 +691,41 @@ free_ram_mib() {
 # ¿Hay sitio (disco y memoria) para otra copia con su agente? Si no, deja el
 # motivo en DISK_REASON
 disk_room() {
-  local min free
+  local min free growth slots
   min="${AGENT_TEAM_MIN_FREE_RAM_MIB:-$(config_value MIN_FREE_RAM_MIB)}"
   case "$min" in ''|*[!0-9]*) min=1024 ;; esac
   free="$(free_ram_mib)"
-  if [ "$min" -gt 0 ] && [ -n "$free" ] && [ "$free" -lt "$min" ]; then
+  if [ "$min" -gt 0 ] && [ -z "$free" ]; then
+    DISK_REASON="no se pudo medir la memoria disponible (MIN_FREE_RAM_MIB)"
+    return 1
+  fi
+  if [ "$min" -gt 0 ] && [ "$free" -lt "$min" ]; then
     DISK_REASON="sin memoria: quedan $free MiB disponibles y el mínimo es $min MiB (MIN_FREE_RAM_MIB). Espera a que termine otro agente o cierra programas"
     return 1
   fi
   min="${AGENT_TEAM_MIN_FREE_MIB:-$(config_value MIN_FREE_DISK_MIB)}"
   case "$min" in ''|*[!0-9]*) min=2048 ;; esac
+  growth="$(config_value WORKTREE_GROWTH_MIB)"
+  case "$growth" in
+    ''|0) ;;
+    *[!0-9]*) DISK_REASON="WORKTREE_GROWTH_MIB debe ser un entero en MiB"; return 1 ;;
+    *)
+      # Presupuesto conservador para todas las plazas en cada volumen.
+      slots="$(max_parallel)"
+      min=$((min + slots * 10#$growth))
+      ;;
+  esac
   [ "$min" -gt 0 ] || return 0
-  free="$(free_disk_mib "$ROOT")"
-  [ -n "$free" ] || return 0
+  free="$(free_disk_mib "${1:-$ROOT}")"
+  [ -n "$free" ] || { DISK_REASON="no se pudo medir el espacio libre"; return 1; }
   [ "$free" -lt "$min" ] || return 0
   DISK_REASON="sin espacio: quedan $free MiB libres y el mínimo es $min MiB (MIN_FREE_DISK_MIB). Libera espacio o revisa bash scripts/agent-team cleanup"
   return 1
+}
+
+require_capacity() {
+  disk_room "$ROOT" || die "$DISK_REASON"
+  if [ -n "${1:-}" ]; then disk_room "$1" || die "$DISK_REASON"; fi
 }
 
 free_slot() {
@@ -661,6 +744,10 @@ check_start_args() { # feature agente
 # Copia nueva (worktree) en su propia rama, con su estado anotado
 make_copy() { # feature rol
   local f="$1" others base branch out path
+  [ ! -e "$WORK/cleanup/$f" ] || die "queda una copia pendiente de $f"
+  require_capacity
+  local reason
+  reason="$(team_budget check "$f" 2>&1)" || die "$reason"
   others="$(git status --porcelain --untracked-files=no | sed 's/^...//' | tr '\n' ' ')"
   [ -z "$others" ] || event "aviso: los agentes no verán estos cambios sin commit: $others"
   base="$(git symbolic-ref -q --short HEAD)" || die "la copia principal no está en ninguna rama"
@@ -679,24 +766,80 @@ make_copy() { # feature rol
     printf 'role=%s\nround=0\nfixes=0\ncreated=%s\n' "$2" "$(date +%s)"
   } >"$WORK/state.start"
   mv "$WORK/state.start" "$WORK/state/$f"
+  sset "$f" gitdir "$(git -C "$path" rev-parse --absolute-git-dir)"
+  : >"$WORK/outputs-$f"
+  rm -f "$WORK/closed-$f"
+  # Los agentes también pueden ejecutar init.sh antes de la integración.
+  if mkdir "$path/.harness-logs" 2>/dev/null; then
+    printf '*\n' >"$path/.harness-logs/.gitignore"
+    record_output "$f" .harness-logs/.gitignore
+  fi
 }
 
-# Cierra el espacio de herdr y borra la copia y la rama, ya integradas. Si no
-# se puede, no se pierde la pista: queda en .agent-team/cleanup/ con su motivo
-# (agent-team status y cleanup), con la copia y la rama intactas.
-drop_copy() { # feature
-  local f="$1" why
-  if hd worktree remove --workspace "$(sget "$f" workspace)" >"$WORK/remove.log" 2>&1; then
-    git branch -q -d "$(sget "$f" branch)" 2>/dev/null || true
-    rm -f "$WORK/state/$f"
-    return 0
+# Solo se descartan salidas cerradas y registradas por el coordinador.
+record_output() {
+  local hash
+  hash="$(git hash-object --no-filters -- "$(sget "$1" path)/$2")" || return 1
+  printf '%s\t%s\n' "$hash" "$2" >>"$WORK/outputs-$1"
+}
+
+# Se usa la misma ruta al terminar y al reintentar. Git retira únicamente
+# la ruta verificada, nunca un workspace identificado solo por su número.
+retire_copy() {
+  local f="$1" path branch base pane status file hash expected gitdir
+  path="$(cget "$f" path)" branch="$(cget "$f" branch)" base="$(cget "$f" base)"
+  gitdir="$(cget "$f" gitdir)"
+  [ -n "$path" ] && [ "$branch" = "equipo/$f" ] && [ -f "$path/.git" ] && [ ! -L "$path" ] &&
+    [ -n "$gitdir" ] && [ "$gitdir" = "$(git -C "$path" rev-parse --absolute-git-dir)" ] &&
+    [ "$(git -C "$path" symbolic-ref HEAD)" = "refs/heads/$branch" ] &&
+    [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] &&
+    git -c core.quotePath=false worktree list --porcelain | grep -Fx "worktree $path" >/dev/null &&
+    git merge-base --is-ancestor "refs/heads/$branch" HEAD ||
+    { echo "no se pudo confirmar la copia, su rama o la integración"; return 1; }
+
+  pane="$(cget "$f" pane)"
+  if [ ! -f "$WORK/closed-$f" ]; then
+    status="$(hd agent get "$pane" | json_get result.agent.agent_status)" || { echo "no se pudo comprobar la actividad del agente"; return 1; }
+    [ "$status" = idle ] || { echo "agente activo o estado desconocido ($status)"; return 1; }
+    hd workspace close "$(cget "$f" workspace)" || { echo "no se pudo cerrar el espacio del agente"; return 1; }
+    touch "$WORK/closed-$f" || return 1
+  elif status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" && [ "$status" != idle ]; then
+    echo "el agente volvió a estar activo o en estado desconocido ($status)"
+    return 1
   fi
-  why="$(grep . "$WORK/remove.log" | tail -n 2 | tr '\n' ' ' | cut -c1-200)"
-  sset "$f" cleanup_reason "${why:-herdr no la borró}"
+  git -C "$path" ls-files -v >"$WORK/others-$f" || return 1
+  ! LC_ALL=C grep -Eq '^[a-zS]' "$WORK/others-$f" ||
+    { echo "hay archivos con cambios ocultos al índice"; return 1; }
+  git -C "$path" diff --quiet HEAD -- && git -C "$path" diff --cached --quiet HEAD -- ||
+    { echo "hay cambios sin guardar"; return 1; }
+  # Sin --exclude-standard se incluyen también .env y demás ignorados.
+  git -C "$path" ls-files --others -z >"$WORK/others-$f" 2>"$WORK/scan-$f" || { cat "$WORK/scan-$f"; return 1; }
+  if [ -s "$WORK/scan-$f" ]; then cat "$WORK/scan-$f"; return 1; fi
+  rm -f "$WORK/scan-$f"
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      .agent-team/encargo.md|.agent-team/init.log|.agent-team/install.log|.harness-logs/.gitignore|.harness-logs/install.log|.harness-logs/build.log|.harness-logs/test.log|.harness-logs/lint.log|.harness-logs/typecheck.log|.harness-logs/format.log|.harness-logs/audit.log) ;;
+      *) printf 'archivo ajeno: %q\n' "$file"; return 1 ;;
+    esac
+    [ -f "$path/$file" ] && [ ! -L "$path/$file" ] || { echo "salida no verificable: $file"; return 1; }
+    hash="$(git hash-object --no-filters -- "$path/$file")" || return 1
+    expected="$(awk -F '\t' -v p="$file" '$2 == p { h=$1 } END {print h}' "$WORK/outputs-$f")" || return 1
+    [ "$hash" = "$expected" ] || { echo "salida sin registrar o modificada: $file"; return 1; }
+  done <"$WORK/others-$f"
+  git worktree remove "$path" || return 1
+  git branch -q -d "$branch" || echo "se conserva la rama $branch"
+  rm -f "$WORK/cleanup/$f" "$WORK/outputs-$f" "$WORK/others-$f" "$WORK/closed-$f"
+}
+
+drop_copy() {
+  local f="$1" why
   sset "$f" cleanup_since "$(date +%s)"
   mkdir -p "$WORK/cleanup"
-  mv "$WORK/state/$f" "$WORK/cleanup/$f"
-  event "aviso: la copia de $f sigue en $(cget "$f" path) (${why:-herdr no la borró}). Revísala y después: bash scripts/agent-team cleanup"
+  mv "$WORK/state/$f" "$WORK/cleanup/$f" || die "no se pudo registrar la copia de $f"
+  if retire_copy "$f" >"$WORK/remove.log" 2>&1; then return 0; fi
+  why="$(tail -n 2 "$WORK/remove.log" | tr '\n' ' ' | cut -c1-200)"
+  printf 'cleanup_reason=%s\n' "${why:-no se pudo confirmar el retiro}" >>"$WORK/cleanup/$f"
+  event "aviso: la copia de $f sigue en $(cget "$f" path) ($why). Revísala y después: bash scripts/agent-team cleanup"
 }
 
 cget() { sed -n "s/^$2=//p" "$WORK/cleanup/$1" 2>/dev/null || true; }
@@ -710,25 +853,16 @@ pending_cleanup() {
 # Reintenta borrar las copias pendientes. Nunca fuerza: si git o herdr se
 # niegan (archivos sin guardar, rama sin integrar), la copia se queda.
 cmd_cleanup() {
-  local f path branch left=0
+  local f left=0
   if [ -z "$(pending_cleanup)" ]; then say "No hay copias pendientes de borrar."; return 0; fi
   load_session
   for f in $(pending_cleanup); do
-    path="$(cget "$f" path)" branch="$(cget "$f" branch)"
-    if [ -d "$path" ] &&
-      ! hd worktree remove --workspace "$(cget "$f" workspace)" >"$WORK/remove.log" 2>&1 &&
-      ! git worktree remove "$path" >>"$WORK/remove.log" 2>&1; then
-      left=$((left + 1))
-      say "… $f sigue en $path: $(grep . "$WORK/remove.log" | tail -n 1 | cut -c1-200)"
-      continue
-    fi
-    git worktree prune 2>/dev/null || true
-    if [ -n "$branch" ] && git show-ref -q --verify "refs/heads/$branch" && ! git branch -q -d "$branch" 2>/dev/null; then
-      say "✓ $f: copia borrada; la rama $branch se queda porque no está unida a la tuya"
-    else
+    if retire_copy "$f" >"$WORK/remove.log" 2>&1; then
       say "✓ $f: copia borrada"
+    else
+      left=$((left + 1))
+      say "… $f sigue en $(cget "$f" path): $(tail -n 1 "$WORK/remove.log" | cut -c1-200)"
     fi
-    rm -f "$WORK/cleanup/$f"
   done
   [ "$left" -eq 0 ]
 }
@@ -736,12 +870,14 @@ cmd_cleanup() {
 cmd_start() {
   local f="$1" kind="${2:-}" line path
   check_start_args "$f" "$kind"
+  require_capacity
   ensure_session
 
   # Parada con stop, o a medio preparar: sigue donde estaba
   if [ -f "$WORK/state/$f" ]; then
     if [ -n "$(sget "$f" start)" ] && [ -z "$(sget "$f" stopped)" ]; then die "$f ya está en marcha ($(sget "$f" agent))"; fi
     if [ -n "$(sget "$f" start)" ]; then
+      require_capacity "$(sget "$f" path)"
       sset "$f" stopped ""
       if [ "$(sget "$f" role)" = reviewer ]; then cmd_review "$f" "$kind"; return 0; fi
       launch "$f" "$(sget "$f" role)" "${kind:-$(pick_agent)}" relevo
@@ -763,6 +899,7 @@ cmd_start() {
 
   path="$(sget "$f" path)"
   mkdir -p "$path/.agent-team"
+  require_capacity "$path"
   run_install "$f" || die "falló INSTALL_CMD en la copia de $f. Detalle: $path/.agent-team/install.log"
   # En su copia hay una sola feature en marcha: se cumple C2 en todas
   query "$path" set-status "$f" in_progress || die "no se pudo marcar $f en su copia"
@@ -789,15 +926,41 @@ start_spec() { # feature
   launch "$1" spec_author "$(pick_agent)" nueva
 }
 
+# Git puede sobrescribir ignorados aun con --no-overwrite-ignore y --no-ff.
+# Se comprueban las altas y sus directorios antes de escribir en cada copia.
+guard_merge() {
+  local dir="$1" tip="$2" list file parent
+  if git -C "$dir" rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    die "ya hay una integración pendiente en $dir"
+  fi
+  list="$(mktemp "$WORK/incoming.XXXXXX")" || die "no se pudo preparar la comprobación de rutas"
+  git -C "$dir" diff --no-renames --diff-filter=A --name-only -z HEAD "$tip" >"$list" ||
+    die "no se pudo comprobar el diff de entrada en $dir"
+  while IFS= read -r -d '' file; do
+    parent="$file"
+    while :; do
+      if [ -L "$dir/$parent" ] || { [ -e "$dir/$parent" ] && { [ "$parent" = "$file" ] || [ ! -d "$dir/$parent" ]; }; }; then
+        rm -f "$list"
+        die "se conserva la ruta local $parent en $dir. Resuelve la colisión antes de integrar"
+      fi
+      case "$parent" in */*) parent="${parent%/*}" ;; *) break ;; esac
+    done
+  done <"$list"
+  rm -f "$list"
+}
+
 # Solo son documentos en su propia carpeta: se une tal cual y espera al humano
 integrate_spec() { # feature
-  local f="$1"
+  local f="$1" tip
+  require_capacity "$(sget "$f" path)"
   worker_state "$f"
   [ "$STATE" = terminado ] || die "la spec de $f no está terminada (está: $STATE${REASON:+, $REASON})"
   [ "$(git symbolic-ref -q --short HEAD)" = "$(sget "$f" base)" ] ||
     die "la copia principal no está en la rama $(sget "$f" base), de donde salió $f"
-  if ! git merge -q --no-ff -m "docs(spec): $f, escrita por $(sget "$f" impl_agent), espera aprobación" "$(sget "$f" branch)" >"$WORK/merge.log" 2>&1; then
-    git merge --abort 2>/dev/null || true
+  tip="$(head_of "$f")" || die "no se pudo identificar la spec de $f"
+  guard_merge "$ROOT" "$tip"
+  sset "$f" delivery "$tip"
+  if ! git merge -q --no-overwrite-ignore --no-ff -m "docs(spec): $f, escrita por $(sget "$f" impl_agent), espera aprobación" "$tip" >"$WORK/merge.log" 2>&1; then
     die "no se pudo unir la spec de $f, seguramente por archivos tuyos sin commit en specs/$f: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
   fi
   event "$f: spec lista en specs/$f/"
@@ -843,6 +1006,26 @@ next_up() {
   done
 }
 
+# Las rondas anteriores también cuentan, incluso si un agente fue relevado.
+implementers() {
+  local authors last
+  authors="$(sget "$1" implementers)" last="$(sget "$1" impl_agent)"
+  case " $authors " in *" $last "*) ;; *) authors="${authors:+$authors }$last" ;; esac
+  printf '%s\n' "$authors"
+}
+
+check_reviewer() {
+  local f="$1" kind="$2" author
+  author="$(sget "$f" impl_agent)"
+  [ -n "$author" ] && grep -Fxq -- "$kind" <<<"$(team_agents)" || die "$f necesita un revisor del equipo aprobado"
+  feature_profile "$f"
+  if [[ " $(implementers "$f") " = *" $kind "* ]]; then
+    [ "$FEATURE_PROFILE" != full ] ||
+      die "$f va con perfil full${PROFILE_REASON:+ ($PROFILE_REASON)}: no la puede revisar $kind, que la implementó. Añade otro agente al equipo o revísala tú"
+    event "aviso: $f la revisa $kind, el mismo que la implementó (en otra sesión)"
+  fi
+}
+
 cmd_review() {
   local f="$1" kind="${2:-}"
   require_active "$f"
@@ -852,13 +1035,9 @@ cmd_review() {
     worker_state "$f"
     [ "$STATE" = terminado ] || die "$f todavía no está terminada (está: $STATE${REASON:+, $REASON})"
   fi
-  [ -n "$kind" ] || kind="$(pick_agent "$(sget "$f" impl_agent)")"
-  if [ "$kind" = "$(sget "$f" impl_agent)" ]; then
-    # En full la revisión es independiente: otro agente, o un humano
-    feature_profile "$f"
-    [ "$FEATURE_PROFILE" != full ] ||
-      die "$f va con perfil full${PROFILE_REASON:+ ($PROFILE_REASON)}: no la puede revisar $kind, que la implementó. Añade otro agente al equipo o revísala tú"
-    event "aviso: $f la revisa $kind, el mismo que la implementó (en otra sesión): no hay otro agente en el equipo"
+  if [ -z "$kind" ]; then
+    kind="$(pick_agent "$(implementers "$f")")"
+    if [ "$kind" = "$(sget "$f" impl_agent)" ]; then kind="$(pick_agent "$kind")"; fi
   fi
   launch "$f" reviewer "$kind" nueva
 }
@@ -872,12 +1051,18 @@ cmd_fix() { # feature agente motivo
   case "$MAX_FIXES" in ''|*[!0-9]*) MAX_FIXES=3 ;; esac
   [ "$fixes" -le "$MAX_FIXES" ] || die "$f lleva $MAX_FIXES rondas de corrección sin cerrarse: decide tú cómo seguir (progress/review_$f.md en $(sget "$f" path))"
   ensure_session
+  require_capacity "$(sget "$f" path)"
+  if [ "$why" = relevo ] && [ "$(sget "$f" role)" = reviewer ]; then
+    kind="${kind:-$(pick_agent "$(sget "$f" agent)" "$(implementers "$f")")}"
+    if [ "$kind" = "$(sget "$f" agent)" ] || [[ " $(implementers "$f") " = *" $kind "* ]]; then
+      die "$f necesita otro revisor independiente para el relevo. Añade otro agente o revísala tú"
+    fi
+    launch "$f" reviewer "$kind" nueva
+    sset "$f" fixes "$fixes"
+    return 0
+  fi
   sset "$f" fixes "$fixes"
   if [ "$why" = relevo ]; then
-    if [ "$(sget "$f" role)" = reviewer ]; then
-      launch "$f" reviewer "${kind:-$(pick_agent "$(sget "$f" agent)" "$(sget "$f" impl_agent)")}" nueva
-      return 0
-    fi
     if is_spec "$f"; then
       launch "$f" spec_author "${kind:-$(pick_agent "$(sget "$f" agent)")}" relevo
       return 0
@@ -898,50 +1083,82 @@ sync_status_count() { # copia
 # Une la rama con la base en la copia del agente, prueba ahí el resultado y,
 # solo si todo pasa, avanza la rama principal hasta ese mismo resultado.
 cmd_integrate() {
-  local f="$1" path branch base target file conflicts minutes merged=false began code profile signature
+  local f="$1" path branch base target file conflicts merged=false began code profile signature
+  local reviewed tree candidate merge_rc=0
   require_active "$f"
   ensure_session
+  require_capacity "$(sget "$f" path)"
   if is_spec "$f"; then integrate_spec "$f"; return 0; fi
   worker_state "$f"
   [ "$STATE" = aprobado ] || die "$f no está aprobada por el reviewer (está: $STATE${REASON:+, $REASON})"
   path="$(sget "$f" path)" branch="$(sget "$f" branch)" base="$(sget "$f" base)"
   [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] || die "la copia principal no está en la rama $base, de donde salió $f"
-  [ -z "$(git status --porcelain --untracked-files=no -- feature_list.json STATUS.md)" ] ||
+  local dirty
+  dirty="$(git status --porcelain --untracked-files=no -- feature_list.json STATUS.md)" || die "no se pudo leer el estado de $base"
+  [ -z "$dirty" ] ||
     die "haz commit de feature_list.json y STATUS.md en la copia principal antes de integrar $f"
-  target="$(git rev-parse HEAD)"
-
-  if ! git -C "$path" merge-base --is-ancestor "$target" HEAD; then
+  check_reviewer "$f" "$(sget "$f" rev_agent)"
+  if git -C "$path" rev-parse -q --verify MERGE_HEAD >/dev/null; then die "hay una integración pendiente en $path"; fi
+  target="$(git rev-parse HEAD)" || die "no se pudo leer HEAD"
+  reviewed="$(git -C "$path" rev-parse HEAD)" || die "no se pudo leer la rama de $f"
+  [ "$(git -C "$path" symbolic-ref -q HEAD)" = "refs/heads/$branch" ] || die "rama inesperada en $path"
+  guard_merge "$ROOT" "$reviewed"
+  git -C "$path" merge-base --is-ancestor "$target" HEAD || merge_rc=$?
+  if [ "$merge_rc" -eq 1 ]; then
     merged=true
-    git -C "$path" merge -q --no-ff --no-commit "$target" >"$WORK/merge.log" 2>&1 || true
+    guard_merge "$path" "$target"
+    merge_rc=0
+    git -C "$path" merge -q --no-overwrite-ignore --no-ff --no-commit "$target" >"$WORK/merge.log" 2>&1 || merge_rc=$?
+    [ "$merge_rc" -le 1 ] && [ "$(git -C "$path" rev-parse -q --verify MERGE_HEAD)" = "$target" ] ||
+      die "falló la integración en $path: $(head -n 3 "$WORK/merge.log")"
+    if [ "$merge_rc" = 1 ]; then
+      conflicts="$(git -C "$path" ls-files -u)" || die "no se pudo consultar el índice"
+      [ -n "$conflicts" ] || die "falló git merge sin conflictos: $(head -n 3 "$WORK/merge.log")"
+    fi
+  elif [ "$merge_rc" != 0 ]; then
+    die "no se pudo comprobar la base de $f"
   fi
   for file in $COORDINATION; do
-    if git cat-file -e "$target:$file" 2>/dev/null; then git -C "$path" checkout -q "$target" -- "$file"; fi
+    if git cat-file -e "$target:$file" 2>/dev/null; then
+      git -C "$path" checkout -q "$target" -- "$file" || die "no se pudo recuperar $file"
+    fi
   done
-  conflicts="$(git -C "$path" diff --name-only --diff-filter=U | tr '\n' ' ')"
+  conflicts="$(git -C "$path" diff --name-only --diff-filter=U)" || die "no se pudieron consultar los conflictos"
   if [ -n "$conflicts" ]; then
-    git -C "$path" reset -q --hard
+    git -C "$path" merge --abort || die "revisa los conflictos en $path"
     event "$f: choca con lo ya integrado en: $conflicts"
     cmd_fix "$f" "" integracion
     return 0
   fi
   query "$path" set-status "$f" 'done' || die "no se pudo marcar $f como done"
-  sync_status_count "$path"
+  sync_status_count "$path" || die "falló la actualización de STATUS.md"
+  git -C "$path" add -- feature_list.json STATUS.md || die "no se pudo preparar el candidato"
+  tree="$(git -C "$path" write-tree)" || die "no se pudo identificar el candidato"
+  git -C "$path" diff --quiet || die "hay cambios sin guardar en $path"
   # Las dependencias del candidato las instala ./init.sh (INSTALL_CMD), una vez
 
-  feature_profile "$f"
   profile="$FEATURE_PROFILE"
   [ -z "$PROFILE_REASON" ] || event "$f: perfil full porque $PROFILE_REASON"
   event "$f: probando el resultado unido a $base (./init.sh)"
   began="$(date +%s)" code=0
-  (cd "$path" && HARNESS_WORKER="$(sget "$f" slot)" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" bash init.sh) >"$path/.agent-team/init.log" 2>&1 </dev/null || code=$?
+  local limit
+  limit="$(config_value LOG_MAX_KIB)"
+  (cd "$path" && HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" bash init.sh) </dev/null 2>&1 |
+    LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/init.log" || code=$?
+  record_output "$f" .agent-team/init.log
   metric "$f" integrate "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/init.log")"
+  # Una prueba, un hook o el usuario pueden haber cambiado el candidato.
+  [ "$(git -C "$path" symbolic-ref -q HEAD)" = "refs/heads/$branch" ] &&
+    [ "$(git -C "$path" rev-parse HEAD)" = "$reviewed" ] &&
+    [ "$(git -C "$path" write-tree)" = "$tree" ] &&
+    git -C "$path" diff --quiet ||
+    die "el candidato cambió durante las pruebas. Se conservan los cambios en $path"
   if [ "$code" -ne 0 ]; then
-    # La copia estaba limpia antes de empezar: se vuelve justo a ese punto
-    git -C "$path" reset -q --hard
+    git -C "$path" reset -q --merge "$reviewed" || die "revisa la copia en $path"
     event "$f: ./init.sh falla unido a $base"
     # El mismo fallo otra vez, sin nada nuevo que lo explique: otra ronda de
     # agente gastaría cuota para nada. Lo mira el humano
-    signature="$(grep -E '❌|falló \(exit' "$path/.agent-team/init.log" | sed 's/([0-9]* s)//g' | cksum | awk '{ print $1 }')"
+    signature="$(awk '/❌|falló \(exit/' "$path/.agent-team/init.log" | sed 's/([0-9]* s)//g' | cksum | awk '{ print $1 }')"
     if [ "$signature" = "$(sget "$f" fail_signature)" ]; then
       die "$f: ./init.sh falla igual que en la ronda anterior ($(grep -m 1 -E '❌|falló \(exit' "$path/.agent-team/init.log" | cut -c1-200)). No se relanza: mira $path/.agent-team/init.log"
     fi
@@ -949,21 +1166,22 @@ cmd_integrate() {
     cmd_fix "$f" "" pruebas
     return 0
   fi
-  for file in $COORDINATION; do
-    if [ -e "$path/$file" ]; then git -C "$path" add -- "$file"; fi
-  done
-  if [ "$merged" = true ] || [ -n "$(git -C "$path" diff --cached --name-only)" ]; then
+  if [ "$merged" = true ] || [ "$tree" != "$(git -C "$path" rev-parse 'HEAD^{tree}')" ]; then
     commit_bookkeeping "$path" "chore(equipo): cierra $f"
   fi
-
+  candidate="$(git -C "$path" rev-parse HEAD)" || die "no se pudo identificar el commit de cierre"
+  [ "$(git rev-parse "$candidate^{tree}")" = "$tree" ] &&
+    git merge-base --is-ancestor "$target" "$candidate" ||
+    die "el commit de cierre no corresponde al candidato probado"
+  [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] || die "cambió la rama principal"
+  guard_merge "$ROOT" "$candidate"
   [ "$(git rev-parse HEAD)" = "$target" ] || die "$base avanzó mientras se probaba $f: repite bash scripts/agent-team integrate $f"
-  if ! git merge -q --no-ff -m "feat: integra $f (implementa $(sget "$f" impl_agent), revisa $(sget "$f" rev_agent))" "$branch" >"$WORK/merge.log" 2>&1; then
-    git merge --abort 2>/dev/null || true
+  sset "$f" delivery "$candidate"
+  if ! git merge -q --no-overwrite-ignore --no-ff -m "feat: integra $f (implementa $(sget "$f" impl_agent), revisa $(sget "$f" rev_agent))" "$candidate" >"$WORK/merge.log" 2>&1; then
     die "no se pudo integrar $f en $base, seguramente por cambios tuyos sin commit: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
   fi
 
-  minutes=$((($(date +%s) - $(sget "$f" created)) / 60))
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%d)" "$f" "$(sget "$f" impl_agent)" "$(sget "$f" rev_agent)" "$(sget "$f" fixes)" "$minutes" >>"$WORK/history.tsv"
+  record_delivery "$f" "$candidate"
   event "$f: integrada en $base"
   drop_copy "$f"
 }
@@ -1003,19 +1221,13 @@ step() {
 
 cmd_run() {
   local f state working launched started="" failed="" before=0
-  if ! mkdir "$WORK/run.lock" 2>/dev/null; then
-    if kill -0 "$(cat "$WORK/run.lock/pid" 2>/dev/null || printf 0)" 2>/dev/null && [ -s "$WORK/run.lock/pid" ]; then
-      die "el equipo ya está en marcha en otra terminal (proceso $(cat "$WORK/run.lock/pid"))"
-    fi
-  fi
-  printf '%s\n' "$$" >"$WORK/run.lock/pid"
-  trap 'rm -rf "$WORK/run.lock"' EXIT
   ensure_session
   say "Equipo: $(team_agents | tr '\n' ' ')· hasta $(max_parallel) features a la vez · para verlos: $(where_to_look)"
   [ ! -f "$WORK/history.tsv" ] || before="$(wc -l <"$WORK/history.tsv")"
   # Se vuelve a intentar lo que quedó esperando al humano, salvo lo que él paró
   for f in $(active_features); do
     if [ -n "$(sget "$f" stopped)" ]; then continue; fi
+    if recover_delivery "$f"; then continue; fi
     sset "$f" attention ""
     sset "$f" notified ""
     if [ -z "$(sget "$f" start)" ]; then step "$f" cmd_start "$f" || true; fi
@@ -1132,6 +1344,7 @@ cmd_summary() {
 
 # Dónde se va el tiempo y el disco, a partir de .agent-team/metrics.tsv
 cmd_report() {
+  team_budget report || die "no se pudo validar el consumo del equipo"
   [ -s "$WORK/metrics.tsv" ] || { say "Sin medidas todavía: se anotan al instalar e integrar con agent-team."; return 0; }
   awk -F '\t' '
     NR == 1 { next }
@@ -1241,6 +1454,15 @@ usage() { sed -n '2,/^set -euo/p' "$ROOT/scripts/agent-team" | sed '$d; s/^# \{0
 
 command_name="${1:-}"
 [ "$#" -eq 0 ] || shift
+case "$command_name" in
+  run|specs|start|review|fix|integrate)
+    ! in_worker_copy || die "esta es la copia de trabajo de un agente: el equipo solo se maneja desde la principal"
+    if [ "$command_name" != specs ] || [ "$#" -gt 0 ]; then
+      team_scope "$command_name" "$@"
+      team_lock
+    fi ;;
+  cleanup) team_lock ;;
+esac
 case "$command_name" in
   doctor) cmd_doctor ;;
   propose) cmd_propose ;;

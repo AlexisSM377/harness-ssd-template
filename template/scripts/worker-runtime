@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Funciones compartidas por init.sh y agent-team. Aplicar en el subproceso.
+worker_limits() {
+  [ -n "${HARNESS_WORKER:-}" ] || return 0
+  local jobs="${WORKER_JOBS:-1}" cpu="${WORKER_CPU_SECONDS:-0}" mem="${WORKER_VMEM_MIB:-0}"
+  if ! [[ "$jobs" =~ ^[1-9][0-9]{0,4}$ && "$cpu" =~ ^(0|[1-9][0-9]{0,8})$ && "$mem" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
+    echo "Límites de trabajador inválidos en init.config.sh" >&2
+    return 1
+  fi
+  export CARGO_BUILD_JOBS="$jobs" CMAKE_BUILD_PARALLEL_LEVEL="$jobs" HARNESS_BUILD_JOBS="$jobs"
+  if [ "$cpu" -gt 0 ]; then ulimit -t "$cpu" || return 1; fi
+  if [ "$mem" -gt 0 ]; then ulimit -v "$((mem * 1024))" || return 1; fi
+}
+
+# Drena la salida completa incluso al superar el límite. Un solo registro
+# por paso, reemplazado al finalizar sin seguir enlaces del archivo destino.
+bounded_log() (
+  local log="$1" limit="${LOG_MAX_KIB:-4096}" tmp
+  [[ "$limit" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "LOG_MAX_KIB inválido" >&2; exit 1; }
+  [ ! -d "$log" ] && [ ! -L "$log" ] || exit 1
+  tmp="$(mktemp "$log.XXXXXX")" || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  tail -c "$((limit * 1024))" >"$tmp" || exit 1
+  mv -f "$tmp" "$log" || exit 1
+)

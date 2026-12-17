@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../template"
+source scripts/worker-runtime
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-runtime.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+report="$tmp/report"
+check_report() { bash scripts/validate-test-report "$1" "$report"; }
+reject() {
+  if check_report "$1" >/dev/null 2>&1; then echo "Se aceptó un informe inválido: $(cat "$report")" >&2; exit 1; fi
+}
+for bad in '1' '1..0' '1..1\nok 1 # SKIP' 'ok 1\nnot ok 2\n1..2' 'ok 1\n1..2' 'ok 1\n1..1\nBail out!' 'ok 1\n1..1\n# cancelled 1'; do
+  printf '%b\n' "$bad" >"$report"
+  reject tap
+done
+printf 'TAP version 13\nok 1 - correcto\nok 2 - pendiente # SKIP\n1..2\n' >"$report"
+[ "$(check_report tap)" = 1 ]
+if command -v node >/dev/null; then
+  printf '%s\n' '{"success":true,"wasInterrupted":false,"numFailedTests":0,"numFailedTestSuites":0,"numPassedTests":1,"testResults":[{"assertionResults":[{"status":"passed","title":"demo"}]}]}' >"$report"
+  [ "$(check_report jest)" = 1 ]
+  sed 's/"numPassedTests":1/"numPassedTests":2/' "$report" >"$report.tmp"
+  mv "$report.tmp" "$report"
+  reject jest
+  if node -e 'require("node:test")' >/dev/null 2>&1; then
+    echo "require('node:test')('demo', () => {})" >"$tmp/demo.test.js"
+    node --test --test-reporter=tap "$tmp/demo.test.js" >"$report"
+    [ "$(check_report tap)" = 1 ]
+  fi
+fi
+
+(
+  export HARNESS_WORKER=1 WORKER_JOBS=2 WORKER_CPU_SECONDS=30
+  if [ "$(uname -s)" = Linux ]; then export WORKER_VMEM_MIB=512; fi
+  worker_limits
+  [ "$HARNESS_BUILD_JOBS" = 2 ] && [ "$CARGO_BUILD_JOBS" = 2 ] && [ "$CMAKE_BUILD_PARALLEL_LEVEL" = 2 ] || exit 1
+  [ "$(ulimit -t)" = 30 ]
+  if [ "$(uname -s)" = Linux ]; then [ "$(ulimit -v)" = 524288 ]; fi
+)
+if HARNESS_WORKER=1 WORKER_JOBS=invalid worker_limits 2>/dev/null; then exit 1; fi
+printf 'PASS: informes por caso y límites por proceso verificados\n'

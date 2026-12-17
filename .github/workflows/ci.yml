@@ -32,7 +32,10 @@ jobs:
 
       - name: Check Bash syntax
         shell: bash
-        run: bash -n apply-template.sh template/*.sh template/scripts/* template/.claude/hooks/* tests/*.sh
+        run: |
+          for script in apply-template.sh template/*.sh template/scripts/* template/.claude/hooks/* template/.githooks/* tests/*.sh; do
+            bash -n "$script"
+          done
 
       - name: Run regression tests
         shell: bash

@@ -6,6 +6,30 @@
 > multi-IA, jerarquía de agentes/skills, disciplina TDD, y trazabilidad
 > Requisito → Test → Commit.
 
+## Alcance del repositorio
+
+Este repositorio mantiene la plantilla, el instalador y los scripts Bash que
+coordinan y verifican el trabajo de los agentes. El comando `scripts/harness`
+y la vista `watch` siguen incluidos. Una aplicación CLI/TUI independiente
+se desarrollaría en otro repositorio.
+
+### Cambios en main posteriores a v2.0.0
+
+- **Antes de actualizar**, revisa [cómo acreditar las pruebas](template/docs/verification.md).
+  Cuando el perfil exige pruebas, el ejecutor debe generar un informe TAP o
+  JSON de Jest con casos aprobados. El instalador puede revertir una
+  actualización fallida y conserva las ediciones concurrentes detectadas.
+- **Al trabajar en equipo**, la limpieza conserva las copias con archivos
+  ajenos, incluidos los ignorados. En Full, quien haya implementado una
+  tarea queda excluido de su revisión, también después de un relevo.
+- **Para controlar recursos y gasto**, consulta la [guía de operación](template/docs/team-operations.md).
+  Incluye las cuotas conjuntas en Linux, la recuperación tras un corte,
+  las pruebas por impacto en desarrollo y los presupuestos por ronda.
+
+El [índice de planes](plans/README.md) enlaza cada corrección con sus pruebas.
+
+## Origen
+
 Referencia conceptual: repo `betta-tech/harness-sdd` ("Harness Engineering":
 specs por feature en notación EARS, `feature_list.json` con estados
 `pending → spec_ready → in_progress → done`, agentes por rol, estado
@@ -69,6 +93,24 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
 ./apply-template.sh --upgrade <dir-proyecto>
 ```
 
+Durante una actualización real, el instalador guarda los archivos que va a
+cambiar en un diario privado en `.harness-upgrade/`. Ante un fallo o una señal
+capturable restaura los archivos originales y retira los nuevos, siempre que
+nadie los haya vuelto a editar. La vista previa no abre el diario. Puedes
+exigir una validación adicional en un proyecto de confianza:
+
+```bash
+HARNESS_UPGRADE_VERIFY='bash init.sh --harness-only' bash apply-template.sh --upgrade <directorio>
+```
+
+Un código de salida distinto de cero activa la reversión. El diario cubre
+las escrituras del instalador, sin revertir cambios externos del verificador.
+Un conflicto con propuesta `.harness-new` es un resultado previsto. Si hay
+ediciones simultáneas o un corte brusco, puede quedar el diario. Cada archivo
+`N.entry` indica las huellas anterior y nueva y la ruta. El contenido anterior
+está en `N.before` cuando existía. Compara las versiones en orden inverso y
+guarda las ediciones antes de retirar el diario. No publiques esos respaldos.
+
 Para cada archivo del harness compara tres versiones (la instalada según el
 manifiesto, la tuya y la nueva de la plantilla):
 
@@ -82,11 +124,21 @@ manifiesto, la tuya y la nueva de la plantilla):
 | Es nuevo en la plantilla | Se copia |
 | Ya no está en la plantilla | Se avisa (`OBSOLETO`), no se borra |
 
-Nunca toca el contenido del proyecto (`feature_list.json`, `STATUS.md`,
+Conserva el contenido del proyecto (`feature_list.json`, `STATUS.md`,
 `progress/`, `specs/`, `init.config.sh`, `docs/conventions.md`,
 `docs/architecture.md`, `docs/security.md`, `docs/stack.md`, `docs/product.md`,
 `docs/visual-direction.md`, `.editorconfig`, `.oxfmtrc.json`), y fusiona `skills.lock`
-conservando tus skills. Los proyectos instalados antes de que existiera el
+conservando tus skills. Las nuevas opciones de `init.config.sh` se añaden
+comentadas y se muestran en la vista previa. No se ejecuta tu configuración.
+
+**Antes de actualizar**, adapta `TEST_CMD` si utilizas perfiles, rutas críticas
+o exiges `test`. El comando debe generar un informe TAP plano o JSON de Jest
+en `HARNESS_TEST_REPORT`. Sustituye cualquier adaptador que solo escriba un
+número en `HARNESS_TEST_COUNT_FILE`. Consulta los
+[ejemplos de Jest y Node.js](template/docs/verification.md#acreditar-pruebas-obligatorias).
+Sin esa evidencia, la prueba obligatoria falla.
+
+Los proyectos instalados antes de que existiera el
 manifiesto también se pueden actualizar. Para reconocer versiones anteriores y unir
 cambios hace falta el historial de git de esta plantilla (un clon completo); sin
 él, toda diferencia es un conflicto.
@@ -332,13 +384,27 @@ Qué conviene saber:
   `MIN_FREE_DISK_MIB` (2048 por defecto en `init.config.sh`): la feature espera
   y dice por qué. Instala una sola vez por candidato al integrar. Si una copia
   integrada no se puede borrar, la anota en `.agent-team/cleanup/` en vez de
-  olvidarla, y `agent-team cleanup` lo reintenta sin forzar. `agent-team report`
+  olvidarla, y `agent-team cleanup` lo reintenta sin forzar. Conserva archivos
+  ignorados como `.env` o dependencias instaladas, salvo las salidas internas
+  registradas e intactas. La integración se detiene si un archivo entrante
+  colisiona con una ruta local o si el contenido probado cambia durante los
+  controles. Conserva los cambios antes de reintentar. Las copias antiguas sin identidad registrada necesitan
+  revisión manual. El margen `WORKTREE_GROWTH_MIB` se multiplica por las plazas
+  del equipo en cada volumen comprobado. Es una previsión de espacio libre.
+  La ruta real de trabajo se comprueba al conocerla, antes de instalar o lanzar
+  el agente. `agent-team report`
   resume tiempos, fallos y disco por fase. Si `./init.sh` falla igual dos veces
   seguidas al integrar, para y te avisa en vez de gastar otra ronda de agente.
   No lanza más agentes que núcleos tiene la máquina ni con poca memoria
   (`MIN_FREE_RAM_MIB`), y `MAX_FIX_ROUNDS` fija cuántas rondas de corrección
   se permiten por feature. Si en el equipo hay Codex o Antigravity,
   `bash scripts/skills-lock sync-clients` les copia las skills a `.agents/skills/`.
+  El registro `.harness-copias` guarda una huella por copia. Si hay cambios
+  locales, el comando conserva la carpeta y señala el conflicto. Revisa el diff
+  e incorpora tus cambios en la fuente antes de volver a sincronizar.
+  Las copias antiguas sin huella se adoptan solo si coinciden con la fuente.
+  La estimación cuenta cada nombre una vez por cliente, dando prioridad al
+  perfil personal en Claude y al proyecto en los demás. La carga real puede variar.
 - **Si prefieres coordinar tú varias features a mano**, sube `MAX_IN_PROGRESS` en
   `init.config.sh`. Por defecto es 1, y `./init.sh` no pasa con más.
 - Fuera de herdr usa una sesión propia del proyecto y no toca las tuyas. Dentro, los
@@ -371,21 +437,28 @@ las specs que esperan tu aprobación, las ya aprobadas cuya feature sigue en
 `pending`, y los requisitos sin fila en la tabla de trazabilidad (al cerrar la
 feature, esto último sí es un error).
 
+Si ya tienes hooks ejecutables en la ruta predeterminada o utilizas otra ruta,
+`bash scripts/harness hooks` conserva tu configuración. Para combinarlos, llama a
+los hooks de `.githooks/` desde los correspondientes hooks propios y propaga el
+código de error de ambos.
+
 Con `RESULT_CACHE` en `init.config.sh`, `./init.sh` no repite un paso que ya
 pasó con el mismo código, comando y perfil. Nunca lo hace en CI, con `full`, al
-integrar ni para el revisor. Con `APPROVERS`, una spec solo cuenta como aprobada
+integrar ni para el revisor. Usa `EXTERNAL_INPUT_CHECKS="test"` si las pruebas
+dependen de servicios, variables o archivos ignorados. Cada repetición invalida
+el recibo anterior antes de arrancar. Con `APPROVERS`, una spec solo cuenta como aprobada
 si la línea de aprobación entró en un commit firmado por una de esas personas.
 
 Para gastar menos tokens, `harness-stack-skills` propone, según el stack y la
 arquitectura de cada proyecto, la guía oficial del framework, reglas que solo
 se cargan al tocar un módulo y qué skills dejar en activación manual. Cada
 propuesta indica cuánto contexto ocupa. `bash scripts/skills-lock audit` lo
-mide en lo ya instalado y avisa si una skill personal choca con la del
+estima por cliente (bytes divididos entre cuatro) y avisa si una skill personal choca con la del
 proyecto. Para arreglos pequeños, el implementer sigue `harness-cambio-minimo`.
 
 Al instalar, `--preguntar` pide el perfil, las rutas críticas y los controles
 obligatorios. Al actualizar, `--upgrade` añade al final de `init.config.sh` las
-opciones nuevas, vacías o comentadas, sin cambiar las tuyas.
+opciones nuevas como comentarios, sin cambiar las tuyas.
 
 `HARNESS_PROFILE` (`lite`, `standard` o `full`) fija qué controles son
 obligatorios según lo que cueste equivocarse, y `CRITICAL_PATHS` sube a `full`
@@ -396,10 +469,13 @@ deja de valer si sus requisitos cambian después del commit de la aprobación:
 
 Un verde con comandos vacíos lo dice al final (`Verde sin: build, test…`). Con
 `REQUIRED_CHECKS="test"` en `init.config.sh`, un `TEST_CMD` vacío hace fallar
-`./init.sh`. Sin esa variable todo funciona como antes. Con
+`./init.sh`. Cada perfil también exige pruebas aunque la variable esté vacía. Con
 `HARNESS_COMPACT=1 ./init.sh`, la salida de cada paso va a `.harness-logs/` y
 en pantalla queda solo el resumen y, si falla, las líneas de error. Así los
-agentes leen menos texto, y `agent-team` lo usa al integrar.
+agentes leen menos texto, y `agent-team` lo usa al integrar. Cada registro
+compacto conserva hasta 4096 KiB del final. Consulta [los límites por proceso
+y por registro](template/docs/verification.md#tamaño-de-registros-y-consumo-de-los-trabajadores)
+para ajustar `WORKER_JOBS`, `WORKER_CPU_SECONDS`, `WORKER_VMEM_MIB` y `LOG_MAX_KIB`.
 
 ---
 
