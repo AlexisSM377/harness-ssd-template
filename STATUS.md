@@ -1,7 +1,7 @@
 # harness-sdd-template — Status
 
 **Última actualización**: 2026-12-17
-**Versión**: Harness SDD 2.0 (planes 027–031) en la rama `feat/harness-2.0`, pendiente de CI y merge
+**Versión**: Harness SDD 2.0 — etiqueta `v2.0.0` en `main` (PR #4, CI en verde en Ubuntu y macOS)
 **Licencia**: MIT (`LICENSE`)
 **Pruebas**: 16 suites en `bash tests/run.sh` (~7,5 min en Linux), ShellCheck 0.12 sin avisos
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
@@ -163,15 +163,12 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
     impide saltárselos con `--no-verify` o cambiando `core.hooksPath`.
   - Detalle de cada parte en `plans/027` a `plans/031`.
 - `plans/` — usado por el skill `/improve` para planes de mejora de este
-  mismo repo (plantilla). Planes 001–026 en `main`; 027–031 en `feat/harness-2.0`.
+  mismo repo (plantilla). Planes 001–031 en `main`.
 
 ---
 
 ## Pendiente
 
-- Que el CI (Ubuntu y macOS) pase en el PR de `feat/harness-2.0` y fusionarlo.
-  Hasta ahora todo se ha probado solo en Linux.
-- Etiquetar la versión (`v2.0.0`) al fusionar.
 - Probar la 2.0 en un proyecto real: `--upgrade`, `bash scripts/harness hooks`
   y un ciclo completo con `agent-team`.
 
@@ -197,7 +194,8 @@ corrigieron tres fallos:
 - dos `grep -q` al final de tuberías con `pipefail`.
 
 Se eligió la licencia MIT. El CI pasó de 10 a 25 minutos: la suite tarda unos
-7,5 min en Linux.
+7,5 min en Linux. En el PR #4 el CI pasó en Ubuntu (4 min) y macOS (9 min); se
+fusionó en `main` y se etiquetó `v2.0.0`.
 
 **2026-12-15** — Plan 024: auditoría ejecutando el harness de verdad (Claude Code,
 Bash 3.2, ShellCheck, clon con `core.autocrlf`, actualizaciones con cambios
