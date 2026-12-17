@@ -62,6 +62,7 @@ aquí, no se duplica.
 | `.claude/settings.json` | Permisos de Claude Code (qué no puede leer ni ejecutar el agente y qué requiere confirmación), hook guardián y sandbox | Si una acción queda bloqueada o pide confirmación |
 | `.claude/hooks/format` | Da formato a cada archivo justo después de un Edit o Write del agente, y avisa si su lenguaje no tiene formateador o si tiene un error de sintaxis | Si recibes un aviso "Formato (harness)": síguelo. Relee el archivo antes de volver a editarlo |
 | `.oxfmtrc.json`, `.editorconfig` | Configuración de formato: oxfmt (con las exclusiones del harness) y reglas básicas para editores y para formatear a mano | Para cambiar ancho de línea, comillas o indentación: aquí, nunca como parámetros |
+| `.githooks/` | Hooks de git del harness: `pre-commit` (secretos, skills sin registrar) y `pre-push` (push forzado, borrar ramas remotas). Protegen con cualquier agente, no solo con Claude Code. Se activan con `bash scripts/harness hooks` | Si un commit o un push es rechazado "por el harness": el mensaje dice por qué. Nunca `--no-verify` ni cambiar `core.hooksPath` |
 | `.claude/hooks/guard` | Guardián que revisa cada comando y ruta antes de ejecutarlos (secretos, instalación de skills, push forzado) | Si una acción queda bloqueada "por el guardián del harness": el mensaje dice por qué; no busques otra forma de hacerla |
 | `.github/workflows/harness.yml` | CI: `./init.sh` en cada PR y auditoría semanal de dependencias | Al configurar el stack o si el CI falla |
 | `.claude/harness-manifest.tsv` | Hashes de los archivos del harness instalados (lo usa `apply-template.sh --upgrade`) | No se edita a mano |
@@ -70,6 +71,7 @@ aquí, no se duplica.
 | `scripts/format` | Da formato al código con el formateador de cada lenguaje: oxfmt (JS/TS y web), ruff, gofmt, rustfmt… (`--check` solo comprueba; `--tools` dice cuáles hay) | Tras crear archivos con Bash y antes de entregar una feature (C10). El hook `.claude/hooks/format` lo aplica solo tras cada Edit o Write |
 | `scripts/stack-check` | Higiene del stack: pnpm en JS/TS, lockfile único, versiones fijadas, imágenes Docker con versión, Tailwind sin escanear `.claude/` | Al añadir dependencias y en cada revisión (C9) |
 | `scripts/agent-team` + `.claude/agent-team.md` | Reparte las features aprobadas entre los agentes instalados (Claude Code, Codex, OpenCode…) con herdr: una copia por feature, implementa uno, revisa otro, integra en local lo que pasa las pruebas. El segundo archivo es el equipo que aprobó el humano | Solo el leader, cuando hay 2 o más features independientes (skill `harness-agent-team`) |
+| `scripts/harness` | Una sola puerta: `status` (features, siguiente, equipo, coste de las skills), `check` (`./init.sh` compacto; `--fresh` sin recibos), `doctor`, `watch`, `team …`, `skills …`, `report` | Para orientarte rápido: `bash scripts/harness`. Antes de entregar: `bash scripts/harness check` |
 | `init.config.sh` | Comandos de build/test/lint específicos de este proyecto | Antes de correr `init.sh` por primera vez |
 | ver `docs/architecture.md` | Dónde vive el código de la aplicación y cómo se organiza | Para implementar |
 

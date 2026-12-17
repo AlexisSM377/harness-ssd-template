@@ -91,6 +91,7 @@ Usa el nombre que da `detect-stack` y prueba las variantes si no hay resultados.
 | Seguridad | `security review`, `owasp`, `threat model`, `secure code <framework>`, `secrets`, `auth` |
 | Vulnerabilidades | `vulnerability`, `dependency audit`, `cve`, `sast`, `<lenguaje> security` |
 | SEO (solo `public`) | `seo`, `<framework> seo`, `metadata`, `sitemap`, `structured data`, `core web vitals` |
+| Eficiencia (tokens y velocidad) | `<framework> official`, `<framework> boost`, `<framework> mcp`, `<framework> llms.txt`, `<framework> best practices`, `<framework> conventions` — busca primero en el sitio y la organización del propio framework |
 | Migración (solo modo migración) | `<origen> to <destino>`, `migrate to <destino>`, `<destino> migration`, `<destino> upgrade`, `codemod`, `<destino> best practices` |
 
 ## Consultas por oficio

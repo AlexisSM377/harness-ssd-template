@@ -23,6 +23,9 @@
 #   agent-team start <feature> [agente]    agent-team review <feature> [agente]
 #   agent-team fix <feature> [agente]      agent-team integrate <feature>
 #   agent-team stop [feature]       Cierra su agente; la rama y la copia se quedan.
+#   agent-team cleanup              Reintenta borrar las copias ya integradas que
+#                                   no se pudieron borrar (nunca a la fuerza).
+#   agent-team report               Tiempo, fallos, instalaciones y disco por fase.
 #
 # Reglas que cumple este script:
 #   - Nunca escribe ni pulsa teclas dentro de un agente: el encargo va en un
@@ -32,7 +35,12 @@
 #   - No quita protecciones a los agentes (nada de --dangerously-…).
 #
 # Variables: HERDR_BIN, AGENT_TEAM_POLL (segundos entre miradas, 10),
-# AGENT_TEAM_QUIET (segundos parado sin terminar antes de relevarlo, 120).
+# AGENT_TEAM_QUIET (segundos parado sin terminar antes de relevarlo, 120),
+# AGENT_TEAM_MIN_FREE_MIB (espacio libre mínimo para crear otra copia; si no,
+# MIN_FREE_DISK_MIB de init.config.sh, y si no, 2048; 0 lo desactiva),
+# AGENT_TEAM_MIN_FREE_RAM_MIB (memoria libre mínima para lanzar otro agente;
+# si no, MIN_FREE_RAM_MIB, y si no, 1024; 0 lo desactiva), AGENT_TEAM_CPUS
+# (núcleos que cuenta; si no, los de la máquina).
 set -euo pipefail
 
 ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}"
@@ -43,7 +51,7 @@ WORK="$ROOT/.agent-team"
 PROFILE=".claude/agent-team.md"
 POLL="${AGENT_TEAM_POLL:-10}"
 QUIET="${AGENT_TEAM_QUIET:-120}"
-MAX_FIXES=3
+MAX_FIXES=3 # o MAX_FIX_ROUNDS de init.config.sh (ver cmd_fix)
 # Los lleva el leader en la copia principal: de las ramas no se aceptan cambios
 COORDINATION="feature_list.json STATUS.md progress/current.md progress/history.md"
 # Agentes que este script sabe lanzar, y otros que herdr reconoce
@@ -144,10 +152,22 @@ team_agents() {
     done
 }
 
+# Núcleos de la máquina (vacío si no se sabe)
+cpu_count() {
+  local n="${AGENT_TEAM_CPUS:-}"
+  [ -n "$n" ] || n="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || true)"
+  case "$n" in ''|*[!0-9]*|0) return 0 ;; esac
+  printf '%s\n' "$n"
+}
+
+# Agentes a la vez: los que aprobó el humano, sin pasar de un agente por
+# núcleo (cada uno compila y prueba en su copia)
 max_parallel() {
-  local n
+  local n cpus
   n="$(profile_value max_parallel)"
   case "$n" in ''|*[!0-9]*|0) n=3 ;; esac
+  cpus="$(cpu_count)"
+  [ -z "$cpus" ] || [ "$cpus" -ge "$n" ] || n="$cpus"
   printf '%s\n' "$n"
 }
 
@@ -296,11 +316,11 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
         integracion)
           printf '   **Ya está aprobada, pero choca con lo que otros integraron.** Haz\n   `git merge %s`, resuelve los conflictos conservando lo que hacen las dos partes\n   y anótalo en tu informe. En %s quédate\n   con la versión de `%s`.\n' "$base" "$(coordination_list)" "$base" ;;
         pruebas)
-          printf '   **Ya está aprobada, pero unida a `%s` no pasa `./init.sh`** (salida en\n   `.agent-team/init.log`). Haz `git merge %s`, corrige la causa y anótalo en tu informe.\n' "$base" "$base" ;;
+          printf '   **Ya está aprobada, pero unida a `%s` no pasa `./init.sh`** (resumen en\n   `.agent-team/init.log`; salida completa de cada paso en `.harness-logs/`). Haz `git merge %s`, corrige la causa y anótalo en tu informe.\n' "$base" "$base" ;;
         relevo)
           printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
       esac
-      printf '3. Al terminar: `./init.sh` en verde, `specs/%s/traceability.md` completa y\n' "$f"
+      printf '3. Al terminar: `HARNESS_COMPACT=1 ./init.sh` en verde (resume la salida; la completa queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
       printf '   `progress/impl_%s.md` escrito. Haz commit de todo, también del informe y la\n' "$f"
       printf '   trazabilidad: lo que no esté en un commit no cuenta como terminado.\n\n'
     elif [ "$role" = spec_author ]; then
@@ -340,6 +360,8 @@ coordination_list() {
 launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
   path="$(sget "$f" path)"
+  # El revisor comprueba por su cuenta: sin los recibos de quien implementó
+  [ "$role" != reviewer ] || rm -rf "$path/.harness-logs/recibos"
   ensure_workspace "$f"
   write_brief "$f" "$role" "$why"
   agent_args "$kind" "$role" "Lee .agent-team/encargo.md y haz lo que dice."
@@ -357,6 +379,7 @@ launch() { # feature rol agente motivo
   sset "$f" role "$role"
   sset "$f" agent "$kind"
   sset "$f" round "$round"
+  metric "$f" "agente:$role" 0 0 0
   sset "$f" pane "$pane"
   sset "$f" tab "$(printf '%s' "$out" | json_get result.root_pane.tab_id)"
   sset "$f" start "$(git -C "$path" rev-parse HEAD)"
@@ -486,7 +509,9 @@ plan_lines() {
   for f in $(active_features); do
     if is_spec "$f"; then specs=$((specs + 1)); else active="$active$f|"; fi
   done
-  query "$ROOT" plan | awk -F '|' -v max="$(max_parallel)" -v specs="$specs" -v active="$active" '
+  DISK_REASON=""
+  disk_room || true
+  query "$ROOT" plan | awk -F '|' -v max="$(max_parallel)" -v specs="$specs" -v active="$active" -v disk="$DISK_REASON" -v cpus="$(cpu_count)" '
     # "./src/a/" y "src/a/**" son "src/a"; con comodines cuenta la carpeta
     function clean(p) {
       sub(/^\.\//, "", p); sub(/[^\/]*\*.*$/, "", p); sub(/\/+$/, "", p)
@@ -522,7 +547,8 @@ plan_lines() {
           path = shared(files[f], files[busy[j]])
           if (path != "") { why = "toca lo mismo que " busy[j] " (" path ")"; break }
         }
-        if (!why && count + specs >= max) why = "en cola: máximo " max " a la vez"
+        if (!why && count + specs >= max) why = "en cola: máximo " max " a la vez" (cpus != "" && cpus + 0 <= max ? " (" cpus " núcleos)" : "")
+        if (!why && disk != "") why = disk
         if (why) { print f "|espera|" why; continue }
         busy[++count] = f
         print f "|ir|"
@@ -537,12 +563,86 @@ commit_bookkeeping() { # copia mensaje
     die "git no pudo guardar «$2»: $(tail -n 3 "$WORK/commit.log" | tr '\n' ' ')"
 }
 
+# Valor de una variable de init.config.sh (vacío si no está)
+config_value() { # VARIABLE
+  (cd "$ROOT" && eval "$1=''" && . ./init.config.sh >/dev/null 2>&1 && eval "printf '%s' \"\${$1:-}\"") || true
+}
+
+# Una línea por paso medido en .agent-team/metrics.tsv (agent-team report)
+metric() { # feature fase segundos código bytes_de_salida
+  [ -f "$WORK/metrics.tsv" ] ||
+    printf 'fecha\tfeature\tfase\tagente\tsegundos\tcodigo\tbytes_salida\tdisco_libre_mib\n' >"$WORK/metrics.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1" "$2" "$(sget "$1" agent)" \
+    "$3" "$4" "$5" "$(free_disk_mib "$ROOT")" >>"$WORK/metrics.tsv"
+}
+
+file_bytes() { wc -c <"$1" 2>/dev/null | tr -d ' ' || printf 0; }
+
+# Instala las dependencias en una copia nueva. Al integrar no se llama: ahí
+# instala ./init.sh, una sola vez por candidato.
 run_install() { # feature
-  local path cmd
+  local path cmd began code=0
   path="$(sget "$1" path)"
-  cmd="$(cd "$ROOT" && INSTALL_CMD="" && . ./init.config.sh >/dev/null 2>&1 && printf '%s' "${INSTALL_CMD:-}")"
+  cmd="$(config_value INSTALL_CMD)"
   [ -n "$cmd" ] || return 0
-  (cd "$path" && HARNESS_WORKER="$(sget "$1" slot)" bash -c "$cmd") >"$path/.agent-team/install.log" 2>&1 </dev/null
+  began="$(date +%s)"
+  (cd "$path" && HARNESS_WORKER="$(sget "$1" slot)" bash -c "$cmd") >"$path/.agent-team/install.log" 2>&1 </dev/null || code=$?
+  metric "$1" install "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/install.log")"
+  return "$code"
+}
+
+# Perfil de la feature: el del proyecto (HARNESS_PROFILE), o full si su rama
+# toca alguna ruta de CRITICAL_PATHS (init.config.sh). Lo deja en
+# FEATURE_PROFILE, con el motivo en PROFILE_REASON.
+feature_profile() { # feature
+  local f="$1" profile critical file pattern
+  profile="$(config_value HARNESS_PROFILE)" critical="$(config_value CRITICAL_PATHS)" PROFILE_REASON=""
+  if [ -n "$critical" ] && [ "$profile" != full ]; then
+    while IFS= read -r file; do
+      [ -n "$file" ] || continue
+      for pattern in $critical; do
+        # shellcheck disable=SC2254 # el patrón es un glob a propósito
+        case "$file" in $pattern) PROFILE_REASON="toca $file (CRITICAL_PATHS)"; profile=full; break 2 ;; esac
+      done
+    done < <(git -C "$(sget "$f" path)" diff --name-only "$(sget "$f" base)...HEAD" 2>/dev/null || true)
+  fi
+  FEATURE_PROFILE="$profile"
+}
+
+# MiB libres en el disco de una carpeta (vacío si no se puede medir)
+free_disk_mib() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }'; }
+
+# MiB de memoria disponible (vacío si no se sabe)
+free_ram_mib() {
+  if [ -r /proc/meminfo ]; then
+    awk '/^MemAvailable:/ { print int($2 / 1024); exit }' /proc/meminfo
+  elif command -v vm_stat >/dev/null 2>&1; then
+    vm_stat 2>/dev/null | awk '
+      /page size of/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) size = $i }
+      /Pages (free|inactive|speculative)/ { gsub(/\./, "", $NF); pages += $NF }
+      END { if (size && pages) print int(pages * size / 1048576) }'
+  fi
+}
+
+# ¿Hay sitio (disco y memoria) para otra copia con su agente? Si no, deja el
+# motivo en DISK_REASON
+disk_room() {
+  local min free
+  min="${AGENT_TEAM_MIN_FREE_RAM_MIB:-$(config_value MIN_FREE_RAM_MIB)}"
+  case "$min" in ''|*[!0-9]*) min=1024 ;; esac
+  free="$(free_ram_mib)"
+  if [ "$min" -gt 0 ] && [ -n "$free" ] && [ "$free" -lt "$min" ]; then
+    DISK_REASON="sin memoria: quedan $free MiB disponibles y el mínimo es $min MiB (MIN_FREE_RAM_MIB). Espera a que termine otro agente o cierra programas"
+    return 1
+  fi
+  min="${AGENT_TEAM_MIN_FREE_MIB:-$(config_value MIN_FREE_DISK_MIB)}"
+  case "$min" in ''|*[!0-9]*) min=2048 ;; esac
+  [ "$min" -gt 0 ] || return 0
+  free="$(free_disk_mib "$ROOT")"
+  [ -n "$free" ] || return 0
+  [ "$free" -lt "$min" ] || return 0
+  DISK_REASON="sin espacio: quedan $free MiB libres y el mínimo es $min MiB (MIN_FREE_DISK_MIB). Libera espacio o revisa bash scripts/agent-team cleanup"
+  return 1
 }
 
 free_slot() {
@@ -581,14 +681,56 @@ make_copy() { # feature rol
   mv "$WORK/state.start" "$WORK/state/$f"
 }
 
-# Cierra el espacio de herdr y borra la copia y la rama, ya integradas
+# Cierra el espacio de herdr y borra la copia y la rama, ya integradas. Si no
+# se puede, no se pierde la pista: queda en .agent-team/cleanup/ con su motivo
+# (agent-team status y cleanup), con la copia y la rama intactas.
 drop_copy() { # feature
-  if hd worktree remove --workspace "$(sget "$1" workspace)" >"$WORK/remove.log" 2>&1; then
-    git branch -q -d "$(sget "$1" branch)" 2>/dev/null || true
-  else
-    event "aviso: la copia de $1 sigue en $(sget "$1" path) (tiene archivos sin guardar). Bórrala tú cuando los revises"
+  local f="$1" why
+  if hd worktree remove --workspace "$(sget "$f" workspace)" >"$WORK/remove.log" 2>&1; then
+    git branch -q -d "$(sget "$f" branch)" 2>/dev/null || true
+    rm -f "$WORK/state/$f"
+    return 0
   fi
-  rm -f "$WORK/state/$1"
+  why="$(grep . "$WORK/remove.log" | tail -n 2 | tr '\n' ' ' | cut -c1-200)"
+  sset "$f" cleanup_reason "${why:-herdr no la borró}"
+  sset "$f" cleanup_since "$(date +%s)"
+  mkdir -p "$WORK/cleanup"
+  mv "$WORK/state/$f" "$WORK/cleanup/$f"
+  event "aviso: la copia de $f sigue en $(cget "$f" path) (${why:-herdr no la borró}). Revísala y después: bash scripts/agent-team cleanup"
+}
+
+cget() { sed -n "s/^$2=//p" "$WORK/cleanup/$1" 2>/dev/null || true; }
+pending_cleanup() {
+  local file
+  for file in "$WORK"/cleanup/*; do
+    [ ! -f "$file" ] || printf '%s\n' "${file##*/}"
+  done
+}
+
+# Reintenta borrar las copias pendientes. Nunca fuerza: si git o herdr se
+# niegan (archivos sin guardar, rama sin integrar), la copia se queda.
+cmd_cleanup() {
+  local f path branch left=0
+  if [ -z "$(pending_cleanup)" ]; then say "No hay copias pendientes de borrar."; return 0; fi
+  load_session
+  for f in $(pending_cleanup); do
+    path="$(cget "$f" path)" branch="$(cget "$f" branch)"
+    if [ -d "$path" ] &&
+      ! hd worktree remove --workspace "$(cget "$f" workspace)" >"$WORK/remove.log" 2>&1 &&
+      ! git worktree remove "$path" >>"$WORK/remove.log" 2>&1; then
+      left=$((left + 1))
+      say "… $f sigue en $path: $(grep . "$WORK/remove.log" | tail -n 1 | cut -c1-200)"
+      continue
+    fi
+    git worktree prune 2>/dev/null || true
+    if [ -n "$branch" ] && git show-ref -q --verify "refs/heads/$branch" && ! git branch -q -d "$branch" 2>/dev/null; then
+      say "✓ $f: copia borrada; la rama $branch se queda porque no está unida a la tuya"
+    else
+      say "✓ $f: copia borrada"
+    fi
+    rm -f "$WORK/cleanup/$f"
+  done
+  [ "$left" -eq 0 ]
 }
 
 cmd_start() {
@@ -711,8 +853,13 @@ cmd_review() {
     [ "$STATE" = terminado ] || die "$f todavía no está terminada (está: $STATE${REASON:+, $REASON})"
   fi
   [ -n "$kind" ] || kind="$(pick_agent "$(sget "$f" impl_agent)")"
-  [ "$kind" != "$(sget "$f" impl_agent)" ] ||
+  if [ "$kind" = "$(sget "$f" impl_agent)" ]; then
+    # En full la revisión es independiente: otro agente, o un humano
+    feature_profile "$f"
+    [ "$FEATURE_PROFILE" != full ] ||
+      die "$f va con perfil full${PROFILE_REASON:+ ($PROFILE_REASON)}: no la puede revisar $kind, que la implementó. Añade otro agente al equipo o revísala tú"
     event "aviso: $f la revisa $kind, el mismo que la implementó (en otra sesión): no hay otro agente en el equipo"
+  fi
   launch "$f" reviewer "$kind" nueva
 }
 
@@ -720,6 +867,9 @@ cmd_fix() { # feature agente motivo
   local f="$1" kind="${2:-}" why="${3:-correcciones}" fixes
   require_active "$f"
   fixes=$(($(sget "$f" fixes) + 1))
+  # Cada ronda es un agente más gastando cuota: el humano fija el tope
+  MAX_FIXES="$(config_value MAX_FIX_ROUNDS)"
+  case "$MAX_FIXES" in ''|*[!0-9]*) MAX_FIXES=3 ;; esac
   [ "$fixes" -le "$MAX_FIXES" ] || die "$f lleva $MAX_FIXES rondas de corrección sin cerrarse: decide tú cómo seguir (progress/review_$f.md en $(sget "$f" path))"
   ensure_session
   sset "$f" fixes "$fixes"
@@ -748,7 +898,7 @@ sync_status_count() { # copia
 # Une la rama con la base en la copia del agente, prueba ahí el resultado y,
 # solo si todo pasa, avanza la rama principal hasta ese mismo resultado.
 cmd_integrate() {
-  local f="$1" path branch base target file conflicts minutes merged=false
+  local f="$1" path branch base target file conflicts minutes merged=false began code profile signature
   require_active "$f"
   ensure_session
   if is_spec "$f"; then integrate_spec "$f"; return 0; fi
@@ -776,13 +926,26 @@ cmd_integrate() {
   fi
   query "$path" set-status "$f" 'done' || die "no se pudo marcar $f como done"
   sync_status_count "$path"
-  [ "$merged" = false ] || run_install "$f" || true
+  # Las dependencias del candidato las instala ./init.sh (INSTALL_CMD), una vez
 
+  feature_profile "$f"
+  profile="$FEATURE_PROFILE"
+  [ -z "$PROFILE_REASON" ] || event "$f: perfil full porque $PROFILE_REASON"
   event "$f: probando el resultado unido a $base (./init.sh)"
-  if ! (cd "$path" && HARNESS_WORKER="$(sget "$f" slot)" bash init.sh) >"$path/.agent-team/init.log" 2>&1 </dev/null; then
+  began="$(date +%s)" code=0
+  (cd "$path" && HARNESS_WORKER="$(sget "$f" slot)" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" bash init.sh) >"$path/.agent-team/init.log" 2>&1 </dev/null || code=$?
+  metric "$f" integrate "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/init.log")"
+  if [ "$code" -ne 0 ]; then
     # La copia estaba limpia antes de empezar: se vuelve justo a ese punto
     git -C "$path" reset -q --hard
     event "$f: ./init.sh falla unido a $base"
+    # El mismo fallo otra vez, sin nada nuevo que lo explique: otra ronda de
+    # agente gastaría cuota para nada. Lo mira el humano
+    signature="$(grep -E '❌|falló \(exit' "$path/.agent-team/init.log" | sed 's/([0-9]* s)//g' | cksum | awk '{ print $1 }')"
+    if [ "$signature" = "$(sget "$f" fail_signature)" ]; then
+      die "$f: ./init.sh falla igual que en la ronda anterior ($(grep -m 1 -E '❌|falló \(exit' "$path/.agent-team/init.log" | cut -c1-200)). No se relanza: mira $path/.agent-team/init.log"
+    fi
+    sset "$f" fail_signature "$signature"
     cmd_fix "$f" "" pruebas
     return 0
   fi
@@ -932,6 +1095,9 @@ summary_of_run() { # líneas antiguas del historial, features que no empezaron
 
 cmd_status() {
   local f
+  for f in $(pending_cleanup); do
+    say "$f · integrada, pero su copia no se borró: $(cget "$f" cleanup_reason) · $(cget "$f" path) · bash scripts/agent-team cleanup"
+  done
   if [ -z "$(active_features)" ]; then say "Nada en marcha."; else
     load_session
     for f in $(active_features); do
@@ -947,6 +1113,9 @@ cmd_summary() {
   local ready
   if in_worker_copy || ! has "$HERDR" || [ -z "$(installed_kinds)" ]; then return 0; fi
   [ "$(profile_value status)" != "off" ] || return 0
+  if [ -n "$(pending_cleanup)" ]; then
+    say "AVISO equipo: copias integradas sin borrar ($(pending_cleanup | tr '\n' ' ')): bash scripts/agent-team cleanup"
+  fi
   if [ -n "$(active_features)" ]; then
     say "AVISO equipo: en marcha $(active_features | while IFS= read -r f; do printf '%s (%s) ' "$f" "$(sget "$f" agent)"; done)— bash scripts/agent-team status"
     return 0
@@ -959,6 +1128,28 @@ cmd_summary() {
   elif [ "$ready" -ge 1 ] && team_approved; then
     say "AVISO equipo: $ready features listas para repartir: bash scripts/agent-team run"
   fi
+}
+
+# Dónde se va el tiempo y el disco, a partir de .agent-team/metrics.tsv
+cmd_report() {
+  [ -s "$WORK/metrics.tsv" ] || { say "Sin medidas todavía: se anotan al instalar e integrar con agent-team."; return 0; }
+  awk -F '\t' '
+    NR == 1 { next }
+    { n[$3]++; t[$3] += $5; if ($6 != 0) bad[$3]++; out[$3] += $7
+      if (min == "" || ($8 != "" && $8 + 0 < min)) min = $8
+      if ($3 == "install") inst[$2]++
+      if ($3 == "integrate") { tries[$2]++; if ($6 != 0) fails[$2]++ }
+      if ($3 ~ /^agente:/) { rounds[$2]++; seen[$2] = 1 } }
+    END {
+      printf "%-10s %6s %9s %7s %12s\n", "fase", "veces", "segundos", "fallos", "salida (KiB)"
+      for (p in n) printf "%-10s %6d %9d %7d %12d\n", p, n[p], t[p], bad[p], out[p] / 1024
+      for (f in inst) if (inst[f] > 1) printf "aviso: %s instaló %d veces\n", f, inst[f]
+      for (f in tries) seen[f] = 1
+      for (f in seen) printf "%s: %d ronda(s) de agente, %d intento(s) de integrar, %d fallido(s)\n", f, rounds[f], tries[f], fails[f]
+      print "La salida es lo que escribieron install e init.sh en local, en KiB: no son tokens. El coste real de una feature son todas sus rondas (implementar, revisar, corregir), no solo la última."
+      if (min != "") printf "disco libre más bajo visto: %s MiB\n", min
+    }' "$WORK/metrics.tsv"
+  [ -z "$(pending_cleanup)" ] || say "copias sin borrar: $(pending_cleanup | tr '\n' ' ')(bash scripts/agent-team cleanup)"
 }
 
 cmd_plan() {
@@ -1001,6 +1192,10 @@ cmd_doctor() {
   elif [ "$(profile_value status)" = off ]; then say "OK equipo desactivado por el humano ($PROFILE)"
   elif team_approved; then say "OK equipo aprobado: $(team_agents | tr '\n' ' ')· hasta $(max_parallel) a la vez"
   else say "AVISO equipo esperando aprobación humana en $PROFILE"; fi
+  # Codex y Antigravity buscan las skills en .agents/skills/, no en .claude/skills/
+  if [ -f "$PROFILE" ] && grep -qx -e codex -e agy <<<"$(team_agents)" && [ ! -f .agents/skills/.harness-copias ]; then
+    say "AVISO codex y agy no ven las skills del proyecto: cópiaselas con bash scripts/skills-lock sync-clients"
+  fi
   return "$ok"
 }
 
@@ -1058,6 +1253,8 @@ case "$command_name" in
     require_team
     "cmd_$command_name" "$1" "${2:-}" ;;
   stop) cmd_stop "${1:-}" ;;
+  cleanup) ! in_worker_copy || die "esta es la copia de trabajo de un agente"; cmd_cleanup ;;
+  report) cmd_report ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

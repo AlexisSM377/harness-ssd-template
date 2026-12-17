@@ -148,6 +148,114 @@ CONFIG
   fi
   cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
 
+  # Sin REQUIRED_CHECKS, como siempre: verde, pero dice qué no se ejecutó
+  (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 ||
+    fail "init.sh sin comandos debía seguir pasando sin REQUIRED_CHECKS"
+  grep -Fq 'Verde sin: install, build, test, lint' "$OUTPUT_FILE" || fail "init.sh no resumió los controles saltados"
+  # Con REQUIRED_CHECKS, un control exigido sin comando hace fallar init.sh
+  printf '%s\n' "REQUIRED_CHECKS='test'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "REQUIRED_CHECKS=test con TEST_CMD vacío debía fallar"
+  fi
+  grep -Fq 'REQUIRED_CHECKS en init.config.sh lo exige' "$OUTPUT_FILE" || fail "no explicó por qué falla REQUIRED_CHECKS"
+  # --harness-only no ejecuta tests: no se le exige
+  (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 ||
+    fail "--harness-only no debía exigir REQUIRED_CHECKS"
+  printf '%s\n' "TEST_CMD='true'" >>"$DEST_DIR/init.config.sh"
+  (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 ||
+    fail "REQUIRED_CHECKS=test con TEST_CMD debía pasar"
+  printf '%s\n' "REQUIRED_CHECKS='tests'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh --harness-only) >"$OUTPUT_FILE" 2>&1; then
+    fail "un nombre desconocido en REQUIRED_CHECKS debía fallar"
+  fi
+  grep -Fq "'tests' no existe" "$OUTPUT_FILE" || fail "no dijo qué nombre de REQUIRED_CHECKS sobra"
+  cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
+
+  # Perfiles: cada uno exige un mínimo; del entorno solo se acepta uno más exigente
+  printf '%s\n' "HARNESS_PROFILE='lite'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "el perfil lite con TEST_CMD vacío debía fallar"
+  fi
+  grep -Fq 'pero el perfil lite lo exige' "$OUTPUT_FILE" || fail "no explicó que el perfil lite exige tests"
+  printf '%s\n' "TEST_CMD='true'" >>"$DEST_DIR/init.config.sh"
+  (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 ||
+    fail "el perfil lite con tests debía pasar"
+  grep -Fq 'Perfil lite: exige test' "$OUTPUT_FILE" || fail "el resumen no dijo qué exige el perfil"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" HARNESS_PROFILE=full bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "con HARNESS_PROFILE=full en el entorno debía exigir build"
+  fi
+  grep -Fq 'BUILD_CMD vacío en init.config.sh — se salta build, pero el perfil full lo exige (este cambio toca rutas críticas' "$OUTPUT_FILE" ||
+    fail "no explicó que el perfil subió a full"
+  printf '%s\n' "HARNESS_PROFILE='full'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" HARNESS_PROFILE=lite bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "HARNESS_PROFILE=lite en el entorno no debía rebajar el full del proyecto"
+  fi
+  printf '%s\n' "HARNESS_PROFILE='maximo'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh --harness-only) >"$OUTPUT_FILE" 2>&1; then
+    fail "un perfil desconocido debía fallar"
+  fi
+  grep -Fq "HARNESS_PROFILE='maximo' no existe" "$OUTPUT_FILE" || fail "no dijo qué perfil no existe"
+  cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
+
+  # Recibos: un paso que ya pasó con el mismo código no se repite
+  if command -v git >/dev/null 2>&1; then
+    (cd "$DEST_DIR" && git init -q . 2>/dev/null; git add -A >/dev/null 2>&1; git -c user.name=t -c user.email=t@t.invalid commit -qm base >/dev/null 2>&1 || true)
+    printf '%s\n' "TEST_CMD='echo corre >>\"$TMP_DIR/veces-test\"'" "RESULT_CACHE='test'" >>"$DEST_DIR/init.config.sh"
+    for _ in 1 2; do
+      (cd "$DEST_DIR" && env -u CI HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 || fail "init.sh con recibos falló"
+    done
+    [ "$(wc -l <"$TMP_DIR/veces-test")" -eq 1 ] || fail "con el mismo código el test no debía repetirse"
+    assert_contains "$OUTPUT_FILE" 'ya pasaron (recibo .harness-logs/recibos/test)'
+    printf 'nuevo\n' >"$DEST_DIR/archivo-nuevo.txt"
+    (cd "$DEST_DIR" && env -u CI HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 || fail "init.sh con un archivo nuevo falló"
+    [ "$(wc -l <"$TMP_DIR/veces-test")" -eq 2 ] || fail "un archivo nuevo debía invalidar el recibo"
+    (cd "$DEST_DIR" && env -u CI HARNESS_FRESH=1 HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 || fail "init.sh con HARNESS_FRESH falló"
+    [ "$(wc -l <"$TMP_DIR/veces-test")" -eq 3 ] || fail "HARNESS_FRESH=1 debía repetir el test"
+    (cd "$DEST_DIR" && CI=true HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 || fail "init.sh en CI falló"
+    [ "$(wc -l <"$TMP_DIR/veces-test")" -eq 4 ] || fail "en CI no debían usarse recibos"
+    printf '%s\n' "TEST_CMD='exit 1'" >>"$DEST_DIR/init.config.sh"
+    (cd "$DEST_DIR" && env -u CI HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 && fail "con otro comando el recibo no debía valer"
+    printf '%s\n' "RESULT_CACHE='install'" >>"$DEST_DIR/init.config.sh"
+    (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 && fail "RESULT_CACHE con install debía fallar"
+    assert_contains "$OUTPUT_FILE" "'install' no se puede guardar"
+    rm -rf "$DEST_DIR/.git" "$DEST_DIR/.harness-logs" "$DEST_DIR/archivo-nuevo.txt"
+    cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
+  fi
+
+  # El resumen compacto lo lee un modelo: lo que parece un secreto se tapa
+  printf '%s\n' "TEST_CMD='echo \"error: API_KEY=supersecreto123 Bearer abcdefghijklmn\"; exit 1'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" HARNESS_COMPACT=1 bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "el test con secreto debía fallar"
+  fi
+  grep -Fq 'API_KEY=[oculto]' "$OUTPUT_FILE" || fail "el resumen debía conservar la línea con el secreto tapado"
+  if grep -Fq 'supersecreto123' "$OUTPUT_FILE" || grep -Fq 'abcdefghijklmn' "$OUTPUT_FILE"; then
+    fail "el resumen compacto mostró un secreto"
+  fi
+  cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
+
+  # HARNESS_COMPACT=1: la salida va a .harness-logs/ y aquí solo el resumen
+  printf '%s\n' "TEST_CMD='seq 1 500; echo \"boom error\" >&2; exit 3'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" HARNESS_COMPACT=1 bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "en modo compacto un test fallido debía seguir fallando"
+  fi
+  grep -Fq 'test falló (exit 3, 501 líneas)' "$OUTPUT_FILE" || fail "el resumen compacto no dio el código y las líneas"
+  grep -Fq 'boom error' "$OUTPUT_FILE" || fail "el resumen compacto perdió la línea del error"
+  if grep -qx '250' "$OUTPUT_FILE"; then fail "el modo compacto copió la salida entera"; fi
+  [ "$(wc -l <"$DEST_DIR/.harness-logs/test.log" | tr -d ' ')" = 501 ] || fail "la salida completa debía quedar en .harness-logs/test.log"
+  if grep -q harness-logs <<<"$(cd "$DEST_DIR" && git status --porcelain 2>/dev/null)"; then fail ".harness-logs debía quedar fuera de git"; fi
+  # Igual que sin el modo compacto: un fallo a mitad de comando para el resto
+  printf '%s\n' "TEST_CMD='false; echo siguio >siguio.txt'" >>"$DEST_DIR/init.config.sh"
+  if (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" HARNESS_COMPACT=1 bash ./init.sh) >"$OUTPUT_FILE" 2>&1; then
+    fail "en modo compacto un fallo a mitad de TEST_CMD debía fallar"
+  fi
+  [ ! -e "$DEST_DIR/siguio.txt" ] || fail "el modo compacto siguió tras un fallo a mitad de comando"
+  printf '%s\n' "TEST_CMD='seq 1 500'" >>"$DEST_DIR/init.config.sh"
+  (cd "$DEST_DIR" && HARNESS_JSON_RUNTIME="$json_runtime" HARNESS_COMPACT=1 bash ./init.sh) >"$OUTPUT_FILE" 2>&1 ||
+    fail "en modo compacto un test que pasa debía pasar"
+  grep -Fq '(500 líneas de salida en .harness-logs/test.log)' "$OUTPUT_FILE" || fail "el modo compacto no resumió la salida correcta"
+  rm -rf "$DEST_DIR/.harness-logs"
+  cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
+
   mkdir -p "$DEST_DIR/specs/feature-bloqueada"
   cp \
     "$DEST_DIR/specs/_template/requirements.md" \
@@ -244,5 +352,60 @@ if bash "$ROOT_DIR/apply-template.sh" >"$OUTPUT_FILE" 2>&1; then
   fail "el instalador aceptó una invocación sin argumentos"
 fi
 assert_contains "$OUTPUT_FILE" 'Uso:'
+
+# scripts/harness: una puerta para todo
+CLI="$TMP_DIR/cli"
+mkdir -p "$CLI"
+bash "$ROOT_DIR/apply-template.sh" "$CLI" demo >/dev/null 2>&1 || fail "no se pudo instalar el proyecto para scripts/harness"
+cat >"$CLI/feature_list.json" <<'JSON'
+[
+ {"id":1,"name":"alta","status":"done"},
+ {"id":2,"name":"baja","status":"spec_ready"},
+ {"id":3,"name":"informe","status":"pending"}]
+JSON
+(cd "$CLI" && bash scripts/harness) >"$OUTPUT_FILE" 2>&1 || fail "harness status falló"
+grep -Fq 'Features: 3 · 1 pending · 1 spec_ready · 1 done' "$OUTPUT_FILE" || fail "harness status no contó las features"
+grep -Fq 'Siguiente (spec aprobada): baja' "$OUTPUT_FILE" || fail "harness status no dijo cuál sigue"
+grep -Fq 'Contexto fijo por sesión' "$OUTPUT_FILE" || fail "harness status no dio el coste de las skills"
+(cd "$CLI" && HARNESS_WATCH_ONCE=1 bash scripts/harness watch 1) >"$OUTPUT_FILE" 2>&1 || fail "harness watch falló"
+grep -Fq 'harness watch · cada 1 s' "$OUTPUT_FILE" || fail "harness watch no dibujó la cabecera"
+(cd "$CLI" && bash scripts/harness skills list) >"$OUTPUT_FILE" 2>&1 || fail "harness skills no llegó a skills-lock"
+grep -Fq 'harness-cambio-minimo' "$OUTPUT_FILE" || fail "harness skills list no listó las skills"
+if (cd "$CLI" && bash scripts/harness watch abc) >"$OUTPUT_FILE" 2>&1; then fail "harness watch abc debía fallar"; fi
+if (cd "$CLI" && bash scripts/harness nada) >"$OUTPUT_FILE" 2>&1; then fail "una orden desconocida debía fallar"; fi
+grep -Fq 'orden desconocida' "$OUTPUT_FILE" || fail "harness no explicó la orden desconocida"
+grep -Fq 'harness check [--fresh]' <<<"$(cd "$CLI" && bash scripts/harness help)" || fail "harness help no mostró el uso"
+
+# --preguntar: repite lo inválido y escribe solo valores válidos
+ASK="$TMP_DIR/preguntar"
+mkdir -p "$ASK"
+printf 'maximo\nstandard\nsrc/auth/* "x"\nsrc/auth/* db/migrations/*\ntests\ntest lint\n' |
+  bash "$ROOT_DIR/apply-template.sh" --preguntar "$ASK" demo >"$OUTPUT_FILE" 2>&1 || fail "--preguntar falló"
+grep -q '^HARNESS_PROFILE="standard"$' "$ASK/init.config.sh" || fail "--preguntar no guardó el perfil"
+grep -q '^CRITICAL_PATHS="src/auth/\* db/migrations/\*"$' "$ASK/init.config.sh" || fail "--preguntar no guardó las rutas críticas"
+grep -q '^REQUIRED_CHECKS="test lint"$' "$ASK/init.config.sh" || fail "--preguntar no guardó los controles"
+grep -Fq "'tests' no existe" "$OUTPUT_FILE" || fail "--preguntar no explicó el control inválido"
+bash -n "$ASK/init.config.sh" || fail "--preguntar dejó init.config.sh roto"
+if bash "$ROOT_DIR/apply-template.sh" --upgrade --preguntar "$ASK" >"$OUTPUT_FILE" 2>&1; then fail "--preguntar con --upgrade debía fallar"; fi
+
+# --upgrade añade a init.config.sh las opciones nuevas (vacías o comentadas),
+# sin tocar lo que el proyecto ya tenía, y una sola vez
+OLD_CFG="$TMP_DIR/config-viejo"
+mkdir -p "$OLD_CFG"
+bash "$ROOT_DIR/apply-template.sh" "$OLD_CFG" demo >/dev/null 2>&1 || fail "no se pudo instalar el proyecto de la prueba de configuración"
+awk '/^# Perfil del proyecto/ { skip = 1 } skip && /^$/ { skip = 0; next } !skip' "$OLD_CFG/init.config.sh" |
+  sed 's/^TEST_CMD=""/TEST_CMD="echo mio"/' >"$TMP_DIR/cfg" && cat "$TMP_DIR/cfg" >"$OLD_CFG/init.config.sh"
+grep -q '^HARNESS_PROFILE=' "$OLD_CFG/init.config.sh" && fail "la preparación no quitó HARNESS_PROFILE"
+bash "$ROOT_DIR/apply-template.sh" --upgrade --dry-run "$OLD_CFG" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade --dry-run falló"
+grep -Fq 'se añadirían opciones nuevas' "$OUTPUT_FILE" || fail "--dry-run no avisó de las opciones nuevas"
+grep -q '^HARNESS_PROFILE=' "$OLD_CFG/init.config.sh" && fail "--dry-run cambió init.config.sh"
+bash "$ROOT_DIR/apply-template.sh" --upgrade "$OLD_CFG" >"$OUTPUT_FILE" 2>&1 || fail "--upgrade falló"
+grep -Fq 'CRITICAL_PATHS HARNESS_PROFILE' "$OUTPUT_FILE" || fail "--upgrade no dijo qué opciones añadió"
+grep -q '^HARNESS_PROFILE=""$' "$OLD_CFG/init.config.sh" || fail "--upgrade no añadió HARNESS_PROFILE vacío"
+grep -q '^TEST_CMD="echo mio"$' "$OLD_CFG/init.config.sh" || fail "--upgrade cambió un valor del proyecto"
+bash -n "$OLD_CFG/init.config.sh" || fail "init.config.sh quedó con errores de sintaxis"
+bash "$ROOT_DIR/apply-template.sh" --upgrade "$OLD_CFG" >"$OUTPUT_FILE" 2>&1 || fail "el segundo --upgrade falló"
+grep -Fq 'opciones nuevas' "$OUTPUT_FILE" && fail "el segundo --upgrade volvió a añadir opciones"
+[ "$(grep -c '^HARNESS_PROFILE=' "$OLD_CFG/init.config.sh")" = 1 ] || fail "HARNESS_PROFILE quedó repetido"
 
 printf 'PASS: instalación, placeholders, idempotencia y errores verificados\n'

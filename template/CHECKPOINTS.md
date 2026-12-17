@@ -61,6 +61,8 @@
 - [ ] `specs/<feature>/requirements.md` existe con `status: approved` en el frontmatter
 - [ ] La casilla "Aprobado por humano" está marcada con fecha `YYYY-MM-DD`
 - [ ] Ningún requisito fue modificado después de la aprobación sin pasar de nuevo por el gate
+      (`scripts/validate-feature-gates` lo comprueba con git: compara los requisitos con
+      el commit que trajo la línea de aprobación actual)
 
 ---
 

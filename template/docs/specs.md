@@ -95,6 +95,13 @@ de la aplicación use uno de ellos en particular.
 6. Solo tras la aprobación, el leader puede lanzar implementer
 ```
 
+**La aprobación cubre lo que se aprobó.** `./init.sh` compara los requisitos
+(las líneas `- **R<n>**…` y su continuación) con los del commit que trajo la
+línea `Aprobado por humano` actual. Si cambiaron después, la feature no puede
+seguir en `spec_ready` ni en `in_progress`; en `done` solo avisa. Para
+renovarla, el humano revisa la spec y cambia esa línea: pone una fecha nueva o,
+si es el mismo día, añade una nota al final (`… (fecha: 2026-12-17) revisada`).
+
 ## Notación EARS (Easy Approach to Requirements Syntax)
 
 ```

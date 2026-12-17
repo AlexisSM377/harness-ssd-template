@@ -1,7 +1,9 @@
 # harness-sdd-template — Status
 
-**Última actualización**: 2026-07-28
-**Componentes del template**: 8/8 base + skills/ (nuevo)
+**Última actualización**: 2026-12-17
+**Versión**: Harness SDD 2.0 (planes 027–031) en la rama `feat/harness-2.0`, pendiente de CI y merge
+**Licencia**: MIT (`LICENSE`)
+**Pruebas**: 16 suites en `bash tests/run.sh` (~7,5 min en Linux), ShellCheck 0.12 sin avisos
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
@@ -131,12 +133,71 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
   anteriores y une cambios, `MAX_IN_PROGRESS`, `AUDIT_EXCLUDE`, guardián sin falsos
   positivos por texto, aviso de specs que esperan aprobación y trazabilidad que
   no cuadra, y lista de entrega del implementer con los rechazos más repetidos.
+- **Harness SDD 2.0** (planes 027–031, 2026-12-17). Todo es opcional: sin
+  configurar nada, un proyecto funciona igual que antes.
+  - Verificación:
+    - `REQUIRED_CHECKS` y perfiles `HARNESS_PROFILE` lite/standard/full;
+    - `CRITICAL_PATHS` sube una feature a full, con revisión por otro agente;
+    - salida compacta (`HARNESS_COMPACT=1`) con secretos tapados;
+    - recibos (`RESULT_CACHE`) que nunca se usan en CI, en full ni al integrar.
+  - Aprobación:
+    - deja de valer si los requisitos cambian después de su commit;
+    - opcionalmente, exige un commit firmado por `APPROVERS`.
+  - Equipo de agentes:
+    - una sola instalación al integrar;
+    - mínimos de disco y memoria, como mucho un agente por núcleo;
+    - `MAX_FIX_ROUNDS`, y para ante un fallo idéntico;
+    - limpieza de copias (`cleanup`) e informe (`report`) con las rondas por feature.
+  - Skills y tokens:
+    - `harness-stack-skills` propone, por stack y arquitectura, la guía oficial
+      del framework, reglas por módulo y activación manual, con su coste en contexto;
+    - skill `harness-cambio-minimo`;
+    - `skills-lock audit` (alcance, cliente, coste, colisiones);
+    - `skills-lock sync-clients` (`.agents/skills/` para Codex, Gemini y Antigravity).
+  - Uso diario:
+    - `scripts/harness`: `status`, `check`, `doctor`, `watch`, `team`, `skills`, `report`, `hooks`;
+    - `apply-template.sh --preguntar`;
+    - `--upgrade` añade las opciones nuevas de `init.config.sh` sin tocar las del proyecto.
+  - Seguridad con cualquier agente: hooks de git en `.githooks/`. Bloquean secretos,
+    skills sin registrar, push forzado y borrar ramas. El guardián de Claude
+    impide saltárselos con `--no-verify` o cambiando `core.hooksPath`.
+  - Detalle de cada parte en `plans/027` a `plans/031`.
 - `plans/` — usado por el skill `/improve` para planes de mejora de este
-  mismo repo (plantilla). Planes 001-010 ejecutados y mergeados a `main`.
+  mismo repo (plantilla). Planes 001–026 en `main`; 027–031 en `feat/harness-2.0`.
+
+---
+
+## Pendiente
+
+- Que el CI (Ubuntu y macOS) pase en el PR de `feat/harness-2.0` y fusionarlo.
+  Hasta ahora todo se ha probado solo en Linux.
+- Etiquetar la versión (`v2.0.0`) al fusionar.
+- Probar la 2.0 en un proyecto real: `--upgrade`, `bash scripts/harness hooks`
+  y un ciclo completo con `agent-team`.
+
+**Fuera de alcance hasta nuevo aviso** (decisión del humano, 2026-12-17; quizá en
+otro proyecto):
+
+- runtime en Rust con TUI completa;
+- OmniRoute;
+- presupuesto en tokens reales: los clientes no exponen los tokens a los scripts.
+  El tope que sí existe es `MAX_FIX_ROUNDS`.
 
 ---
 
 ## Última sesión
+
+**2026-12-17** — Harness SDD 2.0 a partir de una revisión externa, el "Plan
+integral de evolución" (R1–R80) y el anexo de skills y tokens (R81–R88). Se
+hizo en cinco rondas (planes 027–031), cada una con sus pruebas. La suite
+completa está en verde y ShellCheck limpio en Linux. Durante el trabajo se
+corrigieron tres fallos:
+
+- un paso llamado dentro de `||`, que hacía que bash ignorara `set -e`;
+- dos `grep -q` al final de tuberías con `pipefail`.
+
+Se eligió la licencia MIT. El CI pasó de 10 a 25 minutos: la suite tarda unos
+7,5 min en Linux.
 
 **2026-12-15** — Plan 024: auditoría ejecutando el harness de verdad (Claude Code,
 Bash 3.2, ShellCheck, clon con `core.autocrlf`, actualizaciones con cambios

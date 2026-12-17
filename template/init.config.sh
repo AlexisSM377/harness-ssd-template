@@ -14,6 +14,17 @@ REQUIRED_TOOLS=()
 # no hace falta: cada agente ya tiene su copia.
 # MAX_IN_PROGRESS=2
 
+# scripts/agent-team no crea otra copia si el disco libre baja de este mínimo,
+# en MiB (por defecto 2048; 0 lo desactiva). Súbelo si cada copia instala o
+# compila mucho.
+# MIN_FREE_DISK_MIB=10240
+# Lo mismo con la memoria disponible para lanzar otro agente, en MiB (por
+# defecto 1024; 0 lo desactiva). Además, nunca va más de un agente por núcleo.
+# MIN_FREE_RAM_MIB=4096
+# Rondas de corrección por feature antes de pararla y preguntarte (por
+# defecto 3). Es el tope de gasto: cada ronda es otro agente trabajando.
+# MAX_FIX_ROUNDS=2
+
 # Variables de entorno críticas, ej: ("DATABASE_URL" "JWT_SECRET")
 REQUIRED_ENV_VARS=()
 
@@ -32,6 +43,40 @@ BUILD_CMD=""
 TEST_CMD=""
 LINT_CMD=""
 TYPECHECK_CMD=""
+
+# Perfil del proyecto (lo decide el humano): lite, standard o full. Cada uno
+# exige un mínimo de controles, que se suma a REQUIRED_CHECKS:
+#   lite: test · standard: build test · full: build test lint typecheck format audit
+# Vacío = como siempre. Con full, scripts/agent-team no deja que revise la
+# feature el mismo agente que la implementó.
+HARNESS_PROFILE=""
+# Rutas en las que un error sale caro (autenticación, permisos, migraciones,
+# pagos): si la rama de una feature toca alguna, agent-team la prueba y la
+# revisa con perfil full aunque el proyecto tenga otro. Globs separados por
+# espacios, por ejemplo:
+# CRITICAL_PATHS="src/auth/* database/migrations/* src/billing/*"
+CRITICAL_PATHS=""
+
+# Controles obligatorios (los decide el humano). Vacío = como siempre: un
+# comando vacío solo avisa y init.sh puede quedar en verde sin tests. Con un
+# control aquí, dejar su comando vacío hace fallar init.sh. Valores: install
+# build test lint typecheck format audit. Recomendado en cuanto haya tests:
+# REQUIRED_CHECKS="test"
+REQUIRED_CHECKS=""
+
+# Recibos: los pasos de esta lista no se repiten si ya pasaron con el mismo
+# código (versionado, cambiado y nuevo), el mismo comando y el mismo perfil.
+# Ahorra tiempo en las vueltas de un agente. Nunca se usan en CI, con perfil
+# full, con HARNESS_FRESH=1, al integrar con agent-team ni para el revisor.
+# No ven variables de entorno ni archivos ignorados por git (.env).
+# Valores: build test lint typecheck.
+# RESULT_CACHE="lint typecheck test"
+
+# Aprobación firmada (opcional): identidades (correo del firmante) que pueden
+# aprobar specs. Con esto, la línea «Aprobado por humano» solo vale si entró en
+# un commit con firma válida (git commit -S) de alguna de ellas. Necesita git
+# configurado para verificar firmas (gpg, o gpg.ssh.allowedSignersFile con SSH).
+# APPROVERS="tu-correo@ejemplo.com"
 
 # Formato del código (skill harness-code-format). El hook .claude/hooks/format
 # ya formatea cada archivo que edita el agente; esto comprueba el proyecto

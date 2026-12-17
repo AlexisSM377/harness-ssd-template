@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # apply-template.sh — instala o actualiza el harness SDD en un proyecto
 #
-# Instalar:    ./apply-template.sh <dir-proyecto-destino> <nombre-proyecto> [stack]
+# Instalar:    ./apply-template.sh [--preguntar] <dir-proyecto-destino> <nombre-proyecto> [stack]
 # Actualizar:  ./apply-template.sh --upgrade [--dry-run] <dir-proyecto-destino>
 set -euo pipefail
 
@@ -11,7 +11,7 @@ MANIFEST_REL=".claude/harness-manifest.tsv"
 TAB="$(printf '\t')"
 
 usage() {
-  echo "Uso: $0 <dir-proyecto-destino> <nombre-proyecto> [stack]"
+  echo "Uso: $0 [--preguntar] <dir-proyecto-destino> <nombre-proyecto> [stack]"
   echo "     $0 --upgrade [--dry-run] <dir-proyecto-destino>"
   echo ""
   echo "  <dir-proyecto-destino>  Debe existir ya (este script no lo crea)."
@@ -27,17 +27,21 @@ usage() {
   echo "              versión nueva queda al lado como <archivo>.harness-new."
   echo "              Nunca toca specs, estado ni configuración del proyecto."
   echo "  --dry-run   Con --upgrade: muestra el plan sin cambiar nada."
+  echo "  --preguntar Al instalar: pregunta el perfil, las rutas críticas y los controles"
+  echo "              obligatorios y los deja en init.config.sh (Enter deja cada uno vacío)."
   exit 1
 }
 
 # ── Argumentos ───────────────────────────────
 upgrade=false
 dry_run=false
+ask=false
 positional=()
 for arg in "$@"; do
   case "$arg" in
     --upgrade) upgrade=true ;;
     --dry-run) dry_run=true ;;
+    --preguntar) ask=true ;;
     -h|--help) usage ;;
     -*) echo "Opción desconocida: $arg" >&2; usage ;;
     *) positional+=("$arg") ;;
@@ -46,6 +50,7 @@ done
 
 if [ "$upgrade" = true ]; then
   [ "${#positional[@]}" -eq 1 ] || usage
+  [ "$ask" = false ] || { echo "--preguntar solo se usa al instalar" >&2; usage; }
 else
   [ "$dry_run" = false ] || { echo "--dry-run solo se usa con --upgrade" >&2; usage; }
   [ "${#positional[@]}" -ge 2 ] && [ "${#positional[@]}" -le 3 ] || usage
@@ -593,6 +598,46 @@ if [ "$dry_run" = false ]; then
 fi
 
 echo ""
+# init.config.sh es del proyecto y --upgrade no lo sustituye. Las opciones que
+# la plantilla añadió después se agregan al final, con su explicación y su
+# valor vacío o comentado, que no cambia nada hasta que el humano lo decida.
+if [ "$upgrade" = true ] && [ -f "$DEST_DIR/init.config.sh" ] && [ -f "$TEMPLATE_DIR/init.config.sh" ]; then
+  new_options="$(awk '
+    FNR == 1 { file++ }
+    file == 1 {
+      if (match($0, /^#? ?[A-Z][A-Z0-9_]*=/)) { v = substr($0, RSTART, RLENGTH); gsub(/[# =]/, "", v); have[v] = 1 }
+      next
+    }
+    { # La plantilla, por párrafos separados por líneas en blanco
+      if ($0 ~ /^[[:space:]]*$/) { flush(); next }
+      block = block $0 "\n"
+      if (match($0, /^#? ?[A-Z][A-Z0-9_]*=/)) { v = substr($0, RSTART, RLENGTH); gsub(/[# =]/, "", v); vars = vars " " v }
+    }
+    function flush(   n, i, list, missing) {
+      if (block != "" && vars != "") {
+        n = split(vars, list, " "); missing = 1
+        for (i = 1; i <= n; i++) if (list[i] == "PROJECT_NAME" || have[list[i]]) missing = 0
+        if (missing) printf "%s\n", block
+      }
+      block = ""; vars = ""
+    }
+    END { flush() }
+  ' "$DEST_DIR/init.config.sh" "$TEMPLATE_DIR/init.config.sh")"
+  if [ -n "$new_options" ]; then
+    names="$(printf '%s\n' "$new_options" | sed -n 's/^#\{0,1\} \{0,1\}\([A-Z][A-Z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')"
+    if [ "$dry_run" = true ]; then
+      echo "init.config.sh: se añadirían opciones nuevas, vacías o comentadas (sin efecto hasta que las rellenes): $names"
+    else
+      {
+        printf '\n# ── Opciones nuevas del harness (añadidas por --upgrade el %s) ──\n' "$(date +%Y-%m-%d)"
+        printf '# Vacías o comentadas no cambian nada: rellénalas si te sirven.\n\n'
+        printf '%s\n' "$new_options"
+      } >>"$DEST_DIR/init.config.sh"
+      echo "init.config.sh: añadidas al final opciones nuevas, vacías o comentadas (sin efecto hasta que las rellenes): $names"
+    fi
+  fi
+fi
+
 # Skills que el proyecto ya tenía antes de que existiera el registro: ./init.sh
 # las rechaza hasta que alguien las registre
 if [ "$upgrade" = true ] && [ "$dry_run" = false ]; then
@@ -620,6 +665,45 @@ if [ "$upgrade" = true ]; then
   echo ""
   echo "Después ejecuta ./init.sh dentro de $DEST_DIR"
   exit 0
+fi
+
+# ── Preguntas (--preguntar) ──────────────────
+# Las respuestas se validan antes de escribirlas: init.config.sh se ejecuta
+set_config() { # variable valor
+  local tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/harness-config.XXXXXX")"
+  awk -v v="$1" -v val="$2" 'index($0, v "=\"\"") == 1 && !done { print v "=\"" val "\""; done = 1; next } { print }' \
+    "$DEST_DIR/init.config.sh" >"$tmp"
+  cat "$tmp" >"$DEST_DIR/init.config.sh"
+  rm -f "$tmp"
+}
+# Pregunta hasta tener una respuesta válida (o Enter); la deja en REPLY
+ask_valid() { # pregunta validador
+  while :; do
+    printf '%s ' "$1"
+    IFS= read -r REPLY || { REPLY=""; return 0; }
+    [ -z "$REPLY" ] || "$2" "$REPLY" || continue
+    return 0
+  done
+}
+valid_profile() { case "$1" in lite|standard|full) return 0 ;; esac; echo "  Escribe lite, standard o full, o pulsa Enter"; return 1; }
+valid_paths() { case "$1" in *[\"\$\`\\\']*) echo "  Sin comillas, \$, \` ni \\"; return 1 ;; esac; }
+valid_checks() {
+  local check
+  for check in $1; do
+    case "$check" in install|build|test|lint|typecheck|format|audit) ;; *) echo "  '$check' no existe: usa install build test lint typecheck format audit"; return 1 ;; esac
+  done
+}
+if [ "$ask" = true ] && [ -f "$DEST_DIR/init.config.sh" ]; then
+  echo ""
+  echo "Configuración (Enter = dejarlo vacío; se cambia luego en init.config.sh)"
+  ask_valid "Perfil: lite (solo tests), standard (build y tests) o full (todo):" valid_profile
+  [ -z "$REPLY" ] || set_config HARNESS_PROFILE "$REPLY"
+  ask_valid "Rutas críticas (globs separados por espacios, p. ej. src/auth/* migrations/*):" valid_paths
+  [ -z "$REPLY" ] || set_config CRITICAL_PATHS "$REPLY"
+  ask_valid "Controles obligatorios (install build test lint typecheck format audit):" valid_checks
+  [ -z "$REPLY" ] || set_config REQUIRED_CHECKS "$REPLY"
+  echo "Guardado en init.config.sh: HARNESS_PROFILE, CRITICAL_PATHS y REQUIRED_CHECKS"
 fi
 
 if [ "$copied" -eq 0 ]; then

@@ -61,6 +61,7 @@ case "$1 ${2:-}" in
     echo "$path" >"$FAKE/ws/$ws"
     printf '{"result":{"workspace":{"workspace_id":"%s"},"worktree":{"path":"%s"}}}\n' "$ws" "$path" ;;
   "worktree remove")
+    [ ! -f "$FAKE/remove-falla" ] || { echo "Error: la copia tiene cambios" >&2; exit 1; }
     path="$(cat "$FAKE/ws/$(value --workspace "$@")")"
     git -C "$path" worktree remove "$path" ;;
   "tab create")
@@ -136,7 +137,7 @@ else
 fi
 AGENT
 chmod +x "$TMP_DIR"/bin/*
-export PATH="$TMP_DIR/bin:$PATH" AGENT_TEAM_POLL=0 AGENT_TEAM_QUIET=0
+export PATH="$TMP_DIR/bin:$PATH" AGENT_TEAM_POLL=0 AGENT_TEAM_QUIET=0 AGENT_TEAM_MIN_FREE_MIB=0 AGENT_TEAM_MIN_FREE_RAM_MIB=0 AGENT_TEAM_CPUS=16
 
 # ── Proyecto con producto, stack y specs aprobados ────────────
 mkdir -p "$APP"
@@ -190,6 +191,7 @@ sed 's/| \[ \] | \(codex\|claude\) |/| [x] | \1 |/; s/- \[ \] Aprobado por human
 sed -e 's/| \[ \] | codex |/| [x] | codex |/' -e 's/| \[ \] | claude |/| [x] | claude |/' "$TMP_DIR/f" >"$PROFILE"
 team doctor
 assert_contains "$OUTPUT_FILE" 'equipo aprobado: claude codex · hasta 3 a la vez'
+assert_contains "$OUTPUT_FILE" 'codex y agy no ven las skills del proyecto'
 
 # ── Reparto: qué puede ir a la vez ────────────────────────────
 features '[
@@ -205,6 +207,23 @@ team plan || fail "plan falló"
 for line in '▶ a puede' '▶ b puede' '… dentro-de-a espera: toca lo mismo que a (src/a/x.ts)' '▶ parecida puede' \
   '… tras-a espera: depende de a' '… sin-archivos espera: no dice qué archivos toca' '… sin-spec espera: sin spec aprobada' \
   '… cuarta espera: en cola: máximo 3'; do assert_contains "$OUTPUT_FILE" "$line"; done
+# Sin espacio en disco no se crea otra copia: espera con el motivo
+AGENT_TEAM_MIN_FREE_MIB=999999999 team plan || fail "plan sin disco falló"
+assert_contains "$OUTPUT_FILE" '… a espera: sin espacio: quedan'
+refute_contains "$OUTPUT_FILE" 'puede empezar'
+if AGENT_TEAM_MIN_FREE_MIB=999999999 team start a; then fail "sin disco no debía crear la copia de a"; fi
+assert_contains "$OUTPUT_FILE" 'MIN_FREE_DISK_MIB'
+[ ! -d "$TMP_COPIES/a" ] || fail "sin disco se creó la copia de a"
+# Sin memoria tampoco, y nunca más agentes que núcleos
+if [ -r /proc/meminfo ] || command -v vm_stat >/dev/null 2>&1; then
+  AGENT_TEAM_MIN_FREE_RAM_MIB=999999999 team plan || fail "plan sin memoria falló"
+  assert_contains "$OUTPUT_FILE" '… a espera: sin memoria: quedan'
+  assert_contains "$OUTPUT_FILE" 'MIN_FREE_RAM_MIB'
+  refute_contains "$OUTPUT_FILE" 'puede empezar'
+fi
+AGENT_TEAM_CPUS=1 team plan || fail "plan con un núcleo falló"
+assert_contains "$OUTPUT_FILE" 'en cola: máximo 1 a la vez (1 núcleos)'
+[ "$(grep -c 'puede empezar' "$OUTPUT_FILE")" = 1 ] || fail "con un núcleo debía empezar solo una"
 # En una migración se propone ir de una en una, pero manda lo que aprobó el humano
 sed 's/^status: kept/status: migrating/' docs/stack.md >"$TMP_DIR/stack" && cp docs/stack.md "$TMP_DIR/stack.bak" && cp "$TMP_DIR/stack" docs/stack.md
 team plan
@@ -222,6 +241,11 @@ cat >prueba.sh <<'P'
 [ ! -f src-a.txt ] || [ ! -f src-b.txt ] || [ -f compat.txt ]
 P
 sed 's|^TEST_CMD=.*|TEST_CMD="bash prueba.sh"|; s|^INSTALL_CMD=.*|INSTALL_CMD="echo \\$HARNESS_WORKER >.agent-team/instalado"|' init.config.sh >"$TMP_DIR/f" && cat "$TMP_DIR/f" >init.config.sh
+# Cada instalación y cada tanda de pruebas se anota por copia (pasos-<carpeta>)
+cat >>init.config.sh <<CONFIG
+INSTALL_CMD="\$INSTALL_CMD; echo install >>'$TMP_DIR/pasos-'\\\${PWD##*/}"
+TEST_CMD="echo test >>'$TMP_DIR/pasos-'\\\${PWD##*/}; \$TEST_CMD"
+CONFIG
 features '[
  {"id":1,"name":"a","status":"spec_ready","files_affected":["src/a"]},
  {"id":2,"name":"b","status":"spec_ready","files_affected":["src/b"]},
@@ -253,6 +277,24 @@ bash init.sh >"$TMP_DIR/init.log" 2>&1 || fail "init.sh debía pasar tras integr
 awk '$2 == "implementer" { impl[$1] = $3 } $2 == "reviewer" && impl[$1] == $3 { bad = 1 } END { exit bad }' "$FAKE/turnos" ||
   fail "un agente revisó su propio trabajo"
 [ "$(grep -c '^a reviewer' "$FAKE/turnos")" -ge 2 ] || fail "a debía revisarse otra vez tras corregirse"
+# Una instalación al crear la copia y una por cada prueba de integración (la de
+# ./init.sh): agent-team ya no instala otra vez antes de llamarlo
+for f in a b c; do
+  [ -s "$TMP_DIR/pasos-$f" ] || fail "no se anotaron los pasos de $f"
+  [ "$(grep -cx install "$TMP_DIR/pasos-$f")" = "$(($(grep -cx test "$TMP_DIR/pasos-$f") + 1))" ] ||
+    fail "$f instaló de más: $(tr '\n' ' ' <"$TMP_DIR/pasos-$f")"
+done
+grep -qx test "$TMP_DIR/pasos-b" || fail "la integración de b no pasó las pruebas"
+team report || fail "report falló"
+assert_contains "$OUTPUT_FILE" 'integrate'
+assert_contains "$OUTPUT_FILE" 'install'
+assert_contains "$OUTPUT_FILE" 'disco libre más bajo visto'
+assert_contains "$OUTPUT_FILE" 'b: 2 ronda(s) de agente, 1 intento(s) de integrar, 0 fallido(s)'
+assert_contains "$OUTPUT_FILE" 'no son tokens'
+refute_contains "$OUTPUT_FILE" 'instaló'
+# La integración usa la salida compacta: el resumen, no todo el log
+assert_contains .agent-team/metrics.tsv $'\tintegrate\t'
+assert_contains "$FAKE/encargo-a-implementer" 'HARNESS_COMPACT=1 ./init.sh'
 assert_contains "$FAKE/encargo-a-implementer" 'a'
 assert_contains "$FAKE/encargo-b-reviewer" '.claude/agents/reviewer.md'
 assert_contains "$FAKE/log" '--agent implementer --permission-mode auto'
@@ -324,6 +366,10 @@ assert_contains STATUS.md 'nota mía'
 git checkout -q -- STATUS.md
 team integrate e || fail "integrate debía funcionar"
 [ -f src-e.txt ] || fail "e debía integrarse"
+# e se une con g ya integrada (la base avanzó): aun así, una sola instalación
+# por prueba, la de ./init.sh
+[ "$(grep -cx install "$TMP_DIR/pasos-e")" = "$(($(grep -cx test "$TMP_DIR/pasos-e") + 1))" ] ||
+  fail "e instaló de más al integrarse con la base avanzada: $(tr '\n' ' ' <"$TMP_DIR/pasos-e")"
 team stop || fail "stop de todo falló"
 [ -d "$TMP_COPIES/h" ] || fail "stop no debía borrar el trabajo"
 [ ! -e "$FAKE/prohibido" ] || fail "se usó una orden de herdr no permitida: $(cat "$FAKE/prohibido")"
@@ -373,6 +419,64 @@ sed 's/^status: draft/status: approved/' specs/s1/requirements.md >"$TMP_DIR/f" 
 bash init.sh --harness-only >"$OUTPUT_FILE" 2>&1 || fail "init.sh debía pasar con una spec aprobada en pending"
 assert_contains "$OUTPUT_FILE" 'Specs ya aprobadas con la feature aún en pending: s1.'
 [ ! -e "$FAKE/prohibido" ] || fail "se usó una orden de herdr no permitida: $(cat "$FAKE/prohibido")"
+
+# ── Copia que no se puede borrar: queda anotada, nunca se fuerza ─
+rm -rf .agent-team/state/*
+features '[{"id":1,"name":"a","status":"done"},{"id":2,"name":"k","status":"spec_ready","files_affected":["src/k"]}]'
+spec k
+git add -A && git commit -qm 'cuarta tanda'
+touch "$FAKE/remove-falla"
+team run || fail "k debía integrarse aunque su copia no se borre"
+assert_contains "$OUTPUT_FILE" '✓ k integrada'
+assert_contains "$OUTPUT_FILE" 'la copia de k sigue en'
+[ -f src-k.txt ] || fail "k debía integrarse"
+[ -d "$TMP_COPIES/k" ] || fail "la copia de k no debía borrarse"
+git show-ref -q "refs/heads/equipo/k" || fail "la rama de k no debía borrarse si su copia sigue"
+[ -f .agent-team/cleanup/k ] && [ ! -f .agent-team/state/k ] || fail "k debía pasar a cleanup/ y salir de lo que está en marcha"
+team status || fail "status falló"
+assert_contains "$OUTPUT_FILE" 'k · integrada, pero su copia no se borró: Error: la copia tiene cambios'
+bash init.sh --harness-only >"$OUTPUT_FILE" 2>&1 || fail "init.sh debía pasar con una copia pendiente de borrar"
+assert_contains "$OUTPUT_FILE" 'copias integradas sin borrar (k'
+# Con algo sin guardar, ni herdr ni git la borran: se queda
+echo mio >"$TMP_COPIES/k/sin-guardar.txt"
+if team cleanup; then fail "cleanup no debía borrar una copia con archivos sin guardar"; fi
+assert_contains "$OUTPUT_FILE" '… k sigue en'
+[ -f "$TMP_COPIES/k/sin-guardar.txt" ] || fail "cleanup borró un archivo sin guardar"
+rm "$TMP_COPIES/k/sin-guardar.txt"
+team cleanup || fail "cleanup debía borrar la copia limpia"
+assert_contains "$OUTPUT_FILE" '✓ k: copia borrada'
+[ ! -d "$TMP_COPIES/k" ] && [ ! -f .agent-team/cleanup/k ] || fail "cleanup no terminó con k"
+if git show-ref -q "refs/heads/equipo/k"; then fail "la rama de k, ya unida, debía borrarse"; fi
+rm -f "$FAKE/remove-falla"
+team cleanup || fail "cleanup sin nada pendiente debía pasar"
+assert_contains "$OUTPUT_FILE" 'No hay copias pendientes'
+
+# ── Rutas críticas: perfil full, revisión independiente y fallo repetido ─
+rm -rf .agent-team/state/*
+features '[{"id":1,"name":"a","status":"done"},{"id":2,"name":"z","status":"spec_ready","files_affected":["src/z"]}]'
+spec z
+printf '\nCRITICAL_PATHS="src-z.txt"\n' >>init.config.sh
+git add -A && git commit -qm 'quinta tanda'
+team start z claude || fail "start de z falló"
+if team review z claude; then fail "en full no debía revisar quien implementó"; fi
+assert_contains "$OUTPUT_FILE" 'z va con perfil full (toca src-z.txt (CRITICAL_PATHS)): no la puede revisar claude'
+team review z || fail "review de z con otro agente falló"
+# BUILD_CMD está vacío y full lo exige: falla, se manda a corregir una vez
+team integrate z || fail "el primer fallo de z debía mandarse a corregir"
+assert_contains "$OUTPUT_FILE" 'z: perfil full porque toca src-z.txt'
+assert_contains "$TMP_COPIES/z/.agent-team/init.log" 'pero el perfil full lo exige'
+team review z || fail "la segunda revisión de z falló"
+before_turns="$(wc -l <"$FAKE/turnos")"
+if team integrate z; then fail "z no debía integrarse sin build"; fi
+assert_contains "$OUTPUT_FILE" 'falla igual que en la ronda anterior'
+[ "$(wc -l <"$FAKE/turnos")" = "$before_turns" ] || fail "con el mismo fallo no debía lanzarse otro agente"
+[ ! -f src-z.txt ] || fail "z llegó a la rama principal"
+# El humano fija el tope de rondas de corrección
+cp init.config.sh "$TMP_DIR/config.z" && printf 'MAX_FIX_ROUNDS=1\n' >>init.config.sh
+if team fix z; then fail "con MAX_FIX_ROUNDS=1 no debía lanzar otra corrección"; fi
+assert_contains "$OUTPUT_FILE" 'z lleva 1 rondas de corrección'
+cp "$TMP_DIR/config.z" init.config.sh
+rm -rf .agent-team/state/*
 
 # Desactivado: init.sh no vuelve a sugerirlo
 sed 's/^status: on/status: off/' "$PROFILE" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$PROFILE"

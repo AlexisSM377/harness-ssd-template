@@ -9,12 +9,14 @@
 /scripts/detect-stack           text eol=lf
 /scripts/feature-list-query     text eol=lf
 /scripts/format                 text eol=lf
+/scripts/harness                text eol=lf
 /scripts/project-maps           text eol=lf
 /scripts/setup-tools            text eol=lf
 /scripts/skills-lock            text eol=lf
 /scripts/stack-check            text eol=lf
 /scripts/validate-feature-gates text eol=lf
 /.claude/**            text=auto eol=lf
+/.githooks/**          text eol=lf
 /docs/**               text=auto eol=lf
 /specs/**              text=auto eol=lf
 /progress/**           text=auto eol=lf

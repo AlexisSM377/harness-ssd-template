@@ -151,10 +151,28 @@ se ha subido: el `git push` lo decide el humano.
 | `plan` | Qué puede empezar, qué espera y por qué |
 | `specs <feature...>` | Escribir a la vez las specs que faltan |
 | `stop [feature]` | Parar una (o todas). Su copia y su rama se conservan |
+| `cleanup` | Volver a intentar borrar las copias ya integradas que no se pudieron borrar. Nunca fuerza: si tienen algo sin guardar, se quedan |
+| `report` | Tiempo, fallos y salida por fase (instalar, integrar), features que instalaron de más y el disco libre más bajo |
 | `start`, `review`, `fix`, `integrate` | Los pasos de `run`, uno a uno |
 
 El estado está en `.agent-team/` (fuera de git). Si se apaga el equipo, `run`
-retoma donde estaba. Si un agente falla al arrancar sin haber hecho nada (el modelo
+retoma donde estaba. Una copia integrada que herdr no pudo borrar no se
+pierde de vista: queda en `.agent-team/cleanup/` con el motivo, y `status`,
+`./init.sh` y `cleanup` la muestran. Antes de crear una copia se mira el disco
+libre (`MIN_FREE_DISK_MIB` en `init.config.sh`, 2048 por defecto, 0 lo
+desactiva). Si no llega, la feature espera con ese motivo.
+
+No se lanzan más agentes que núcleos tiene la máquina, ni con menos memoria
+libre que `MIN_FREE_RAM_MIB` (1024 por defecto). `MAX_FIX_ROUNDS` (3 por
+defecto) es el tope de rondas de corrección por feature. Codex y Antigravity
+buscan las skills en `.agents/skills/`: si están en el equipo, ejecuta
+`bash scripts/skills-lock sync-clients` (`doctor` lo recuerda).
+
+Si la rama de una feature toca `CRITICAL_PATHS` (o el proyecto tiene
+`HARNESS_PROFILE=full`), se integra con el perfil `full` y no la puede revisar
+el mismo agente que la implementó: hace falta otro agente o un humano. Si
+`./init.sh` falla igual dos veces seguidas al integrar, no se lanza otra ronda
+de corrección: la feature queda esperando al humano con el error. Si un agente falla al arrancar sin haber hecho nada (el modelo
 no responde, por ejemplo), se vuelve a lanzar solo.
 
 ## Límites
