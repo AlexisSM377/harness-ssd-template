@@ -1,7 +1,7 @@
 # harness-sdd-template — Status
 
 **Última actualización**: 2026-12-17
-**Versión**: Harness SDD 2.0 — etiqueta `v2.0.0` en `main` (PR #4, CI en verde en Ubuntu y macOS)
+**Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
 **Pruebas**: 18 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
@@ -30,7 +30,7 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 
 ## Estado actual
 
-- Cambios en `main` posteriores a `v2.0.0` en [la revisión V01–V10](plans/032-auditoria-v01-v10.md). La [segunda revisión V11–V18](plans/033-integracion-y-recursos.md) sustituye el recuento por un informe de casos.
+- Correcciones de `v2.1.0` en [la revisión V01–V10](plans/032-auditoria-v01-v10.md). La [segunda revisión V11–V18](plans/033-integracion-y-recursos.md) sustituye el recuento por un informe de casos.
 - [Resiliencia y presupuesto](plans/034-resiliencia-y-presupuesto.md) añade cuotas de equipo, recuperación, reversión de actualizaciones, pruebas de concurrencia, selección por impacto y control de gasto.
 
 - Los 8 componentes originales (specs, Clean Architecture, Obsidian,
@@ -178,7 +178,6 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 - Validar los adaptadores de consumo con datos reales del proveedor.
   El [presupuesto por ronda](template/docs/team-operations.md) conserva la
   reserva mientras falte el recibo. Una ronda en curso puede superar su reserva.
-- Repetir en macOS la regresión de los planes 032–034 verificada en Linux.
 
 ## Alcance
 

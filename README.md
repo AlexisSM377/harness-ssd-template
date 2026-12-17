@@ -13,7 +13,7 @@ coordinan y verifican el trabajo de los agentes. El comando `scripts/harness`
 y la vista `watch` siguen incluidos. Una aplicación CLI/TUI independiente
 se desarrollaría en otro repositorio.
 
-### Cambios en main posteriores a v2.0.0
+### Novedades de [v2.1.0](https://github.com/AlexisSM377/harness-ssd-template/releases/tag/v2.1.0)
 
 - **Antes de actualizar**, revisa [cómo acreditar las pruebas](template/docs/verification.md).
   Cuando el perfil exige pruebas, el ejecutor debe generar un informe TAP o

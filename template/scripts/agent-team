@@ -1264,7 +1264,7 @@ cmd_run() {
       case " $started " in *" $f "*) continue ;; esac
       started="$started $f"
       if step "$f" "$([ -n "${SPEC_QUEUE:-}" ] && printf start_spec || printf cmd_start)" "$f"; then launched=1; elif [ ! -f "$WORK/state/$f" ]; then
-        failed="$failed✋ $f no pudo empezar: $(cat "$WORK/error" 2>/dev/null || true)
+        failed="${failed}✋ $f no pudo empezar: $(cat "$WORK/error" 2>/dev/null || true)
 "
       fi
     done

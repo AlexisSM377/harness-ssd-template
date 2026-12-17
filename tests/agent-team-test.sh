@@ -413,6 +413,8 @@ assert_contains "$OUTPUT_FILE" 'harness-product-design'
 cat "$TMP_DIR/producto" >docs/product.md
 printf '\nWORKTREE_GROWTH_MIB=999999999\n' >>init.config.sh
 if team specs --all; then fail "specs ignoró el presupuesto de crecimiento"; fi
+assert_contains "$OUTPUT_FILE" "no pudo empezar"
+assert_contains "$OUTPUT_FILE" "MIN_FREE_DISK_MIB"
 git checkout -q -- init.config.sh
 if [ -r /proc/meminfo ] || command -v vm_stat >/dev/null 2>&1; then
   if AGENT_TEAM_MIN_FREE_RAM_MIB=999999999 team specs --all; then fail "specs arrancó sin RAM"; fi
