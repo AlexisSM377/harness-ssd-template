@@ -161,6 +161,7 @@ Con las consultas de `sources.md` (§Necesidades), adaptadas a lo detectado
 | Vulnerabilidades | Siempre | `scripts/audit-deps` y la skill `security-vuln-patch`. Busca solo complementos específicos del lenguaje (análisis estático, por ejemplo). |
 | SEO | Solo con `exposure: public` | Nada. |
 | Migración | Solo en modo migración | La guía `harness-stack-advisor/migration.md` (estrategia, paridad, fases). Busca guías o codemods específicos del par origen → destino y buenas prácticas del destino. |
+| Eficiencia (tokens y velocidad) | Siempre | `harness-cambio-minimo` (tocar solo lo imprescindible), `HARNESS_COMPACT=1` (resumen de pruebas en vez del log), `skills-lock audit` (coste en contexto de cada skill). Busca lo que evita que el agente **adivine y corrija**: la guía o el MCP **oficial** del framework y versión detectados, que da la API correcta a la primera, y reglas por módulo de la arquitectura. Ver "Ahorro y velocidad" abajo. |
 | Mapas del proyecto | Siempre | La skill `docs-project-maps`. No busques alternativas: propón `graphify` y `archify` como herramientas (ver abajo) si no están instalados. `diagram-design` ya viene incluida. |
 
 Además de skills, puedes proponer **herramientas** (no son skills y no ocupan
@@ -173,6 +174,38 @@ contexto) en la sección "Herramientas propuestas" del perfil:
   código, para personas) si `bash scripts/project-maps doctor` dice que faltan.
   Indica en la propuesta qué instala cada uno y que el grafo se construye solo
   con código, sin enviar nada fuera.
+
+#### Ahorro y velocidad según stack y arquitectura
+
+El objetivo es menos código, más limpio y correcto a la primera: cada vuelta
+de corrección cuesta más que lo que ocupa una buena guía. Parte de lo
+detectado (`detect-stack`, `docs/stack.md`, `docs/architecture.md`) y propón,
+en la sección "Ahorro y velocidad" del perfil:
+
+1. **Conocimiento oficial del framework**, una por framework principal: la
+   skill, el MCP o el `llms.txt` del propio proyecto (por ejemplo, el de
+   Laravel para Laravel o las guías de React/Next.js de Vercel para React),
+   ajustado a la versión real. Ahorra porque el agente no inventa APIs ni
+   patrones viejos. Si solo afecta a un módulo, dilo.
+2. **Reglas por módulo** en vez de skills, cuando lo que hace falta son
+   convenciones del propio proyecto: un `.claude/rules/<módulo>.md` con
+   `paths:` (p. ej. `web/src/**/*.tsx` o `app/Http/**`) solo se carga al tocar
+   esas rutas. Saca los módulos de `docs/architecture.md`. Cada regla, en
+   pocas líneas: qué reutilizar (componentes, servicios, helpers que ya
+   existen), dónde va cada cosa y qué no hacer.
+3. **Activación manual** (`disable-model-invocation: true`) para skills
+   grandes o de uso raro: no ocupan contexto hasta que alguien las invoca.
+   Al instalarla, documenta el cambio con `skills-lock relock`.
+4. **Herramientas que filtran salida** (por ejemplo RTK para git, compiladores
+   y tests) solo como herramienta opcional de la máquina, invocada a mano y
+   sin hooks globales. Un solo filtro por comando: si `HARNESS_COMPACT=1` ya
+   resume, no se apila otro encima. Debe conservar el código de salida, el
+   número de casos y el error.
+
+No propongas: skills de "respuestas cortas" (son preferencia personal, van en
+`~/.claude/`, nunca en el proyecto), guías genéricas de "código limpio" que
+dupliquen `harness-cambio-minimo`, ni `/simplify` u otras revisiones que lancen
+varios agentes para cambios pequeños.
 
 ### 7. Revisar cada candidata antes de proponerla
 
@@ -192,6 +225,11 @@ Lee el `SKILL.md` y **todos** los scripts que incluye. Aplica en orden:
    `harness-product-design`) o si sustituye a un agente del harness (escribir
    specs o PRD, planificar e implementar por su cuenta).
 5. **Licencia**: debe declararla. Sin licencia → se rechaza.
+6. **Coste en contexto**: anota cuánto ocupa siempre (su `description`) y al
+   usarla (el resto), en tokens aproximados (bytes / 4; `skills-lock audit`
+   lo calcula una vez instalada). Entre dos que cubren lo mismo, gana la
+   más corta y la de alcance más estrecho. Una skill de más de ~3000 tokens
+   al usarla necesita un motivo concreto en "Por qué".
 
 Anota la revisión del repositorio de origen (commit SHA) que revisaste: es lo
 que se instalará y lo que quedará en el catálogo.
@@ -209,6 +247,8 @@ Proponer de más empeora al agente.
   herramientas. Prefiere las que usan escáneres conocidos y no suben código a
   servicios externos.
 - Prefiere una skill amplia y oficial a varias estrechas.
+- Ninguna skill se precarga en todos los agentes: cada rol carga la que usa
+  cuando la usa. Lo que solo vale para un módulo va como regla por ruta.
 - Si una tecnología no tiene candidata que supere la revisión, déjala en
   "Sin skill adecuada". Es un resultado válido.
 

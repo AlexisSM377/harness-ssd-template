@@ -10,16 +10,28 @@
 | [fixing-motion-performance](fixing-motion-performance/SKILL.md) | El implementer al añadir o arreglar animaciones web que van a tirones, con la librería que ya haya. | [ibelick (UI Skills), revisión 9cbc21e](https://github.com/ibelick/skills/tree/9cbc21ecaadc099e4ba6478b051b615cbe9d066a/skills/fixing-motion-performance) · [MIT](fixing-motion-performance/LICENSE) |
 | [docs-readme-sync](docs-readme-sync/SKILL.md) | Sincronizar los mapas de README.md y AGENTS.md cuando cambia una ruta del harness. | Harness SDD |
 | [harness-stack-advisor](harness-stack-advisor/SKILL.md) | Recomendar el stack para una idea, diagnosticar el de un proyecto existente y proponer mejoras (o endurecerlo si se conserva), o planificar la migración a un stack elegido (equivalencias, fases, tests de paridad, rollback). Prioriza stacks estables, escalables, optimizados y sin fricción al instalar; pnpm en JS/TS. Escribe `docs/stack.md` y espera aprobación. | Harness SDD |
-| [harness-stack-skills](harness-stack-skills/SKILL.md) | El leader detecta el stack con `scripts/detect-stack`, busca skills para él con `find-skills`, las revisa (calidad, seguridad, compatibilidad) y las propone en `.claude/stack-profile.md`. Cubre cada oficio que tenga el proyecto (diseño visual, frontend, backend y API, base de datos; front, back o fullstack) y necesidades transversales: pruebas, deploy, seguridad, vulnerabilidades y SEO (solo si el proyecto es público). Instala solo lo que el humano aprueba. | Harness SDD |
+| [harness-stack-skills](harness-stack-skills/SKILL.md) | El leader detecta el stack con `scripts/detect-stack`, busca skills para él con `find-skills`, las revisa (calidad, seguridad, compatibilidad) y las propone en `.claude/stack-profile.md`. Cubre cada oficio que tenga el proyecto (diseño visual, frontend, backend y API, base de datos; front, back o fullstack) y necesidades transversales: pruebas, deploy, seguridad, vulnerabilidades, SEO (solo si el proyecto es público) y ahorro de tokens: la guía oficial del framework y reglas por módulo de la arquitectura, con su coste en contexto. Instala solo lo que el humano aprueba. | Harness SDD |
 | [docs-project-maps](docs-project-maps/SKILL.md) | Mantener los mapas mientras el proyecto crece: el grafo de graphify para que la IA navegue el código y, en `docs/maps/`, los diagramas de archify (cómo está hecho el código), el del stack (stack-diagram) y los de flujo (diagram-design), 100 % en español, para explicar y presentar cómo funciona el sistema. | Harness SDD |
 | [harness-product-design](harness-product-design/SKILL.md) | Que features e interfaz no salgan genéricas. Entrevista al humano por rondas para escribir `docs/product.md` (usuarios, problema, qué lo hace distinto, vocabulario, reglas, voz) y, si hay interfaz, propone 2 o 3 direcciones visuales y deja la elegida como tokens y reglas en `docs/visual-direction.md`. Espera aprobación. | Harness SDD |
 | [harness-ui-library](harness-ui-library/SKILL.md) | Elegir librería de componentes (Material UI, shadcn/ui, Mantine, Vuetify, Angular Material, Bootstrap, daisyUI…) para el framework de frontend del proyecto: compara y puntúa las mejores, el humano elige una, varias o ninguna en `docs/stack.md` §5.1, y después busca la skill (o el MCP o `llms.txt` oficial) de cada una. No instala. | Harness SDD |
 | [harness-code-format](harness-code-format/SKILL.md) | Que todo el código que escribe el agente quede con formato: oxfmt para JS/TS y web, el formateador oficial para cada lenguaje (ruff, gofmt, rustfmt…) y reglas para formatear a mano los que no tienen. Explica cómo ponerlo en marcha en cada stack. | Harness SDD |
 | [harness-agent-team](harness-agent-team/SKILL.md) | Hacer varias features a la vez con herdr y los agentes instalados (Claude Code, Codex, OpenCode, Antigravity): comprueba qué hay, pide aprobar el equipo una vez y reparte con `scripts/agent-team`. Implementa uno, revisa otro distinto y se integra en local solo lo que pasa `./init.sh`. | Harness SDD |
+| [harness-cambio-minimo](harness-cambio-minimo/SKILL.md) | El implementer, ante un defecto localizado o un cambio pequeño con spec aprobada: toca solo lo imprescindible, reutiliza lo que ya existe y conserva contratos, validaciones y pruebas. No sirve para rediseños ni migraciones. | Harness SDD |
 | [security-vuln-patch](security-vuln-patch/SKILL.md) | Auditar dependencias con `scripts/audit-deps`, triar cada hallazgo (severidad, uso real, tipo de salto) y parchearlo con implementer + reviewer. Las versiones mayores pasan por spec. | Harness SDD |
 
 Las skills que instale `harness-stack-skills` se añaden a esta tabla con su
 origen, revisión y licencia, como las importadas de arriba.
+
+### Ver lo que cuestan y compartirlas con otros agentes
+
+- `bash scripts/skills-lock audit` lista cada skill que ven los agentes: si es
+  del proyecto o personal, para qué cliente, si se carga sola o a mano y
+  cuántos tokens ocupa. Avisa si una skill personal choca con la del proyecto.
+  Solo lee: nunca toca tu carpeta personal.
+- `bash scripts/skills-lock sync-clients` copia estas skills a
+  `.agents/skills/`, donde las buscan Codex, Gemini CLI y Antigravity. La
+  fuente sigue siendo esta carpeta. `./init.sh` avisa si las copias se quedan
+  atrás.
 
 ### Memoria opcional con Claude-Mem
 

@@ -18,7 +18,7 @@ jobs:
   test:
     name: Test on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -61,4 +61,4 @@ jobs:
 
       - name: Lint maintained shell scripts
         shell: bash
-        run: shellcheck --severity=warning apply-template.sh template/init.sh template/scripts/* template/.claude/hooks/* tests/*.sh
+        run: shellcheck --severity=warning apply-template.sh template/init.sh template/scripts/* template/.claude/hooks/* template/.githooks/* tests/*.sh

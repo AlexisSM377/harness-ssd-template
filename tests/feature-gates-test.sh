@@ -126,4 +126,69 @@ for form in '- **R2** **(supuesto)**: THE SYSTEM SHALL y' '- **R2:** THE SYSTEM 
   mv "$FEATURE_DIR/traceability.tmp" "$FEATURE_DIR/traceability.md"
 done
 
+# La aprobación cubre lo que se aprobó: si los requisitos cambian después del
+# commit que la trae, la feature no puede seguir hasta que el humano la renueve
+if command -v git >/dev/null 2>&1; then
+  write_approved_requirements
+  write_complete_traceability
+  (
+    cd "$TMP_DIR"
+    git init -q . && git add -A &&
+      git -c user.name=t -c user.email=t@t.invalid commit -qm aprobada
+  ) || fail "no se pudo preparar el repositorio de prueba"
+  run_gate in_progress || fail "una spec aprobada sin cambios fue rechazada"
+  # Espacios al final y CRLF no cambian lo aprobado
+  sed 's/responder$/responder  /' "$FEATURE_DIR/requirements.md" >"$FEATURE_DIR/requirements.tmp"
+  mv "$FEATURE_DIR/requirements.tmp" "$FEATURE_DIR/requirements.md"
+  run_gate in_progress || fail "un espacio al final no debía invalidar la aprobación"
+  sed 's/THE SYSTEM SHALL responder/THE SYSTEM SHALL responder y avisar/' "$FEATURE_DIR/requirements.md" >"$FEATURE_DIR/requirements.tmp"
+  mv "$FEATURE_DIR/requirements.tmp" "$FEATURE_DIR/requirements.md"
+  expect_rejection in_progress 'los requisitos cambiaron después de la aprobación'
+  expect_rejection spec_ready 'actualiza la línea «Aprobado por humano»'
+  # Una feature ya cerrada solo avisa
+  run_gate "done" || fail "una feature done con la spec retocada solo debía avisar"
+  grep -Fq 'Aviso' "$OUTPUT_FILE" || fail "done debía avisar del cambio tras la aprobación"
+  # Lo mismo, ya con commit: sigue sin cubrirlo la aprobación anterior
+  (cd "$TMP_DIR" && git add -A && git -c user.name=t -c user.email=t@t.invalid commit -qm 'retoca R1')
+  expect_rejection in_progress 'los requisitos cambiaron después de la aprobación'
+  # El humano lo revisa y renueva la aprobación (el mismo día, con una nota)
+  sed 's/(fecha: 2026-07-28)/(fecha: 2026-07-28) revisada/' "$FEATURE_DIR/requirements.md" >"$FEATURE_DIR/requirements.tmp"
+  mv "$FEATURE_DIR/requirements.tmp" "$FEATURE_DIR/requirements.md"
+  run_gate in_progress || fail "la aprobación renovada debía cubrir los requisitos nuevos"
+  (cd "$TMP_DIR" && git add -A && git -c user.name=t -c user.email=t@t.invalid commit -qm 'renueva aprobación')
+  run_gate in_progress || fail "la aprobación renovada con commit debía cubrir los requisitos nuevos"
+  # Un requisito nuevo también cuenta
+  printf -- '- **R3**: THE SYSTEM SHALL algo más\n' >>"$FEATURE_DIR/requirements.md"
+  expect_rejection in_progress 'los requisitos cambiaron'
+  rm -rf "$TMP_DIR/.git"
+fi
+
+# Aprobación firmada: con APPROVERS solo vale si la trae un commit firmado por ellos
+if command -v git >/dev/null 2>&1 && command -v ssh-keygen >/dev/null 2>&1; then
+  write_approved_requirements
+  write_complete_traceability
+  KEYS="$TMP_DIR/.claves"
+  mkdir -p "$KEYS"
+  ssh-keygen -q -t ed25519 -N '' -C humana -f "$KEYS/humana"
+  ssh-keygen -q -t ed25519 -N '' -C agente -f "$KEYS/agente"
+  printf 'humana@ejemplo.invalid %s\nagente@ejemplo.invalid %s\n' "$(cat "$KEYS/humana.pub")" "$(cat "$KEYS/agente.pub")" >"$KEYS/allowed"
+  printf 'APPROVERS="humana@ejemplo.invalid"\n' >"$TMP_DIR/init.config.sh"
+  gitc() { (cd "$TMP_DIR" && git -c user.name=t -c user.email=t@t.invalid -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$KEYS/allowed" "$@"); }
+  (cd "$TMP_DIR" && git init -q . && printf '.claves/\n' >.gitignore)
+  expect_rejection in_progress 'haz commit firmado'
+  gitc add -A && gitc commit -qm 'sin firma'
+  (cd "$TMP_DIR" && git config gpg.format ssh && git config gpg.ssh.allowedSignersFile "$KEYS/allowed")
+  expect_rejection in_progress 'sin firma válida de APPROVERS'
+  run_gate "done" || fail "una feature done sin firma solo debía avisar"
+  # Firmado por una identidad que no está en APPROVERS: tampoco
+  sed 's/(fecha: 2026-07-28)/(fecha: 2026-07-29)/' "$FEATURE_DIR/requirements.md" >"$FEATURE_DIR/requirements.tmp" && mv "$FEATURE_DIR/requirements.tmp" "$FEATURE_DIR/requirements.md"
+  gitc -c user.signingkey="$KEYS/agente" commit -qam 'firma el agente' -S
+  expect_rejection in_progress 'agente@ejemplo.invalid'
+  # Firmado por la humana de la lista: vale
+  sed 's/(fecha: 2026-07-29)/(fecha: 2026-07-30)/' "$FEATURE_DIR/requirements.md" >"$FEATURE_DIR/requirements.tmp" && mv "$FEATURE_DIR/requirements.tmp" "$FEATURE_DIR/requirements.md"
+  gitc -c user.signingkey="$KEYS/humana" commit -qam 'aprueba la humana' -S
+  run_gate in_progress || fail "la aprobación firmada por APPROVERS debía valer"
+  rm -rf "$TMP_DIR/.git" "$TMP_DIR/init.config.sh" "$KEYS" "$TMP_DIR/.gitignore"
+fi
+
 printf 'PASS: gates de aprobación humana y trazabilidad verificados\n'

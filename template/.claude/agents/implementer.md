@@ -81,6 +81,11 @@ Por cada requisito R<n>:
 Durante el ciclo ejecuta los tests del requisito y de sus consumidores afectados.
 Ante un fallo inesperado, usa `.claude/skills/systematic-debugging/SKILL.md`
 para investigar la causa. El rojo esperado de un test nuevo es parte del TDD.
+Para un defecto localizado o un cambio pequeño, sigue
+`.claude/skills/harness-cambio-minimo/SKILL.md`. Toca solo lo imprescindible,
+sin lanzar agentes extra ni `/simplify` para pulirlo. Al entregar, usa
+`HARNESS_COMPACT=1 ./init.sh` y da la ruta de los archivos que cambiaste en vez
+de copiarlos en el informe.
 
 ---
 

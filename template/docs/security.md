@@ -31,6 +31,7 @@ Todo lo que entra desde fuera del proceso y hay que validar en el borde
 | Autorización por operación, con test de acceso denegado | obligatorio | obligatorio |
 | Secretos solo en variables de entorno, nunca en el repo | obligatorio | obligatorio |
 | Auditoría de dependencias (`AUDIT_CMD` en `init.config.sh`) | recomendado | obligatorio |
+| Hooks de git del harness activos (`bash scripts/harness hooks`): secretos y push forzado con cualquier agente | recomendado | obligatorio |
 | Errores sin trazas ni detalles internos hacia el cliente | recomendado | obligatorio |
 | Cabeceras HTTP de seguridad, HTTPS y límites de peticiones | opcional | obligatorio |
 

@@ -16,7 +16,35 @@
 | Cierre administrativo | Leader | Tras actualizar `feature_list.json` y `STATUS.md`, ejecuta `./init.sh --harness-only`. |
 
 Configura en `init.config.sh` el build y la suite completa del proyecto. El
-init completo mide instalación, build y tests por separado. Si faltan
+init completo mide instalación, build y tests por separado.
+
+- **Controles obligatorios.** Un comando vacío solo avisa, y `init.sh` acaba
+  diciendo `Verde sin: …`. Un verde sin tests no acredita pruebas. En cuanto el
+  proyecto tenga tests, el humano pone `REQUIRED_CHECKS="test"` (o más
+  controles) en `init.config.sh`. A partir de ahí, dejar vacío uno de esos
+  comandos hace fallar `init.sh`.
+- **Recibos.** Con `RESULT_CACHE` (build, test, lint, typecheck), un paso que
+  ya pasó con el mismo código, comando y perfil no se repite. La clave cubre
+  lo versionado, lo cambiado y lo nuevo sin ignorar. No ve variables de
+  entorno ni archivos ignorados (`.env`). Nunca se usa en CI, con `full`, con
+  `HARNESS_FRESH=1`, al integrar con `agent-team` ni para el revisor: la
+  verificación final siempre es completa.
+- **Aprobación firmada.** Con `APPROVERS`, `validate-feature-gates` exige que
+  la línea de aprobación haya entrado en un commit con firma válida
+  (`git commit -S`) de una de esas identidades.
+- **Perfiles.** `HARNESS_PROFILE` (`lite`, `standard`, `full`) fija un
+  mínimo de controles: `lite` exige tests; `standard`, build y tests; `full`,
+  además lint, typecheck, formato y auditoría. Si una feature toca
+  `CRITICAL_PATHS`, `agent-team` la prueba con `full` y no deja que la revise
+  el mismo agente que la implementó. Del entorno solo se acepta un perfil más
+  exigente que el del proyecto.
+- **Salida compacta para agentes.** `HARNESS_COMPACT=1 ./init.sh` guarda la
+  salida de cada paso en `.harness-logs/<paso>.log` (fuera de git). En
+  pantalla deja solo el resumen y, si algo falla, las líneas de error y el
+  final. Comprueba lo mismo con menos texto para el modelo. Lo que parece un
+  secreto (`API_KEY=…`, `Bearer …`, `sk-…`, `ghp_…`, contraseñas en URLs)
+  aparece como `[oculto]` en el resumen. Abre el log completo solo si el
+  resumen no basta. Si faltan
 dependencias para empezar el ciclo TDD, instálalas con el comando del proyecto.
 
 Por ejemplo, con Jest puedes ejecutar `pnpm exec jest --runTestsByPath <archivo>`

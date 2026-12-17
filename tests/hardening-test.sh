@@ -141,10 +141,102 @@ init_fails "$SK" 'sin-revisar: instalada sin registrar' --harness-only
 (cd "$SK" && bash scripts/skills-lock add-local sin-revisar) >/dev/null
 init_ok "$SK" --harness-only
 
+# audit: qué ve cada cliente, cuánto contexto ocupa y colisiones con el perfil personal
+FAKE_HOME="$TMP_DIR/home-audit"
+mkdir -p "$FAKE_HOME/.claude/skills/sin-revisar" "$FAKE_HOME/.claude/skills/solo-mia"
+printf -- '---\nname: sin-revisar\ndescription: otra versión\n---\ncuerpo distinto\n' >"$FAKE_HOME/.claude/skills/sin-revisar/SKILL.md"
+printf -- '---\nname: solo-mia\ndescription: resumen breve\ndisable-model-invocation: true\n---\nResponde en español.\n' >"$FAKE_HOME/.claude/skills/solo-mia/SKILL.md"
+chmod 600 "$FAKE_HOME/.claude/skills/solo-mia/SKILL.md"
+before="$(cd "$FAKE_HOME" && find . -type f -exec cksum {} + | LC_ALL=C sort; ls -l .claude/skills/solo-mia/SKILL.md | cut -c1-10)"
+(cd "$SK" && HOME="$FAKE_HOME" bash scripts/skills-lock audit) >"$OUTPUT_FILE" 2>&1 || fail "skills-lock audit falló"
+assert_contains "$OUTPUT_FILE" 'COLISIÓN sin-revisar: copias distintas en proyecto'
+grep -Eq '^solo-mia +personal +claude +manual +0 ' "$OUTPUT_FILE" || fail "audit no marcó solo-mia como personal y manual, sin coste fijo"
+grep -Eq '^harness-cambio-minimo +proyecto +claude +auto ' "$OUTPUT_FILE" || fail "audit no listó harness-cambio-minimo"
+assert_contains "$OUTPUT_FILE" 'Contexto fijo por sesión'
+(cd "$SK" && HOME="$FAKE_HOME" bash scripts/skills-lock audit --collisions) >"$OUTPUT_FILE" 2>&1
+[ "$(grep -c . "$OUTPUT_FILE")" = 1 ] || fail "audit --collisions debía dar solo la colisión"
+cp -R "$FAKE_HOME/.claude/skills/solo-mia" "$SK/.claude/skills/solo-mia"
+(cd "$SK" && HOME="$FAKE_HOME" bash scripts/skills-lock audit --collisions) >"$OUTPUT_FILE" 2>&1
+assert_contains "$OUTPUT_FILE" 'AVISO solo-mia: la misma skill copiada'
+rm -rf "$SK/.claude/skills/solo-mia"
+(cd "$SK" && HOME='' bash scripts/skills-lock audit) >/dev/null 2>&1 || fail "audit sin HOME falló"
+after="$(cd "$FAKE_HOME" && find . -type f -exec cksum {} + | LC_ALL=C sort; ls -l .claude/skills/solo-mia/SKILL.md | cut -c1-10)"
+[ "$before" = "$after" ] || fail "audit cambió el perfil personal"
+
+# Copias para Codex, Gemini y Antigravity: al día, sin tocar lo ajeno
+mkdir -p "$SK/.agents/skills/ajena" && printf -- '---\nname: ajena\n---\n' >"$SK/.agents/skills/ajena/SKILL.md"
+(cd "$SK" && bash scripts/skills-lock sync-clients) >"$OUTPUT_FILE" 2>&1 || fail "sync-clients falló"
+assert_contains "$OUTPUT_FILE" 'Copias para Codex, Gemini y Antigravity'
+[ -f "$SK/.agents/skills/harness-cambio-minimo/SKILL.md" ] || fail "sync-clients no copió harness-cambio-minimo"
+cmp -s "$SK/.claude/skills/find-skills/SKILL.md" "$SK/.agents/skills/find-skills/SKILL.md" || fail "la copia de find-skills no es igual"
+[ -f "$SK/.agents/skills/ajena/SKILL.md" ] || fail "sync-clients borró una skill que no era suya"
+(cd "$SK" && HOME="$FAKE_HOME" bash scripts/skills-lock audit --collisions) >"$OUTPUT_FILE" 2>&1
+! grep -q "AVISO find-skills" "$OUTPUT_FILE" || fail "audit avisó de la copia hecha por sync-clients"
+init_ok "$SK" --harness-only
+printf '\nregla nueva\n' >>"$SK/.claude/skills/sin-revisar/SKILL.md"
+init_fails "$SK" 'no están al día con .claude/skills' --harness-only
+(cd "$SK" && bash scripts/skills-lock sync-clients) >/dev/null 2>&1
+init_ok "$SK" --harness-only
+rm -rf "$SK/.claude/skills/sin-revisar"
+(cd "$SK" && bash scripts/skills-lock sync-clients --check) >"$OUTPUT_FILE" 2>&1 && fail "--check debía fallar con una copia que sobra"
+assert_contains "$OUTPUT_FILE" 'sin-revisar sobra'
+(cd "$SK" && bash scripts/skills-lock sync-clients) >/dev/null 2>&1
+[ ! -e "$SK/.agents/skills/sin-revisar" ] || fail "sync-clients no borró la copia que sobraba"
+rm -rf "$SK/.agents"
+mkdir -p "$SK/.claude/skills/sin-revisar" && printf -- '---\nname: sin-revisar\ndescription: x\n---\n' >"$SK/.claude/skills/sin-revisar/SKILL.md"
+
 rm -rf "$SK/.claude/skills/sin-revisar"
 init_fails "$SK" 'sin-revisar: registrada pero no instalada' --harness-only
 (cd "$SK" && bash scripts/skills-lock remove sin-revisar) >/dev/null
 init_ok "$SK" --harness-only
+
+# Hooks de git del harness: protegen con cualquier agente
+if command -v git >/dev/null 2>&1; then
+  GH="$TMP_DIR/githooks"
+  mkdir -p "$GH"
+  bash "$ROOT_DIR/apply-template.sh" "$GH" demo >/dev/null 2>&1 || fail "no se pudo instalar el proyecto de los hooks"
+  g() { git -C "$GH" -c user.name=t -c user.email=t@t.invalid "$@"; }
+  g init -q && g add -A && g commit -qm base || fail "no se pudo preparar el repositorio de los hooks"
+  (cd "$GH" && bash init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 || true
+  assert_contains "$OUTPUT_FILE" 'Hooks de git del harness sin activar'
+  (cd "$GH" && bash scripts/harness hooks) >"$OUTPUT_FILE" 2>&1 || fail "harness hooks falló"
+  [ "$(git -C "$GH" config core.hooksPath)" = .githooks ] || fail "harness hooks no activó .githooks"
+  (cd "$GH" && bash init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 || true
+  ! grep -q 'Hooks de git del harness sin activar' "$OUTPUT_FILE" || fail "init.sh siguió avisando con los hooks activos"
+  # Secretos: archivo y contenido
+  printf 'X=1\n' >"$GH/config.env.local" && printf 'Y=1\n' >"$GH/.env.produccion"
+  g add -f .env.produccion
+  if g commit -qm secreto 2>"$OUTPUT_FILE"; then fail "pre-commit dejó pasar un .env"; fi
+  assert_contains "$OUTPUT_FILE" 'añade archivos de secretos: .env.produccion'
+  g rm -q --cached .env.produccion
+  printf 'token = "ghp_%s"\n' "abcdefghijklmnopqrstuvwxyz0123456789" >"$GH/ajustes.txt"
+  g add ajustes.txt
+  if g commit -qm token 2>"$OUTPUT_FILE"; then fail "pre-commit dejó pasar un token"; fi
+  assert_contains "$OUTPUT_FILE" 'forma de clave privada o token'
+  ! grep -q 'abcdefghijklmnop' "$OUTPUT_FILE" || fail "pre-commit enseñó el token"
+  printf 'normal\n' >"$GH/ajustes.txt" && g add ajustes.txt
+  g commit -qm normal 2>"$OUTPUT_FILE" || fail "pre-commit rechazó un commit normal"
+  # Skills sin registrar
+  mkdir -p "$GH/.claude/skills/a-mano" && printf -- '---\nname: a-mano\n---\n' >"$GH/.claude/skills/a-mano/SKILL.md"
+  g add .claude/skills/a-mano
+  if g commit -qm skill 2>"$OUTPUT_FILE"; then fail "pre-commit dejó pasar una skill sin registrar"; fi
+  assert_contains "$OUTPUT_FILE" 'no cuadran con .claude/skills/skills.lock'
+  g rm -rq --cached .claude/skills/a-mano && rm -rf "$GH/.claude/skills/a-mano"
+  # Push forzado y borrar rama remota
+  git init -q --bare "$TMP_DIR/remoto.git"
+  g remote add origin "$TMP_DIR/remoto.git" && g push -q origin HEAD:refs/heads/main 2>"$OUTPUT_FILE" || fail "pre-push rechazó un push normal"
+  g commit -q --amend -m reescrito
+  if g push -q --force origin HEAD:refs/heads/main 2>"$OUTPUT_FILE"; then fail "pre-push dejó pasar un push forzado"; fi
+  assert_contains "$OUTPUT_FILE" 'reescribe historia remota'
+  if g push -q origin :refs/heads/main 2>"$OUTPUT_FILE"; then fail "pre-push dejó borrar la rama remota"; fi
+  assert_contains "$OUTPUT_FILE" 'borra la rama remota'
+  # Hooks propios: no se pisan
+  (cd "$GH" && bash scripts/harness hooks --off) >/dev/null 2>&1
+  [ -z "$(git -C "$GH" config core.hooksPath || true)" ] || fail "harness hooks --off no los quitó"
+  g config core.hooksPath mis-hooks
+  if (cd "$GH" && bash scripts/harness hooks) >"$OUTPUT_FILE" 2>&1; then fail "harness hooks pisó un core.hooksPath propio"; fi
+  [ "$(git -C "$GH" config core.hooksPath)" = mis-hooks ] || fail "harness hooks cambió el core.hooksPath propio"
+fi
 
 if command -v git >/dev/null 2>&1; then
   UPSTREAM="$TMP_DIR/upstream"

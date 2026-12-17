@@ -117,6 +117,10 @@ Veredicto: APROBADO / RECHAZADO
 ## Checklist C6 — Spec aprobada
 - [x] / [ ] requirements.md con status: approved y casilla humana marcada
 
+## Alcance del diff
+- [x] / [ ] Cada archivo cambiado tiene una razón en la spec o en el informe
+- [x] / [ ] Un parche corto no quita validaciones, manejo de errores, pruebas ni contrato (menos líneas no es mejor si cambia el comportamiento)
+
 ## Checklist C7 — Sin código huérfano
 - [x] / [ ] Componentes/módulos reemplazados por esta feature fueron eliminados
 - [x] / [ ] Sus tests también fueron eliminados

@@ -15,6 +15,10 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# El perfil puede llegar del entorno (agent-team lo sube a full si un cambio
+# toca CRITICAL_PATHS): se guarda antes de cargar la configuración
+PROFILE_FROM_ENV="${HARNESS_PROFILE:-}"
+
 # shellcheck source=./init.config.sh
 source ./init.config.sh
 
@@ -26,6 +30,138 @@ NC='\033[0m' # No Color
 ok()   { echo -e "${GREEN}✅ $1${NC}"; }
 warn() { echo -e "${YELLOW}⚠️  $1${NC}"; }
 fail() { echo -e "${RED}❌ $1${NC}"; exit 1; }
+
+# Controles que el humano exige (REQUIRED_CHECKS en init.config.sh). Sin la
+# variable, un comando vacío solo avisa, como siempre; con ella, saltarse uno
+# exigido hace fallar init.sh. Los saltados se resumen al final: un verde sin
+# tests no acredita pruebas.
+REQUIRED_CHECKS="${REQUIRED_CHECKS:-}"
+SKIPPED_CHECKS=""
+
+# Perfil (HARNESS_PROFILE en init.config.sh): lite, standard o full. Cada uno
+# exige un mínimo de controles, que se suma a REQUIRED_CHECKS. Entre el del
+# proyecto y el del entorno gana el más exigente. Vacío = como siempre.
+profile_rank() { case "$1" in lite) echo 1 ;; standard) echo 2 ;; full) echo 3 ;; *) echo 0 ;; esac; }
+for value in "${HARNESS_PROFILE:-}" "$PROFILE_FROM_ENV"; do
+  case "$value" in
+    ""|lite|standard|full) ;;
+    *) fail "HARNESS_PROFILE='${value}' no existe (usa lite, standard o full)" ;;
+  esac
+done
+EFFECTIVE_PROFILE="${HARNESS_PROFILE:-}"
+if [ "$(profile_rank "$PROFILE_FROM_ENV")" -gt "$(profile_rank "$EFFECTIVE_PROFILE")" ]; then
+  EFFECTIVE_PROFILE="$PROFILE_FROM_ENV"
+fi
+case "$EFFECTIVE_PROFILE" in
+  lite) PROFILE_CHECKS="test" ;;
+  standard) PROFILE_CHECKS="build test" ;;
+  full) PROFILE_CHECKS="build test lint typecheck format audit" ;;
+  *) PROFILE_CHECKS="" ;;
+esac
+for check in $PROFILE_CHECKS; do
+  case " $REQUIRED_CHECKS " in *" $check "*) ;; *) REQUIRED_CHECKS="${REQUIRED_CHECKS:+$REQUIRED_CHECKS }$check" ;; esac
+done
+
+for check in $REQUIRED_CHECKS; do
+  case "$check" in
+    install|build|test|lint|typecheck|format|audit) ;;
+    *) fail "REQUIRED_CHECKS en init.config.sh: '${check}' no existe (usa install build test lint typecheck format audit)" ;;
+  esac
+done
+for check in ${RESULT_CACHE:-}; do
+  case "$check" in
+    build|test|lint|typecheck) ;;
+    *) fail "RESULT_CACHE en init.config.sh: '${check}' no se puede guardar (usa build test lint typecheck)" ;;
+  esac
+done
+# Con HARNESS_COMPACT=1 (lo usan agent-team y los agentes), la salida de cada
+# comando va a .harness-logs/<paso>.log y aquí solo se resume: menos texto para
+# el modelo, el mismo resultado. Si falla, muestra las líneas de error y el final.
+# Tapa lo que parece un secreto antes de enseñarlo (el resumen lo lee un
+# modelo). El log completo se queda en local, fuera de git. Sin la opción I de
+# GNU sed, para que funcione igual en macOS.
+redact() {
+  sed -E \
+    -e 's/(([Aa][Pp][Ii][_-]?)?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss]([Ww][Oo][Rr][Dd])?)([^A-Za-z0-9[:space:]]{0,3}[[:space:]]*[:=][[:space:]]*["'"'"']?)[^[:space:]"'"'"',;]+/\1\4[oculto]/g' \
+    -e 's/([Bb]earer[[:space:]]+)[A-Za-z0-9._~+\/-]{8,}=*/\1[oculto]/g' \
+    -e 's/(sk-|sk_live_|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza)[A-Za-z0-9_-]{8,}/\1[oculto]/g' \
+    -e 's#(://[^/:@[:space:]]+:)[^@[:space:]]+@#\1[oculto]@#g'
+}
+
+# Recibos (RESULT_CACHE en init.config.sh): si un paso ya pasó con el mismo
+# código (lo versionado, lo cambiado y lo nuevo sin ignorar), el mismo comando
+# y el mismo perfil, no se repite. Nunca en CI, ni con perfil full, ni con
+# HARNESS_FRESH=1 (lo pone agent-team al integrar y al revisor), ni fuera de git.
+receipt_key() { # paso comando
+  local sum="sha256sum"
+  command -v sha256sum >/dev/null 2>&1 || sum="shasum -a 256"
+  {
+    printf '%s\n%s\n%s\n' "$1" "$2" "${EFFECTIVE_PROFILE:-}"
+    git rev-parse 'HEAD^{tree}' 2>/dev/null || true
+    git diff HEAD --binary 2>/dev/null || true
+    # shellcheck disable=SC2086 # $sum es "sha256sum" o "shasum -a 256"
+    git ls-files -o --exclude-standard -z 2>/dev/null | LC_ALL=C sort -z | xargs -0 $sum 2>/dev/null || true
+  } | $sum | cut -d' ' -f1
+}
+
+run_step() { # paso comando
+  local key="" receipt=".harness-logs/recibos/$1"
+  case " ${RESULT_CACHE:-} " in
+    *" $1 "*)
+      if [ -z "${CI:-}" ] && [ "${HARNESS_FRESH:-0}" != 1 ] && [ "${EFFECTIVE_PROFILE:-}" != full ] &&
+        git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        key="$(receipt_key "$1" "$2")"
+        if [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$key" ]; then
+          echo "  $1: el mismo código, comando y perfil ya pasaron (recibo ${receipt}); no se repite. HARNESS_FRESH=1 lo repite"
+          return 0
+        fi
+      fi
+      ;;
+  esac
+  # Sin "||": dentro de él bash ignoraría set -e y un fallo a mitad del
+  # comando no pararía. Si falla, init.sh termina aquí, como antes
+  run_step_now "$1" "$2"
+  if [ -n "$key" ]; then
+    mkdir -p .harness-logs/recibos
+    [ -f .harness-logs/.gitignore ] || printf '*\n' >.harness-logs/.gitignore
+    printf '%s\n' "$key" >"$receipt"
+  fi
+}
+
+run_step_now() { # paso comando
+  local log status
+  if [ "${HARNESS_COMPACT:-0}" != 1 ]; then
+    eval "$2" 2>&1
+    return
+  fi
+  mkdir -p .harness-logs
+  [ -f .harness-logs/.gitignore ] || printf '*\n' >.harness-logs/.gitignore
+  log=".harness-logs/$1.log"
+  set +e
+  (set -e; eval "$2") >"$log" 2>&1 </dev/null
+  status=$?
+  set -e
+  if [ "$status" -ne 0 ]; then
+    echo "  $1 falló (exit ${status}, $(wc -l <"$log" | tr -d ' ') líneas). Líneas con error:"
+    grep -n -m 8 -iE 'error|fail|assert|✗|❌' "$log" | cut -c1-240 | redact | sed 's/^/    /' || true
+    echo "  Final de la salida:"
+    tail -n 15 "$log" | cut -c1-240 | redact | sed 's/^/    /'
+    echo "  Salida completa: ${log}"
+    return "$status"
+  fi
+  echo "  ($(wc -l <"$log" | tr -d ' ') líneas de salida en ${log})"
+}
+
+skip_check() { # control mensaje
+  case " $PROFILE_CHECKS " in
+    *" $1 "*) fail "$2, pero el perfil ${EFFECTIVE_PROFILE} lo exige$([ "$EFFECTIVE_PROFILE" = "${HARNESS_PROFILE:-}" ] || printf ' (este cambio toca rutas críticas, CRITICAL_PATHS)'). Rellena el comando en init.config.sh" ;;
+  esac
+  case " $REQUIRED_CHECKS " in
+    *" $1 "*) fail "$2, pero REQUIRED_CHECKS en init.config.sh lo exige. Rellena el comando o, si es decisión del humano, quítalo de REQUIRED_CHECKS" ;;
+  esac
+  SKIPPED_CHECKS="${SKIPPED_CHECKS:+$SKIPPED_CHECKS, }$1"
+  warn "$2"
+}
 
 echo ""
 echo "══════════════════════════════════════════"
@@ -81,10 +217,10 @@ if [ "$harness_only" = false ]; then
   echo "→ Instalando dependencias..."
   if [ -n "$INSTALL_CMD" ]; then
     step_start=$SECONDS
-    eval "$INSTALL_CMD"
+    run_step install "$INSTALL_CMD"
     ok "Dependencias instaladas ($((SECONDS - step_start)) s)"
   else
-    warn "INSTALL_CMD vacío en init.config.sh — se salta instalación"
+    skip_check install "INSTALL_CMD vacío en init.config.sh — se salta instalación"
   fi
 fi
 
@@ -147,6 +283,10 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
     fail ".env existe pero .gitignore no lo ignora. Añade '.env' a .gitignore antes de continuar"
   fi
   ok "Sin secretos versionados"
+  # Los hooks de git protegen con cualquier agente; el guardián, solo con Claude Code
+  if [ -d .githooks ] && [ "$(git config --get core.hooksPath || true)" != .githooks ]; then
+    warn "Hooks de git del harness sin activar (secretos, skills y push forzado con Codex, Gemini u otros): bash scripts/harness hooks"
+  fi
 fi
 
 # Validar schema y seleccionar automáticamente node o python3 como runtime JSON
@@ -244,6 +384,12 @@ fi
 # Toda skill instalada está registrada y las de terceros no cambiaron desde su revisión
 bash scripts/skills-lock verify ||
   fail "Skills sin registrar o modificadas desde su revisión (ver .claude/skills/skills.lock)"
+# Si el proyecto copia sus skills para Codex, Gemini y Antigravity, que esas
+# copias no se queden atrás
+if [ -f .agents/skills/.harness-copias ]; then
+  bash scripts/skills-lock sync-clients --check ||
+    fail "Las skills de .agents/skills/ no están al día con .claude/skills/ (bash scripts/skills-lock sync-clients)"
+fi
 
 # Herramientas que faltan (scripts/setup-tools): el sandbox de Claude Code
 # (settings.json lo activa, pero sin bubblewrap y socat Claude Code arranca
@@ -515,10 +661,10 @@ echo ""
 echo "→ Build..."
 if [ -n "$BUILD_CMD" ]; then
   step_start=$SECONDS
-  eval "$BUILD_CMD" 2>&1
+  run_step build "$BUILD_CMD"
   ok "Build exitoso ($((SECONDS - step_start)) s)"
 else
-  warn "BUILD_CMD vacío en init.config.sh — se salta build"
+  skip_check build "BUILD_CMD vacío en init.config.sh — se salta build"
 fi
 
 # ── 6. TESTS ─────────────────────────────────
@@ -526,19 +672,19 @@ echo ""
 echo "→ Ejecutando tests..."
 if [ -n "$TEST_CMD" ]; then
   step_start=$SECONDS
-  eval "$TEST_CMD" 2>&1
+  run_step test "$TEST_CMD"
   ok "Tests pasados ($((SECONDS - step_start)) s)"
 else
-  warn "TEST_CMD vacío en init.config.sh — se salta tests"
+  skip_check test "TEST_CMD vacío en init.config.sh — se salta tests"
 fi
 
 if [ -n "$LINT_CMD" ]; then
   echo ""
   echo "→ Lint..."
-  eval "$LINT_CMD" 2>&1
+  run_step lint "$LINT_CMD"
   ok "Lint sin errores"
 else
-  warn "LINT_CMD vacío en init.config.sh — se salta lint"
+  skip_check lint "LINT_CMD vacío en init.config.sh — se salta lint"
 fi
 
 if [ -n "${FORMAT_CMD:-}" ]; then
@@ -548,16 +694,16 @@ if [ -n "${FORMAT_CMD:-}" ]; then
     fail "Hay código sin formato. Ejecuta: bash scripts/format (skill harness-code-format)"
   ok "Código con formato"
 else
-  warn "FORMAT_CMD vacío en init.config.sh — se salta la comprobación de formato (el hook sí formatea lo que edita el agente)"
+  skip_check format "FORMAT_CMD vacío en init.config.sh — se salta la comprobación de formato (el hook sí formatea lo que edita el agente)"
 fi
 
 if [ -n "$TYPECHECK_CMD" ]; then
   echo ""
   echo "→ Typecheck..."
-  eval "$TYPECHECK_CMD" 2>&1
+  run_step typecheck "$TYPECHECK_CMD"
   ok "Typecheck sin errores"
 else
-  warn "TYPECHECK_CMD vacío en init.config.sh — se salta typecheck"
+  skip_check typecheck "TYPECHECK_CMD vacío en init.config.sh — se salta typecheck"
 fi
 
 if [ -n "${AUDIT_CMD:-}" ]; then
@@ -570,7 +716,7 @@ if [ -n "${AUDIT_CMD:-}" ]; then
     fail "Vulnerabilidades en dependencias sin aceptar. Usa la skill security-vuln-patch para triarlas y parchearlas"
   ok "Auditoría sin nada que bloquee (si faltó alguna herramienta o carpeta, lo dice arriba)"
 else
-  warn "AUDIT_CMD vacío en init.config.sh — se salta auditoría de dependencias"
+  skip_check audit "AUDIT_CMD vacío en init.config.sh — se salta auditoría de dependencias"
 fi
 
 # ── 7. RESUMEN ───────────────────────────────
@@ -580,6 +726,10 @@ echo "════════════════════════�
 PENDING_COUNT=$("${FEATURE_QUERY[@]}" count pending)
 
 echo -e "${GREEN}✅ Todo verde. Listo para trabajar.${NC}"
+[ -z "$EFFECTIVE_PROFILE" ] || echo "  Perfil ${EFFECTIVE_PROFILE}: exige ${REQUIRED_CHECKS}"
+if [ -n "$SKIPPED_CHECKS" ]; then
+  warn "Verde sin: ${SKIPPED_CHECKS}. Lo que no se ejecutó no está verificado (REQUIRED_CHECKS en init.config.sh lo hace obligatorio)"
+fi
 echo ""
 echo "  Features: ${DONE_COUNT}/${TOTAL} completadas | ${PENDING_COUNT} pendientes"
 echo ""

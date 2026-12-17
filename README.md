@@ -33,6 +33,8 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
 | + | Librería de componentes | Skill `harness-ui-library` (con `libraries.md`), `template/docs/stack.md` §5.1: compara las mejores para el framework elegido, elige el humano (una, varias o ninguna) y busca la skill de cada una |
 | + | Formato del código | `template/scripts/format`, `template/.claude/hooks/format`, `template/.oxfmtrc.json`, `template/.editorconfig`, skill `harness-code-format`, checkpoint C10 |
 | + | Mapas del proyecto | `template/scripts/project-maps`, skill `docs-project-maps`, `template/docs/maps/`, `template/.graphifyignore`: grafo (graphify), diagramas del código (archify), diagrama del stack (stack-diagram) y diagramas de flujo en español para presentar el sistema (`diagram-design`, incluida); los otros tres, opcionales |
+| + | Hooks de git | `template/.githooks/`: secretos, skills y push forzado bloqueados en git, con cualquier agente (Codex, Gemini, OpenCode…). `bash scripts/harness hooks` los activa |
+| + | Comando único | `template/scripts/harness`: `status`, `check`, `doctor`, `watch` (vista que se refresca sola), `team …`, `skills …` y `report`, sobre los scripts de siempre |
 | + | Equipo de agentes | `template/scripts/agent-team`, skill `harness-agent-team`: reparte las features aprobadas entre los agentes instalados (Claude Code, Codex, OpenCode, Antigravity) con [herdr](https://herdr.dev) |
 
 ---
@@ -303,10 +305,15 @@ por ti        └─ «avisos» espera: depende de «reservas»  ─────
 | | Relevar al agente que se quede parado, e integrar en local lo que pasa `./init.sh` ya unido |
 
 ```bash
+bash scripts/harness             # resumen: features, siguiente, equipo, coste de las skills
+bash scripts/harness watch       # el mismo resumen, refrescándose cada 5 s
+bash scripts/harness hooks       # protecciones en git para cualquier agente
 bash scripts/agent-team doctor   # qué hay instalado y qué falta
 bash scripts/agent-team specs    # qué features no tienen spec; con nombres o --all, las escribe
 bash scripts/agent-team plan     # qué puede empezar ya y qué espera
 bash scripts/agent-team run      # todo el ciclo; si se corta, sigue donde estaba
+bash scripts/agent-team report   # dónde se van el tiempo y el disco
+bash scripts/agent-team cleanup  # copias integradas que no se pudieron borrar
 ```
 
 Qué conviene saber:
@@ -321,6 +328,17 @@ Qué conviene saber:
   respóndelo tú.
 - **"Terminado" se demuestra.** No basta con que herdr lo diga: hace falta el informe
   en un commit, y que el reviewer no haya tocado código.
+- **Cuida la máquina.** No crea otra copia si el disco libre baja de
+  `MIN_FREE_DISK_MIB` (2048 por defecto en `init.config.sh`): la feature espera
+  y dice por qué. Instala una sola vez por candidato al integrar. Si una copia
+  integrada no se puede borrar, la anota en `.agent-team/cleanup/` en vez de
+  olvidarla, y `agent-team cleanup` lo reintenta sin forzar. `agent-team report`
+  resume tiempos, fallos y disco por fase. Si `./init.sh` falla igual dos veces
+  seguidas al integrar, para y te avisa en vez de gastar otra ronda de agente.
+  No lanza más agentes que núcleos tiene la máquina ni con poca memoria
+  (`MIN_FREE_RAM_MIB`), y `MAX_FIX_ROUNDS` fija cuántas rondas de corrección
+  se permiten por feature. Si en el equipo hay Codex o Antigravity,
+  `bash scripts/skills-lock sync-clients` les copia las skills a `.agents/skills/`.
 - **Si prefieres coordinar tú varias features a mano**, sube `MAX_IN_PROGRESS` en
   `init.config.sh`. Por defecto es 1, y `./init.sh` no pasa con más.
 - Fuera de herdr usa una sesión propia del proyecto y no toca las tuyas. Dentro, los
@@ -352,6 +370,36 @@ Además, `./init.sh` avisa, sin ponerse en rojo, de lo que conviene ver pronto:
 las specs que esperan tu aprobación, las ya aprobadas cuya feature sigue en
 `pending`, y los requisitos sin fila en la tabla de trazabilidad (al cerrar la
 feature, esto último sí es un error).
+
+Con `RESULT_CACHE` en `init.config.sh`, `./init.sh` no repite un paso que ya
+pasó con el mismo código, comando y perfil. Nunca lo hace en CI, con `full`, al
+integrar ni para el revisor. Con `APPROVERS`, una spec solo cuenta como aprobada
+si la línea de aprobación entró en un commit firmado por una de esas personas.
+
+Para gastar menos tokens, `harness-stack-skills` propone, según el stack y la
+arquitectura de cada proyecto, la guía oficial del framework, reglas que solo
+se cargan al tocar un módulo y qué skills dejar en activación manual. Cada
+propuesta indica cuánto contexto ocupa. `bash scripts/skills-lock audit` lo
+mide en lo ya instalado y avisa si una skill personal choca con la del
+proyecto. Para arreglos pequeños, el implementer sigue `harness-cambio-minimo`.
+
+Al instalar, `--preguntar` pide el perfil, las rutas críticas y los controles
+obligatorios. Al actualizar, `--upgrade` añade al final de `init.config.sh` las
+opciones nuevas, vacías o comentadas, sin cambiar las tuyas.
+
+`HARNESS_PROFILE` (`lite`, `standard` o `full`) fija qué controles son
+obligatorios según lo que cueste equivocarse, y `CRITICAL_PATHS` sube a `full`
+las features que tocan rutas delicadas (autenticación, migraciones, pagos). En
+`full`, la revisión la hace un agente distinto o un humano. Una spec aprobada
+deja de valer si sus requisitos cambian después del commit de la aprobación:
+`./init.sh` lo detecta y pide renovarla.
+
+Un verde con comandos vacíos lo dice al final (`Verde sin: build, test…`). Con
+`REQUIRED_CHECKS="test"` en `init.config.sh`, un `TEST_CMD` vacío hace fallar
+`./init.sh`. Sin esa variable todo funciona como antes. Con
+`HARNESS_COMPACT=1 ./init.sh`, la salida de cada paso va a `.harness-logs/` y
+en pantalla queda solo el resumen y, si falla, las líneas de error. Así los
+agentes leen menos texto, y `agent-team` lo usa al integrar.
 
 ---
 
@@ -694,3 +742,11 @@ registrarlo con `skills-lock adopt`.
   demás en la plantilla es contenido real, listo para usar o adaptar.
 
 ---
+
+## Licencia
+
+[MIT](LICENSE): cualquiera puede usar, copiar, modificar y distribuir el harness,
+incluso en proyectos cerrados o comerciales, manteniendo el aviso de copyright.
+La licencia es del harness, no de tus proyectos: `apply-template.sh` no copia
+`LICENSE`, y cada proyecto elige la suya. Las skills de terceros incluidas
+conservan su propia licencia (ver `template/.claude/skills/README.md`).

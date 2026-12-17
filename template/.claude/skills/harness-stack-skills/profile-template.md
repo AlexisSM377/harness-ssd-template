@@ -70,6 +70,18 @@ Roles detectados: `frontend: nextjs, tailwind` · `data: prisma`
 | [ ] | seo (solo public) | … | … | … | … | no | … | … |
 | [ ] | migración (solo modo migration) | … | … | … | … | **sí** | … | … |
 
+## Ahorro y velocidad
+
+Qué evita reintentos o contexto de más para este stack y esta arquitectura.
+Coste en tokens aproximados (bytes / 4): "siempre" es lo que ocupa en cada
+sesión; "al usar", lo que entra al invocarla.
+
+| Aprobar | Propuesta | Tipo | Módulo o rutas | Carga | Siempre | Al usar | Qué ahorra | Cómo comprobarlo |
+|---|---|---|---|---|---|---|---|---|
+| [ ] | guía oficial de `<framework>` | skill / MCP / llms.txt | todo el backend | auto | ~60 | ~2500 | APIs inventadas y correcciones de versión | menos rondas de `fix` en `agent-team report` |
+| [ ] | `.claude/rules/web.md` | regla por ruta | `web/src/**/*.tsx` | al tocar esas rutas | 0 | ~150 | componentes duplicados | diff de la siguiente feature web |
+| [ ] | `rtk` | herramienta (opcional, manual) | máquina | a mano | 0 | — | salida de git y tests | comparar `git status` con `rtk git status`; mismo exit y errores |
+
 ## Herramientas propuestas (no son skills)
 
 | Aprobar | Herramienta | Para qué | Cambio que implica |

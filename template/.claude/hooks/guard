@@ -10,7 +10,8 @@
 #                                ~/.ssh, ~/.aws) con cualquier comando o
 #                                herramienta; instalar skills con el CLI de
 #                                skills (npx/pnpm dlx/bunx/yarn dlx); git push
-#                                forzado; npm audit fix --force
+#                                forzado; saltarse o cambiar los hooks de git
+#                                (--no-verify, core.hooksPath); npm audit fix --force
 #   Pide confirmación ("ask")    otros usos de .env o claves (cp .env.example .env);
 #                                copiar o clonar en .claude/skills/; crear una
 #                                skill nueva; tocar skills.lock, settings o hooks
@@ -295,6 +296,12 @@ check_bash() {
   fi
   if printf '%s\n' "$plain" | grep -qE 'git[[:space:]]+push([[:space:]]+[^;&|]*)?[[:space:]](--force|--force-with-lease|-f)([[:space:]=]|$)'; then
     deny "git push forzado reescribe historia remota"
+  fi
+  if printf '%s\n' "$plain" | grep -qE 'git[[:space:]]+(commit|push|merge|rebase)([[:space:]]+[^;&|]*)?[[:space:]]--no-verify([[:space:]]|$)'; then
+    deny "--no-verify se salta los hooks de git del harness (secretos y push forzado); saltárselos lo decide el humano"
+  fi
+  if printf '%s\n' "$plain" | grep -qiE 'core\.hookspath'; then
+    deny "cambiar core.hooksPath desactiva los hooks de git del harness; para activarlos: bash scripts/harness hooks"
   fi
   if printf '%s\n' "$plain" | grep -qE 'npm[[:space:]]+audit[[:space:]]+fix([[:space:]]+[^;&|]*)?[[:space:]]--force'; then
     deny "npm audit fix --force hace saltos mayores sin revisión; usa la skill security-vuln-patch"

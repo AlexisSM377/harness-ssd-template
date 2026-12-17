@@ -44,6 +44,65 @@ grep -Eq \
   "$requirements_file" ||
   fail "${requirements_file} necesita la aprobación humana marcada con fecha YYYY-MM-DD"
 
+# La aprobación vale para lo que se aprobó. Se busca el commit donde la línea
+# de aprobación actual apareció por primera vez y se comparan con él los
+# requisitos (las líneas «- **R<n>**…» y su continuación). Si cambiaron
+# después, la aprobación ya no cubre la spec: la revisa el humano y cambia la
+# línea de aprobación (fecha nueva o, el mismo día, una nota al final).
+# Sin git, o con la aprobación aún sin commit, no hay nada con qué comparar.
+normative() {
+  awk '
+    { sub(/\r$/, ""); sub(/[[:space:]]+$/, "") }
+    /^[[:space:]]*[-*][[:space:]]*\*\*R[0-9]+/ { on = 1; print; next }
+    on && /^[[:space:]]*$/ { on = 0; next }
+    on && /^[[:space:]]*([-*]|#)/ { on = 0 }
+    on { print }
+  '
+}
+approval_line="$(grep -Em 1 '^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Aprobado por humano' "$requirements_file" | tr -d '\r')"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
+  git ls-files --error-unmatch "$requirements_file" >/dev/null 2>&1; then
+  approved_in=""
+  for commit in $(git log --format=%H -- "$requirements_file"); do
+    grep -Fqx -- "$approval_line" <<<"$(git show "$commit:$requirements_file" 2>/dev/null | tr -d '\r')" || break
+    approved_in="$commit"
+  done
+  if [ -n "$approved_in" ] &&
+    [ "$(git show "$approved_in:$requirements_file" | normative)" != "$(normative <"$requirements_file")" ]; then
+    message="los requisitos cambiaron después de la aprobación (commit $(git rev-parse --short "$approved_in")): el humano los revisa y actualiza la línea «Aprobado por humano» (fecha nueva o, el mismo día, una nota al final)"
+    [ "$feature_status" = "done" ] || fail "$message"
+    printf "Aviso, feature '%s': %s\n" "$feature" "$message" >&2
+  fi
+fi
+
+# Aprobación firmada (opcional): con APPROVERS en init.config.sh, la línea de
+# aprobación tiene que haber entrado en un commit con firma válida de alguna de
+# esas identidades. Así una marca escrita por un agente no vale como humana.
+approvers=""
+[ ! -f init.config.sh ] || approvers="$( (source ./init.config.sh >/dev/null 2>&1; printf '%s' "${APPROVERS:-}") || true)"
+if [ -n "$approvers" ]; then
+  signed_message=""
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    signed_message="APPROVERS pide aprobación firmada y aquí no hay git para comprobarla"
+  elif [ -z "${approved_in:-}" ]; then
+    signed_message="APPROVERS pide aprobación firmada: haz commit firmado (git commit -S) de la línea «Aprobado por humano»"
+  else
+    signature="$(git log -1 --format='%G?|%GS' "$approved_in" 2>/dev/null || true)"
+    signer="${signature#*|}" signed_ok=false
+    if [ "${signature%%|*}" = G ]; then
+      for approver in $approvers; do
+        case "$signer" in *"$approver"*) signed_ok=true ;; esac
+      done
+    fi
+    [ "$signed_ok" = true ] ||
+      signed_message="la aprobación entró en el commit $(git rev-parse --short "$approved_in") sin firma válida de APPROVERS (${approvers}; firma: ${signature%%|*}${signer:+, $signer}). Un humano de la lista la firma: git commit -S"
+  fi
+  if [ -n "$signed_message" ]; then
+    [ "$feature_status" = "done" ] || fail "$signed_message"
+    printf "Aviso, feature '%s': %s\n" "$feature" "$signed_message" >&2
+  fi
+fi
+
 # La forma de un requisito es "- **R1**: ...", pero se reconocen también
 # "- **R1** **(supuesto)**: ..." y "- **R1:** ...": si no, un requisito escrito
 # así pasaría inadvertido hasta el cierre.

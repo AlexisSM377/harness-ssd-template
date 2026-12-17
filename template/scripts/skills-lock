@@ -17,6 +17,17 @@
 #   skills-lock verify               Falla si hay skills sin registrar, registradas
 #                                    que faltan, o de terceros modificadas.
 #   skills-lock list
+#   skills-lock sync-clients [--check]
+#       Copia las skills del proyecto a .agents/skills/, donde las buscan Codex,
+#       Gemini CLI y Antigravity (Claude Code y OpenCode leen .claude/skills/).
+#       La fuente sigue siendo .claude/skills/: no edites las copias. Solo toca
+#       las copias que hizo él (.agents/skills/.harness-copias). --check: falla
+#       si alguna copia no está al día, sin cambiar nada.
+#   skills-lock audit [--collisions]
+#       Solo lee. Lista cada skill que ven los agentes (proyecto y personales,
+#       por cliente), cómo se activa, cuánto contexto ocupa siempre (su
+#       descripción) y al usarla (el resto), y avisa si hay dos con el mismo
+#       nombre y distinto contenido. --collisions: solo esos avisos.
 #
 # Registro: .claude/skills/skills.lock (TSV)
 #   nombre  origen  revisión  ruta  sha256
@@ -227,6 +238,122 @@ cmd_list() {
   grep -v '^#' "$LOCK" | cut -f1-3
 }
 
+CLIENT_DIR="$ROOT/.agents/skills"
+CLIENT_LIST="$CLIENT_DIR/.harness-copias"
+
+cmd_sync_clients() {
+  local check=false dir name stale=0 copied=0 removed=0
+  [ "${1:-}" != "--check" ] || check=true
+  [ -d "$SKILLS_DIR" ] || return 0
+  if [ "$check" = false ]; then mkdir -p "$CLIENT_DIR"; touch "$CLIENT_LIST"; fi
+  for dir in "$SKILLS_DIR"/*/; do
+    [ -f "${dir}SKILL.md" ] || continue
+    name="$(basename "$dir")"
+    if [ -d "$CLIENT_DIR/$name" ] && ! grep -qx "$name" "$CLIENT_LIST" 2>/dev/null; then
+      printf 'aviso: .agents/skills/%s no la copió el harness: no se toca. Si sobra, bórrala tú\n' "$name"
+      continue
+    fi
+    if [ -d "$CLIENT_DIR/$name" ] && [ "$(dir_hash "$CLIENT_DIR/$name")" = "$(dir_hash "$dir")" ]; then continue; fi
+    if [ "$check" = true ]; then
+      printf '✗ .agents/skills/%s no está al día con .claude/skills/%s\n' "$name" "$name"; stale=$((stale + 1)); continue
+    fi
+    rm -rf "${CLIENT_DIR:?}/$name"
+    mkdir -p "$CLIENT_DIR/$name"
+    (cd "$dir" && tar cf - .) | (cd "$CLIENT_DIR/$name" && tar xf -)
+    grep -qx "$name" "$CLIENT_LIST" || printf '%s\n' "$name" >>"$CLIENT_LIST"
+    copied=$((copied + 1))
+  done
+  # Copias de skills que ya no están en el proyecto
+  if [ -f "$CLIENT_LIST" ]; then
+    while IFS= read -r name; do
+      [ -n "$name" ] && [ ! -f "$SKILLS_DIR/$name/SKILL.md" ] || continue
+      if [ "$check" = true ]; then
+        printf '✗ .agents/skills/%s sobra: ya no está en .claude/skills\n' "$name"; stale=$((stale + 1)); continue
+      fi
+      valid_name "$name"
+      rm -rf "${CLIENT_DIR:?}/$name"
+      awk -v n="$name" '$0 != n' "$CLIENT_LIST" >"$CLIENT_LIST.tmp" && mv "$CLIENT_LIST.tmp" "$CLIENT_LIST"
+      removed=$((removed + 1))
+    done < <(cat "$CLIENT_LIST")
+  fi
+  if [ "$check" = true ]; then
+    [ "$stale" -eq 0 ] || { printf 'Ponlas al día: bash scripts/skills-lock sync-clients\n'; return 1; }
+    return 0
+  fi
+  printf 'Copias para Codex, Gemini y Antigravity en .agents/skills: %s actualizadas, %s borradas\n' "$copied" "$removed"
+}
+
+# Carpetas donde los clientes buscan skills. Las personales solo se leen:
+# el harness nunca escribe en el directorio del usuario.
+skill_roots() {
+  local home="${HOME:-}"
+  printf 'proyecto\tclaude\t%s\n' "$SKILLS_DIR"
+  printf 'proyecto\tcodex,gemini,agy\t%s\n' "$ROOT/.agents/skills"
+  printf 'proyecto\tgemini\t%s\n' "$ROOT/.gemini/skills"
+  printf 'proyecto\topencode\t%s\n' "$ROOT/.opencode/skills"
+  [ -n "$home" ] || return 0
+  printf 'personal\tclaude\t%s\n' "$home/.claude/skills"
+  printf 'personal\tcodex,gemini,agy\t%s\n' "$home/.agents/skills"
+  printf 'personal\tgemini\t%s\n' "$home/.gemini/skills"
+  printf 'personal\tagy\t%s\n' "$home/.gemini/config/skills"
+  printf 'personal\topencode\t%s\n' "$home/.config/opencode/skills"
+}
+
+# Una línea por skill: nombre alcance clientes activación bytes_descripción
+# bytes_resto hash carpeta
+skill_rows() {
+  local scope clients dir skill name meta shown
+  while IFS="$TAB" read -r scope clients dir; do
+    [ -d "$dir" ] || continue
+    for skill in "$dir"/*/SKILL.md; do
+      [ -f "$skill" ] || continue
+      name="$(basename "$(dirname "$skill")")"
+      meta="$(awk '
+        { sub(/\r$/, "") }
+        NR == 1 && $0 == "---" { fm = 1; next }
+        fm && $0 == "---" { fm = 0; next }
+        fm && /^description:/ { desc = length($0); indesc = 1; next }
+        fm && indesc && /^[[:space:]]+/ { desc += length($0); next }
+        fm { indesc = 0 }
+        fm && /^disable-model-invocation:[[:space:]]*true/ { manual = 1 }
+        { total += length($0) + 1 }
+        END { printf "%s\t%d\t%d", manual ? "manual" : "auto", desc, total - desc }
+      ' "$skill")"
+      shown="$dir"
+      [ -z "${HOME:-}" ] || shown="${dir/#"$HOME"/\~}"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$scope" "$clients" "$meta" "$(dir_hash "$(dirname "$skill")")" "$shown"
+    done
+  done < <(skill_roots)
+}
+
+cmd_audit() {
+  local rows
+  rows="$(skill_rows)"
+  [ -n "$rows" ] || { printf 'No hay skills en las carpetas que miran los agentes\n'; return 0; }
+  if [ "${1:-}" != "--collisions" ]; then
+    printf '%s\n' "$rows" | awk -F '\t' '
+      BEGIN { printf "%-28s %-9s %-17s %-7s %9s %9s\n", "skill", "alcance", "clientes", "carga", "siempre", "al usar" }
+      {
+        printf "%-28s %-9s %-17s %-7s %8d %8d\n", $1, $2, $3, $4, ($4 == "auto" ? $5 / 4 : 0), $6 / 4
+        if ($4 == "auto") always += $5 / 4
+      }
+      END {
+        printf "\nContexto fijo por sesión (descripciones de las skills automáticas): ≈ %d tokens (estimado: bytes / 4)\n", always
+        print "\"al usar\": lo que entra al invocarla. Un subagente con la skill precargada lo paga desde el inicio."
+      }'
+  fi
+  # Mismo nombre en varios sitios: si el contenido difiere, no se sabe cuál usa cada cliente
+  printf '%s\n' "$rows" | awk -F '\t' '
+    { n[$1]++; where[$1] = where[$1] (where[$1] ? ", " : "") $2 " (" $8 ")"; if (hash[$1] == "") hash[$1] = $7; else if (hash[$1] != $7) differ[$1] = 1 }
+    END {
+      for (k in n) if (n[k] > 1) {
+        if (differ[k]) printf "COLISIÓN %s: copias distintas en %s. En Claude Code la personal gana a la del proyecto; en otros clientes pueden salir las dos. Deja una o cámbiale el nombre\n", k, where[k]
+        else if (where[k] !~ /personal/) continue
+        else printf "AVISO %s: la misma skill copiada en %s (ocupa contexto dos veces en clientes que lean las dos)\n", k, where[k]
+      }
+    }'
+}
+
 [ $# -ge 1 ] || usage
 command="$1"
 shift
@@ -238,6 +365,8 @@ case "$command" in
   remove) cmd_remove "$@" ;;
   verify) cmd_verify "$@" ;;
   list) cmd_list "$@" ;;
+  audit) cmd_audit "$@" ;;
+  sync-clients) cmd_sync_clients "$@" ;;
   -h|--help) usage ;;
   *) usage ;;
 esac
