@@ -171,7 +171,10 @@ a credenciales para producir recibos. El adaptador debe poder escribir en
 la ruta asignada bajo `.agent-team/usage/` de la copia principal.
 
 `bash scripts/agent-team report` muestra los importes registrados y las
-reservas pendientes del historial completo. El coordinador conserva la reserva
+reservas pendientes del historial completo. Cada fila por tarea y rol separa
+los tokens de entrada y salida de las rondas medidas. Si aparece «incompleto»,
+los totales medidos excluyen los recibos pendientes. Su reserva aparece
+aparte. Una entrega integrada puede tener consumo pendiente. El coordinador conserva la reserva
 si el cliente no informa o si el lanzamiento se interrumpe. Una evidencia
 inválida bloquea nuevas reservas. Para conciliar las pendientes, consulta
 `.agent-team/usage/rounds.tsv` y usa los datos reales del proveedor.

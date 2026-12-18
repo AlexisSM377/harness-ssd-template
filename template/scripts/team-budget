@@ -49,14 +49,23 @@ team_budget() (
       key=$3
       if (action!="report" && ((period=="feature" && key!=feature) ||
         (period=="day" && $2!=today) || (period=="month" && substr($2,1,7)!=substr(today,1,7)))) next
+      # La misma lectura respalda los importes por tarea, por rol y globales.
+      group=key SUBSEP $4
+      if (action=="report" && !byRole[group]++) order[++groups]=group
       path=dir "/" $1 "/usage.tsv"
       if ((getline line < path) > 0) {
         if (split(line,a,"\t")!=3 || !valid(a[1]) || !valid(a[2]) || !valid(a[3]) || (getline more < path)!=0)
           error("Consumo inválido en " path)
+        if (action=="report") {
+          roleIn[group]+=a[1]; roleOut[group]+=a[2]; roleCost[group]+=a[3]; measured[group]++
+        }
         input+=a[1]; output+=a[2]; paid+=a[3]; actual++
         used[key]+=a[1]+a[2]; billed[key]+=a[3]
       } else {
         if (action!="report" && ((tokens && !$6) || (cost && !$7))) error("Consumo pendiente sin reserva en " $1)
+        if (action=="report") {
+          roleTokens[group]+=$6; roleHeld[group]+=$7; openRounds[group]++
+        }
         reserved+=$6; held+=$7; pending++; missing[key]++
       }
       close(path); rounds[key]++
@@ -66,6 +75,12 @@ team_budget() (
       if (replay) { print "existing"; exit 0 }
       if (action=="report") {
         for (k in rounds) printf "%s: %d rondas, %.0f tokens y %.0f micro-USD registrados, %d pendientes\n", k, rounds[k], used[k], billed[k], missing[k]
+        for (i=1;i<=groups;i++) {
+          g=order[i]; split(g,fields,SUBSEP)
+          printf "  %s / %s: %d de %d rondas medidas, %.0f entrada, %.0f salida, %.0f micro-USD",fields[1],fields[2],measured[g],byRole[g],roleIn[g],roleOut[g],roleCost[g]
+          if (openRounds[g]) printf " · incompleto, %d pendientes (reserva %.0f tokens y %.0f micro-USD)",openRounds[g],roleTokens[g],roleHeld[g]
+          printf "\n"
+        }
         printf "Medido (%d rondas): %.0f tokens de entrada, %.0f de salida, %.0f micro-USD. Pendientes: %d (reserva %.0f tokens y %.0f micro-USD)\n",actual,input,output,paid,pending,reserved,held
       } else {
         if (tokens && input+output+reserved+rt>tokens) error("Presupuesto de tokens insuficiente para otra ronda")

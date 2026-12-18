@@ -58,7 +58,18 @@ R02)
   counts 3 0
   rm "$FAKE/no-reply"
   if team run; then fail 'faltaba saldo para revisar'; fi
-  counts 3 1 ;;
+  counts 3 1
+  settle
+  team run || fail 'no se completó la entrega tras conciliar el saldo'
+  [ -f src-a.txt ] && [ "$(wc -l <"$ledger")" -eq 4 ] || fail 'entrega duplicada o ausente'
+  team report
+  assert_contains "$OUTPUT_FILE" 'a / implementer: 2 de 2 rondas medidas, 10 entrada, 10 salida, 2 micro-USD'
+  assert_contains "$OUTPUT_FILE" 'a / reviewer: 1 de 2 rondas medidas, 5 entrada, 5 salida, 1 micro-USD · incompleto'
+  settle
+  team report
+  refute_contains "$OUTPUT_FILE" 'incompleto'
+  assert_contains "$OUTPUT_FILE" 'a / reviewer: 2 de 2 rondas medidas, 10 entrada, 10 salida, 2 micro-USD'
+  assert_contains "$OUTPUT_FILE" '40 tokens y 4 micro-USD registrados, 0 pendientes' ;;
 R03)
   budget 50
   echo trabaja >"$FAKE/plan/a-implementer"
