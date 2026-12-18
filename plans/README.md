@@ -1,6 +1,6 @@
 # Implementation Plans
 
-Plans 032–034 cover changes after `v2.0.0`. This repository maintains the
+Plans 032–035 cover changes after `v2.0.0`. This repository maintains the
 template and its Bash commands. A standalone CLI/TUI would be a separate
 project. See the [operations guide](../template/docs/team-operations.md)
 for configuration and limitations.
@@ -27,6 +27,7 @@ subagents — repo is small enough for a direct pass).
 | 008  | Make apply-template.sh's placeholder substitution portable across GNU/BSD sed | P1 | S | — | DONE (merged to `main`, commit `e9c99c5` — GNU-sed path verified end-to-end; BSD-sed `-i ''` path structurally correct but not executed, no BSD sed available to test with) |
 | 009  | Ship a seeded .gitignore instead of only instructing users to create one | P2 | S | — | DONE (merged to `main`, commit `145ee6d` — minor cosmetic nit: README/apply-template.sh item 5 now imperative "Revisa/añade" vs items 1-4's infinitive "Editar/Rellenar/Añadir", pre-existing in the plan's prescribed text, not functional) |
 | 034  | [Resiliencia y presupuesto](034-resiliencia-y-presupuesto.md) | P1 | M | 033 | Implementado en `main` |
+| 035  | [Piloto local de v2.1.0](035-piloto-v2.1.0.md) | P1 | M | 034 | Validación local en rama de revisión |
 | 033  | [Integración y recursos V11–V18](033-integracion-y-recursos.md) | P1 | M | 032 | Implementado en `main` |
 | 032  | [Regresiones V01–V10 de Harness SDD 2.0](032-auditoria-v01-v10.md) | P1 | M | 031 | Implementado en `main` |
 | 031  | `scripts/harness` CLI (`status`, `check`, `doctor`, `watch`, `team`, `skills`, `report`, `hooks`), git hooks for any agent (secrets, skills, force push), guard blocks `--no-verify`/`core.hooksPath`, shellcheck clean | P1 | M | 030 | DONE (branch `feat/harness-2.0`) — see `plans/031-cli-hooks-shellcheck.md` |
