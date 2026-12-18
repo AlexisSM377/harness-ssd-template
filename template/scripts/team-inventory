@@ -140,6 +140,7 @@ cmd_resources() {
           "$(awk '$1=="usage_usec"{print $2}' "$dir/cpu.stat")" "$(cat "$dir/memory.current")" "$(cat "$dir/pids.current")"
       fi
     fi
+    printf 'Límite actual de tareas simultáneas %s (máximo %s)\n' "$(admission_limit)" "$(max_parallel)"
     resource_path proyecto "$ROOT"
     caches="$(cache_paths)" || caches=""
     while IFS= read -r path; do

@@ -26,6 +26,7 @@ refute_contains() { if grep -Fq -- "$2" "$1"; then fail "$1 no debía contener: 
 command -v git >/dev/null 2>&1 || { printf 'SKIP: agent-team necesita git\n'; exit 0; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t.invalid
 unset HERDR_ENV HERDR_SOCKET_PATH
+export HARNESS_SPEND_POLICY=external # Clientes simulados sin cuenta
 
 # ── herdr simulado ────────────────────────────────────────────
 export FAKE="$TMP_DIR/fake"

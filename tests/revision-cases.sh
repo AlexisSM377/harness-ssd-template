@@ -13,6 +13,31 @@ counts() {
   grep -qx "fixes=$2" "$state" || fail "se esperaba fixes=$2"
 }
 case "$1" in
+subscription)
+  unset HARNESS_SPEND_POLICY
+  export HOME="$TMP_DIR/home"
+  mkdir -p "$HOME"
+  while read -r key; do unset "$key"; done < <(python3 -I lib/harness/subscriptions.py overrides)
+  cat >"$TMP_DIR/bin/claude" <<'MOCK'
+#!/bin/sh
+echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}'
+MOCK
+  printf '#!/bin/sh\necho "Logged in using ChatGPT" >&2\n' >"$TMP_DIR/bin/codex"
+  git add -A && git commit -qm equipo
+  team quota claude exhausted
+  team quota codex included 15
+  if team start a claude; then fail "se ignoró el cliente fijado"; fi
+  [ ! -e "$ledger" ] && [ ! -e "$FAKE/turnos" ] || fail "se gastó una reserva sin cuota"
+  team start a || fail 'no usó la alternativa'
+  assert_contains "$FAKE/log" 'forced_login_method="chatgpt"'
+  assert_contains "$FAKE/turnos" 'a implementer codex'
+  if team review a; then fail "el autor no debe revisar"; fi
+  counts 1 0
+  team quota claude included 10
+  team run || fail 'no reanudó tras recuperar cuota'
+  assert_contains "$FAKE/turnos" 'a reviewer claude'
+  [ "$(wc -l <"$ledger")" -eq 2 ] && [ -f src-a.txt ] || fail "se repitió una reserva"
+  grep -q '^ok' ".agent-team/usage/$(cut -f1 "$ledger" | head -1)/outcome.tsv" || fail 'integración sin muestra' ;;
 routing)
   cat >docs/team-models.json <<'JSON'
 {"claude":{"light":"c-small","standard":"c","complex":"c-big"},

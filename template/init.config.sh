@@ -135,7 +135,7 @@ AUDIT_CMD=""
 # TEST_IMPACT_BASE=HEAD
 # IMPACT_TEST_CMD='set -o pipefail; node --test --test-reporter=tap >"$HARNESS_TEST_REPORT"'
 
-# Medición opcional. El adaptador de confianza escribe HARNESS_USAGE_FILE.
+# El registro es automático en suscripción y opcional en modo externo.
 # TEAM_TRACK_USAGE=1
 
 # Presupuestos de admisión y reservas por ronda (micro-USD y tokens).
@@ -159,3 +159,8 @@ AUDIT_CMD=""
 # HARNESS_SCCACHE=1
 # HARNESS_SCCACHE_DIR="$HOME/.cache/mi-proyecto-sccache"
 # HARNESS_SCCACHE_SIZE=1G
+
+# Suscripciones y admisión adaptable. Ver docs/providers.md.
+# En modo de suscripción la concurrencia baja al subir la carga o faltar RAM.
+# TEAM_RAM_PER_AGENT_MIB=512
+# TEAM_LOAD_CEILING_PERCENT=90

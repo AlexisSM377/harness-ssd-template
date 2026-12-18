@@ -26,8 +26,9 @@
 #   agent-team resources [--watch segundos]   CPU, RAM, copias, cachés y espacio libre.
 #   agent-team artifacts [--older-hours N] [--min-kib N] [--apply]
 #                                   Previsualiza o retira salidas registradas.
-#   agent-team model <feature> <rol> <cliente> [motivo]   Prever la selección.
-#   agent-team query <feature> <cliente> < pregunta.txt   Consulta con reserva.
+#   agent-team model <feature> <rol> <cliente|auto> [motivo]   Prever la selección.
+#   agent-team quota [cliente included minutos|exhausted]   Estado local del plan.
+#   agent-team query <feature> <cliente|auto> < pregunta.txt   Consulta con reserva.
 #   agent-team observe <round.id> < salida    Importa JSON de Claude o JSONL de Codex.
 #   agent-team omniroute                  Comprueba el catálogo local.
 #   agent-team inventory            Vista previa de copias y salidas, sin borrar.
@@ -61,6 +62,13 @@ source ./scripts/team-inventory
 source ./scripts/team-routing
 TEAM_INVOCATION=""
 SESSION_RESTARTED=0
+# La autorización de la modalidad externa pertenece a la terminal del titular.
+SPEND_POLICY="${HARNESS_SPEND_POLICY-subscription}"
+case "$SPEND_POLICY" in
+  subscription|external) ;;
+  *) echo "HARNESS_SPEND_POLICY inválida" >&2; exit 1 ;;
+esac
+readonly SPEND_POLICY
 
 HERDR="${HERDR_BIN:-herdr}"
 WORK="$ROOT/.agent-team"
@@ -124,10 +132,12 @@ agent_note() {
 agent_args() { # agente rol encargo modelo → ARGS
   local -a selection=()
   if [ -n "${4:-}" ]; then selection=(--model "$4"); fi
+  local -a login=()
+  if [ "$SPEND_POLICY" = subscription ]; then login=(-c 'forced_login_method="chatgpt"' -c 'model_provider="openai"'); fi
   case "$1" in
     claude) ARGS=(--agent "$2" --permission-mode auto ${selection[@]+"${selection[@]}"} "$3") ;;
     # El aviso de actualización de Codex ofrece por defecto ejecutar un script de internet
-    codex) ARGS=(--approve-for-me -c check_for_update_on_startup=false ${selection[@]+"${selection[@]}"} "$3") ;;
+    codex) ARGS=(--approve-for-me -c check_for_update_on_startup=false ${login[@]+"${login[@]}"} ${selection[@]+"${selection[@]}"} "$3") ;;
     opencode) ARGS=(${selection[@]+"${selection[@]}"} --prompt "$3") ;;
     agy) ARGS=(--mode auto --prompt-interactive "$3") ;;
     *) die "no sé lanzar el agente '$1' (sé: $KINDS)" ;;
@@ -423,22 +433,34 @@ launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
   path="$(sget "$f" path)"
   require_capacity "$path"
-  if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
   local output usage request tmp authors start newtab author_key=impl_agent pending="$WORK/launch-$f"
   local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
   [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
   output="$(run_output "$f")" || die "no se pudo verificar el directorio de salidas de $f"
   local routing choice="" model=""
   routing="$(config_value TEAM_MODEL_ROUTING strict)" || die "no se pudo leer TEAM_MODEL_ROUTING"
-  case "$routing" in
-    1)
-      choice="$(model_choice "$f" "$role" "$kind" "$why")" || die "sin modelo permitido para $kind"
-      model="${choice%%$'\t'*}"
-      event "$f: $kind, modelo solicitado $model (${choice##*$'\t'})" ;;
-    0|"") ;;
-    *) die "TEAM_MODEL_ROUTING debe ser 0 o 1" ;;
-  esac
+  case "$routing" in 0|1|"") ;; *) die "TEAM_MODEL_ROUTING debe ser 0 o 1" ;; esac
   request="$(sget "$f" reservation)"
+  if [ "$SPEND_POLICY" = subscription ]; then
+    local selected tier reason samples pinned="${7:-}" reserved=""
+    if [ -n "$request" ] && [ -f "$WORK/usage/rounds.tsv" ]; then
+      reserved="$(awk -F '\t' -v id="$request" '$1==id {print $5}' "$WORK/usage/rounds.tsv")"
+      if [ -n "$reserved" ]; then
+        [ -z "$pinned" ] || [ "$pinned" = "$reserved" ] || die "concilia primero $request"
+        pinned="$reserved"
+      fi
+    fi
+    selected="$(subscription_choice "$f" "$role" "$why" "$pinned" "$routing" 2>&1)" || die "$selected"
+    IFS=$'\t' read -r kind model tier reason samples <<<"$selected"
+    choice="$(printf '%s\t%s\t%s' "$model" "$tier" "$reason")"
+    [ "$model" != - ] || model=""
+    event "$f: $kind, ${model:-modelo del cliente}, $reason, $samples antecedentes"
+  elif [ "$routing" = 1 ]; then
+    choice="$(model_choice "$f" "$role" "$kind" "$why")" || die "sin modelo permitido para $kind"
+    model="${choice%%$'\t'*}"
+    event "$f: $kind, modelo solicitado $model (${choice##*$'\t'})"
+  fi
+  if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
   if [ -z "$request" ]; then
     usage="$(team_budget check "$f" 2>&1)" || die "$usage"
     tmp="$(mktemp "$WORK/round.XXXXXXXX")" || die "no se pudo identificar la ronda"
@@ -455,6 +477,10 @@ launch() { # feature rol agente motivo
       printf '%s\n' "$choice" >"$route" || die "no se pudo registrar el modelo"
     fi
   fi
+  if [ "$SPEND_POLICY" = subscription ]; then
+    [ -n "$usage" ] || die "falta la reserva de la suscripción"
+    [ -f "${usage%/*}/started" ] || date +%s >"${usage%/*}/started"
+  fi
   # El revisor ignora recibos sin eliminar carpetas de la copia.
   local fresh="${HARNESS_FRESH:-0}"
   [ "$role" != reviewer ] || fresh=1
@@ -467,8 +493,16 @@ launch() { # feature rol agente motivo
   name="t$(short_hash)-$(sget "$f" slot)-$(sget "$f" uid)-$round"
 
   tab="$(sget "$f" tab)"
+  local -a clean_env=()
+  if [ "$SPEND_POLICY" = subscription ]; then
+    local key overrides
+    clean_env=(--env HARNESS_SPEND_POLICY=subscription)
+    overrides="$(python3 -I lib/harness/subscriptions.py overrides)" || die "sin política de entorno"
+    for key in $overrides; do clean_env+=(--env "$key="); done
+    python3 -I lib/harness/subscriptions.py guard "$kind" || die "Pausa antes de arrancar $kind. Revisa team quota."
+  fi
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
-    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" ${clean_env[@]+"${clean_env[@]}"} --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
   pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
   [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
   [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
@@ -481,13 +515,17 @@ launch() { # feature rol agente motivo
   else
     case " $authors " in *" $kind "*) ;; *) authors="${authors:+$authors }$kind" ;; esac
   fi
+  local impl_id
+  impl_id="$(sget "$f" implementation_round)"
+  [ "$role" != implementer ] || impl_id="$request"
   # Antes de este rename se puede reutilizar la reserva. Después, solo
   # confirmar el panel existente, nunca enviar otro start a ciegas.
   {
-    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|requested_model|implementers)=' "$WORK/state/$f" |
+    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|requested_model|implementation_round|implementers)=' "$WORK/state/$f" |
       grep -v "^$author_key=" &&
     printf 'role=%s\nagent=%s\nround=%s\npane=%s\ntab=%s\nstart=%s\n' "$role" "$kind" "$round" "$pane" "$newtab" "$start" &&
     printf 'fixes=%s\nfail_signature=%s\nlaunch_id=%s\nimplementers=%s\n' "$fixes" "$signature" "$request" "$authors" &&
+    printf 'implementation_round=%s\n' "$impl_id" &&
     printf 'requested_model=%s\n' "$model" &&
     printf 'generation=%s\n' "$(cat "$WORK/session-id" 2>/dev/null || true)" &&
     printf '%s=%s\n' "$author_key" "$kind"
@@ -550,6 +588,13 @@ worker_state() {
     blocked)
       screen="$(hd agent read "$(sget "$f" pane)" --source visible 2>/dev/null | tr -d '│┃║|' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true)"
       error="$(grep -m 1 '^Error: ' <<<"$screen" | cut -c1-200 || true)"
+      if [ "$SPEND_POLICY" = subscription ] && grep -Eiq '^Error: (usage limit|quota exceeded|rate limit|out of credits)' <<<"$screen"; then
+        STATE=problema REASON="cuota agotada o limitada. Se conserva la ronda. Revisa team quota antes de reanudar"
+        if [ "$command_name" = run ]; then
+          python3 -I lib/harness/subscriptions.py quota "$(sget "$f" agent)" exhausted >/dev/null || die "no se pudo registrar la pausa"
+        fi
+        return 0
+      fi
       # Un error al arrancar no es una pregunta. Si no hay nada hecho que perder
       # en esta ronda, se lanza otra vez
       if [ -n "$error" ] && [ "$(head_of "$f")" = "$start" ] && [ -z "$(git -C "$path" status --porcelain)" ]; then
@@ -629,14 +674,15 @@ worker_state() {
 
 # Una línea por feature sin terminar: nombre|ir o espera|motivo
 plan_lines() {
-  local f active="" specs=0
+  local f active="" specs=0 limit
+  limit="$(admission_limit)" || die "no se pudo calcular la concurrencia"
   # Una spec a medio escribir ocupa un hueco, pero no toca código
   for f in $(active_features); do
     if is_spec "$f"; then specs=$((specs + 1)); else active="$active$f|"; fi
   done
   DISK_REASON=""
   team_capacity || true
-  query "$ROOT" plan | awk -F '|' -v max="$(max_parallel)" -v specs="$specs" -v active="$active" -v disk="$DISK_REASON" -v cpus="$(cpu_count)" '
+  query "$ROOT" plan | awk -F '|' -v max="$limit" -v specs="$specs" -v active="$active" -v disk="$DISK_REASON" -v cpus="$(cpu_count)" '
     # "./src/a/" y "src/a/**" son "src/a"; con comodines cuenta la carpeta
     function clean(p) {
       sub(/^\.\//, "", p); sub(/[^\/]*\*.*$/, "", p); sub(/\/+$/, "", p)
@@ -822,7 +868,9 @@ check_start_args() { # feature agente
 
 # Copia nueva (worktree) en su propia rama, con su estado anotado
 make_copy() { # feature rol
-  local f="$1" others base branch out path
+  local f="$1" others base branch out path limit
+  limit="$(admission_limit)" || die "no se pudo calcular la concurrencia"
+  [ "$(active_features | wc -l)" -lt "$limit" ] || die "admisión en pausa por concurrencia ($limit)"
   [ ! -e "$WORK/cleanup/$f" ] || die "queda una copia pendiente de $f"
   require_capacity
   local reason
@@ -966,7 +1014,7 @@ cmd_start() {
     if [ -n "$(sget "$f" start)" ]; then
       require_capacity "$(sget "$f" path)"
       if [ "$(sget "$f" role)" = reviewer ]; then cmd_review "$f" "$kind"; return 0; fi
-      launch "$f" "$(sget "$f" role)" "${kind:-$(pick_agent)}" relevo
+      launch "$f" "$(sget "$f" role)" "${kind:-$(pick_agent)}" relevo "" "" "$kind"
       return 0
     fi
     if is_spec "$f"; then start_spec "$f"; return 0; fi
@@ -980,6 +1028,7 @@ cmd_start() {
     bash scripts/validate-feature-gates "$f" spec_ready || die "$f no tiene la spec aprobada por el humano"
     [ -z "$(git status --porcelain -- feature_list.json "specs/$f")" ] ||
       die "haz commit de feature_list.json y specs/$f: el agente trabaja sobre el último commit"
+    subscription_preflight "$kind"
     make_copy "$f" implementer
   fi
 
@@ -993,7 +1042,7 @@ cmd_start() {
     git -C "$path" add -- feature_list.json
     commit_bookkeeping "$path" "chore(equipo): empieza $f"
   fi
-  launch "$f" implementer "${kind:-$(pick_agent)}" nueva
+  launch "$f" implementer "${kind:-$(pick_agent)}" nueva "" "" "$kind"
 }
 
 # Incluye los autores interrumpidos, activos y detenidos.
@@ -1007,7 +1056,10 @@ specs_to_write() {
 start_spec() { # feature
   check_start_args "$1" ""
   ensure_session
-  [ -f "$WORK/state/$1" ] || make_copy "$1" spec_author
+  if [ ! -f "$WORK/state/$1" ]; then
+    subscription_preflight ""
+    make_copy "$1" spec_author
+  fi
   mkdir -p "$(sget "$1" path)/.agent-team"
   launch "$1" spec_author "$(pick_agent)" nueva
 }
@@ -1092,7 +1144,8 @@ cmd_specs() {
 next_up() {
   local f free
   if [ -z "${SPEC_QUEUE:-}" ]; then plan_lines | awk -F '|' '$2 == "ir" { print $1 }'; return 0; fi
-  free=$(($(max_parallel) - $(active_features | wc -l)))
+  free="$(admission_limit)" || die "no se pudo calcular la concurrencia"
+  free=$((free - $(active_features | wc -l)))
   for f in $SPEC_QUEUE; do
     if [ "$free" -le 0 ]; then return 0; fi
     if [ ! -f "$WORK/state/$f" ] && [ ! -e "specs/$f/requirements.md" ]; then printf '%s\n' "$f"; free=$((free - 1)); fi
@@ -1132,7 +1185,7 @@ cmd_review() {
     kind="$(pick_agent "$(implementers "$f")")"
     if [ "$kind" = "$(sget "$f" impl_agent)" ]; then kind="$(pick_agent "$kind")"; fi
   fi
-  launch "$f" reviewer "$kind" nueva
+  launch "$f" reviewer "$kind" nueva "" "" "${2:-}"
 }
 
 cmd_fix() { # feature agente motivo
@@ -1150,17 +1203,17 @@ cmd_fix() { # feature agente motivo
     if [ "$kind" = "$(sget "$f" agent)" ] || [[ " $(implementers "$f") " = *" $kind "* ]]; then
       die "$f necesita otro revisor independiente para el relevo. Añade otro agente o revísala tú"
     fi
-    launch "$f" reviewer "$kind" nueva "$fixes"
+    launch "$f" reviewer "$kind" relevo "$fixes" "" "${2:-}"
     return 0
   fi
   if [ "$why" = relevo ]; then
     if is_spec "$f"; then
-      launch "$f" spec_author "${kind:-$(pick_agent "$(sget "$f" agent)")}" relevo "$fixes"
+      launch "$f" spec_author "${kind:-$(pick_agent "$(sget "$f" agent)")}" relevo "$fixes" "" "${2:-}"
       return 0
     fi
     [ -n "$kind" ] || kind="$(pick_agent "$(sget "$f" agent)")"
   fi
-  launch "$f" implementer "${kind:-$(sget "$f" impl_agent)}" "$why" "$fixes" "${4:-}"
+  launch "$f" implementer "${kind:-$(sget "$f" impl_agent)}" "$why" "$fixes" "${4:-}" "${2:-}"
 }
 
 sync_status_count() { # copia
@@ -1269,6 +1322,7 @@ cmd_integrate() {
     die "el candidato cambió durante las pruebas. Se conservan los cambios en $path"
   if [ "$code" -ne 0 ]; then
     git -C "$path" reset -q --merge "$reviewed" || die "revisa la copia en $path"
+    round_outcome "$(sget "$f" implementation_round)" failed
     event "$f: ./init.sh falla unido a $base"
     # El mismo fallo otra vez, sin nada nuevo que lo explique: otra ronda de
     # agente gastaría cuota para nada. Lo mira el humano
@@ -1294,6 +1348,7 @@ cmd_integrate() {
     die "no se pudo integrar $f en $base, seguramente por cambios tuyos sin commit: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
   fi
 
+  round_outcome "$(sget "$f" implementation_round)" ok
   record_delivery "$f" "$candidate"
   event "$f: integrada en $base"
   drop_copy "$f"
@@ -1355,6 +1410,11 @@ cmd_run() {
       [ -z "$(sget "$f" stopped)" ] || continue
       worker_state "$f"
       state="$STATE"
+      case "$state" in
+        aprobado|rechazado) round_outcome "$(sget "$f" launch_id)" ok ;;
+        terminado) if is_spec "$f"; then round_outcome "$(sget "$f" launch_id)" ok; fi ;;
+      esac
+      if [ "$state" = rechazado ]; then round_outcome "$(sget "$f" implementation_round)" failed; fi
       if [ -n "${SPEC_QUEUE:-}" ] && [ "$state" = trabajando ] && [ "$(sget "$f" notified)" != activo ]; then
         event "$f: autor activo"
         sset "$f" notified activo
@@ -1502,6 +1562,11 @@ cmd_plan() {
 
 cmd_doctor() {
   local k ok=0 integrations=""
+  if [ "$SPEND_POLICY" = subscription ]; then
+    say "Suscripción. Comprueba la cuota incluida con el proveedor antes de declararla en team quota."
+  else
+    say "AVISO modo externo. Los proveedores pueden generar cargos."
+  fi
   if has "$HERDR"; then
     integrations="$("$HERDR" integration status 2>/dev/null </dev/null || true)"
     say "OK herdr instalado ($("$HERDR" --version 2>/dev/null </dev/null | head -n 1))"
@@ -1587,6 +1652,7 @@ case "$command_name" in
       team_scope "$command_name" "$@"
       team_lock
     fi ;;
+  quota) ! in_worker_copy || die "usa la copia principal" ;;
   query|observe) ! in_worker_copy || die "usa la copia principal"; team_lock ;;
   artifacts)
     ! in_worker_copy || die "usa la copia principal"
@@ -1602,15 +1668,22 @@ case "$command_name" in
     else die "usa cleanup o cleanup --dry-run"; fi ;;
 esac
 case "$command_name" in
-  model) [ "$#" -ge 3 ] && [ "$#" -le 4 ] || die "uso: model <feature> <rol> <cliente> [motivo]"
-    model_choice "$@" ;;
+  model) [ "$#" -ge 3 ] && [ "$#" -le 4 ] || die "uso: model <feature> <rol> <cliente|auto> [motivo]"
+    if [ "$3" = auto ]; then
+      check_start_args "$1" ""
+      [ "$SPEND_POLICY" = subscription ] || die "auto requiere modo de suscripción"
+      routing="$(config_value TEAM_MODEL_ROUTING strict)" || die "configuración ilegible"
+      [ "$2" != query ] || routing=1
+      subscription_choice "$1" "$2" "${4:-nueva}" "" "$routing"
+    else model_choice "$@"; fi ;;
+  quota) python3 -I lib/harness/subscriptions.py quota "$@" ;;
   query) cmd_query "$@" ;;
   observe)
     [ "$#" = 1 ] || die "uso: observe <round.id> < salida"
     python3 -I lib/harness/providers.py observe "$WORK/usage" "$1"
     touch "$WORK/usage/.providers"
     team_budget report ;;
-  omniroute) python3 -I lib/harness/providers.py models ;;
+  omniroute) [ "$SPEND_POLICY" = external ] || die "OmniRoute está desactivado en modo de suscripción"; python3 -I lib/harness/providers.py models ;;
   doctor) cmd_doctor ;;
   propose) cmd_propose ;;
   plan) cmd_plan ;;

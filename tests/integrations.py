@@ -8,6 +8,8 @@ import subprocess
 import threading
 from unittest.mock import patch
 
+# Los dobles HTTP prueban exclusivamente la modalidad externa explícita.
+os.environ['HARNESS_SPEND_POLICY'] = 'external'
 tmp = Path.cwd().parent
 os.environ.pop("HARNESS_PROFILE", None)
 ledger = Path('.agent-team/usage')

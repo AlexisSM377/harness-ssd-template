@@ -5,20 +5,26 @@ import os
 from pathlib import Path
 import re
 import sys
+from statistics import median
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from subscriptions import ready
 
 
-def select(feature, role, client, reason, profile, critical):
-    policy = json.loads(Path('docs/team-models.json').read_text(encoding='utf8'))
+def select(feature, role, client, reason, profile, critical, routing=True):
     features = json.loads(Path('feature_list.json').read_text(encoding='utf8'))
     item, = [f for f in features if f['name'] == feature]
     if role not in ('implementer', 'reviewer', 'spec_author', 'query'):
         raise ValueError
     if client not in ('claude', 'codex', 'opencode', 'omniroute', 'openrouter'):
         raise ValueError
-    allowed = policy[client]
-    for tier in ('light', 'standard', 'complex'):
-        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:+-]{0,159}', allowed[tier]):
-            raise ValueError
+    if routing:
+        policy = json.loads(Path('docs/team-models.json').read_text(encoding='utf8'))
+        allowed = policy[client]
+        for tier in ('light', 'standard', 'complex'):
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:+-]{0,159}', allowed[tier]):
+                raise ValueError
     levels = ('', 'lite', 'standard', 'full')
     profile = max(profile, os.environ.get('HARNESS_PROFILE', ''), key=levels.index)
     files = item.get('files_affected', [])
@@ -42,11 +48,79 @@ def select(feature, role, client, reason, profile, critical):
         tier, cause = 'light', 'acotada'
     else:
         tier, cause = 'standard', 'normal'
-    return allowed[tier], tier, cause
+    return allowed[tier] if routing else '-', tier, cause
+
+
+def history(role, client, route):
+    """Solo rondas cerradas del mismo rol, cliente, modelo solicitado y nivel."""
+    root = Path('.agent-team/usage')
+    ledger = root/'rounds.tsv'
+    samples = []
+    if not ledger.exists():
+        return samples
+    for line in reversed(ledger.read_text().splitlines()):
+        rid, _, _, previous_role, previous_client, _, _ = line.split('\t')
+        if (role, client) != (previous_role, previous_client):
+            continue
+        if not re.fullmatch(r'round\.[a-zA-Z0-9]+', rid):
+            raise ValueError
+        folder = root/rid
+        if folder.is_symlink():
+            raise ValueError
+        try:
+            status, duration = (folder/'outcome.tsv').read_text().split()
+            if tuple((folder/'route.tsv').read_text().split()[:2]) != route[:2]:
+                continue
+        except FileNotFoundError:
+            continue
+        if status not in ('ok', 'failed') or not duration.isdecimal():
+            raise ValueError
+        tokens = None
+        if (folder/'usage.tsv').is_file():
+            inp, out, _ = (folder/'usage.tsv').read_text().split()
+            tokens = int(inp) + int(out)
+        elif (folder/'observed.json').is_file():
+            obs = json.loads((folder/'observed.json').read_bytes())
+            tokens = int(obs['input_tokens']) + int(obs['output_tokens'])
+        samples.append((status == 'ok', int(duration), tokens))
+        if len(samples) == 30:
+            break
+    return samples
+
+
+def rank(samples):
+    # Con pocas observaciones se conserva la prioridad por carga y orden del equipo.
+    if len(samples) < 3:
+        return (0.5, float('-inf'), float('-inf'))
+    wins = [item for item in samples if item[0]]
+    costs = [item[2] for item in wins if item[2] is not None]
+    return ((len(wins)+1)/(len(samples)+2),
+            -median(costs) if len(costs) == len(wins) and wins else float('-inf'),
+            -median(item[1] for item in wins) if wins else float('-inf'))
+
+
+def choose(feature, role, reason, profile, critical, routing, pinned, excluded, pool):
+    options = []
+    for client in pool.split():
+        if (pinned and client != pinned) or client in excluded.split() or not ready(client):
+            continue
+        try:
+            route = select(feature, role, client, reason, profile, critical, routing == '1')
+        except KeyError:
+            if not pinned:
+                continue
+            raise
+        samples = history(role, client, route)
+        options.append((rank(samples), client, route, len(samples)))
+    if not options:
+        sys.exit('Pausa sin envío. Revisa team quota, la sesión, la política de modelos y la independencia del rol.')
+    _, client, route, size = max(options, key=lambda option: option[0])
+    return client, *route, str(size)
 
 
 if __name__ == '__main__':
     try:
-        print(*select(*sys.argv[1:]), sep='\t')
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
-        sys.exit('Revisa la tarea, el cliente y los tres modelos permitidos en docs/team-models.json')
+        result = choose(*sys.argv[2:]) if sys.argv[1] == '--choose' else select(*sys.argv[1:])
+        print(*result, sep='\t')
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
+        sys.exit('Revisa la tarea, el historial y los modelos permitidos en docs/team-models.json')
