@@ -9,7 +9,7 @@ check_report() { bash scripts/validate-test-report "$1" "$report"; }
 reject() {
   if check_report "$1" >/dev/null 2>&1; then echo "Se aceptó un informe inválido: $(cat "$report")" >&2; exit 1; fi
 }
-for bad in '1' '1..0' '1..1\nok 1 # SKIP' 'ok 1\nnot ok 2\n1..2' 'ok 1\n1..2' 'ok 1\n1..1\nBail out!' 'ok 1\n1..1\n# cancelled 1'; do
+for bad in 'ok 1\n1..1\n# tests 2' 'ok 1\n1..1\n# skipped 1' 'ok 1\n1..1\n# todo 1' '1' '1..0' '1..1\nok 1 # SKIP' 'ok 1\nnot ok 2\n1..2' 'ok 1\n1..2' 'ok 1\n1..1\nBail out!' 'ok 1\n1..1\n# cancelled 1'; do
   printf '%b\n' "$bad" >"$report"
   reject tap
 done
@@ -21,6 +21,15 @@ if command -v node >/dev/null; then
   sed 's/"numPassedTests":1/"numPassedTests":2/' "$report" >"$report.tmp"
   mv "$report.tmp" "$report"
   reject jest
+  cat >"$report" <<'JSON'
+{"success":true,"wasInterrupted":false,"numFailedTests":0,"numFailedTestSuites":0,"numPassedTests":1,"numPendingTests":1,"numTodoTests":1,"numTotalTests":3,"numTotalTestSuites":2,"numPassedTestSuites":1,"numPendingTestSuites":1,"testResults":[{"status":"passed","assertionResults":[{"status":"passed","title":"ok"},{"status":"todo"}]},{"status":"skipped","assertionResults":[{"status":"pending"}]}]}
+JSON
+  [ "$(check_report jest)" = 1 ]
+  cp "$report" "$report.valid"
+  for field in numTotalTests numTotalTestSuites numPendingTests numTodoTests numPassedTestSuites numPendingTestSuites; do
+    sed "s/$field\":./$field\":9/" "$report.valid" >"$report"
+    reject jest
+  done
   if node -e 'require("node:test")' >/dev/null 2>&1; then
     echo "require('node:test')('demo', () => {})" >"$tmp/demo.test.js"
     node --test --test-reporter=tap "$tmp/demo.test.js" >"$report"

@@ -170,11 +170,22 @@ record_worker_log() {
   printf '%s\t%s\n' "$hash" "$1" >>"$HARNESS_OUTPUT_MANIFEST"
 }
 
+step_hint() {
+  case "$1" in
+    format) echo "Hay código sin formato. Ejecuta: bash scripts/format (skill harness-code-format)" >&2 ;;
+    audit) echo "Vulnerabilidades en dependencias sin aceptar. Usa la skill security-vuln-patch para triarlas y parchearlas" >&2 ;;
+  esac
+}
+
 run_step_now() { # paso comando
   local log status codes
   if [ "${HARNESS_COMPACT:-0}" != 1 ]; then
-    (worker_limits || exit 1; eval "$2") 2>&1
-    return
+    set +e
+    (set -e; worker_limits; eval "$2") 2>&1
+    status=$?
+    set -e
+    if [ "$status" -ne 0 ]; then step_hint "$1"; fi
+    return "$status"
   fi
   mkdir -p .harness-logs
   if [ ! -f .harness-logs/.gitignore ]; then
@@ -198,6 +209,7 @@ run_step_now() { # paso comando
     echo "  Final de la salida:"
     tail -n 15 "$log" | cut -c1-240 | redact | sed 's/^/    /'
     echo "  Registro local: ${log}"
+    step_hint "$1"
     return "$status"
   fi
   echo "  ($(wc -l <"$log" | tr -d ' ') líneas de salida en ${log})"
@@ -762,12 +774,7 @@ fi
 if [ -n "${FORMAT_CMD:-}" ]; then
   echo ""
   echo "→ Formato..."
-  if [ "${HARNESS_COMPACT:-0}" = 1 ]; then
-    run_step format "$FORMAT_CMD"
-  else
-    (worker_limits || exit 1; eval "$FORMAT_CMD") 2>&1 ||
-      fail "Hay código sin formato. Ejecuta: bash scripts/format (skill harness-code-format)"
-  fi
+  run_step format "$FORMAT_CMD"
   ok "Código con formato"
 else
   skip_check format "FORMAT_CMD vacío en init.config.sh — se salta la comprobación de formato (el hook sí formatea lo que edita el agente)"
@@ -788,12 +795,7 @@ if [ -n "${AUDIT_CMD:-}" ]; then
   # init.config.sh se carga sin exportar: el auditor es otro proceso
   [ -z "${AUDIT_LEVEL:-}" ] || export AUDIT_LEVEL
   [ -z "${AUDIT_EXCLUDE:-}" ] || export AUDIT_EXCLUDE
-  if [ "${HARNESS_COMPACT:-0}" = 1 ]; then
-    run_step audit "$AUDIT_CMD"
-  else
-    (worker_limits || exit 1; eval "$AUDIT_CMD") 2>&1 ||
-      fail "Vulnerabilidades en dependencias sin aceptar. Usa la skill security-vuln-patch para triarlas y parchearlas"
-  fi
+  run_step audit "$AUDIT_CMD"
   ok "Auditoría sin nada que bloquee (si faltó alguna herramienta o carpeta, lo dice arriba)"
 else
   skip_check audit "AUDIT_CMD vacío en init.config.sh — se salta auditoría de dependencias"

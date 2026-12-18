@@ -80,7 +80,9 @@ TEST_CMD='set -o pipefail; node --test --test-reporter=tap | tee "$HARNESS_TEST_
 
 El formato predeterminado es TAP plano con plan y casos numerados. El
 validador comprueba la secuencia y el plan, y excluye los casos SKIP y TODO.
-Rechaza fallos, cancelaciones, subplanes y resúmenes contradictorios.
+Contrasta los contadores de Node presentes en el resumen (tests, pass,
+skipped, todo, fail, cancelled y suites). En TAP plano las tres últimas cifras
+deben ser cero. Rechaza subplanes y resúmenes contradictorios.
 Si tu suite produce TAP anidado, usa un adaptador que emita un único plan
 con sus casos individuales y conserve los fallos.
 
@@ -93,6 +95,11 @@ TEST_CMD='pnpm exec jest --ci --json --outputFile="$HARNESS_TEST_REPORT"'
 
 Se necesita Node.js para leer este formato. El validador compara las
 aserciones aprobadas con el total y comprueba fallos e interrupciones.
+Contrasta cada total adicional que publique el adaptador con el detalle.
+Los estados pending, skipped y disabled cuentan como pendientes. Una suite
+omitida o con todos sus casos pendientes cuenta como pendiente y nunca
+acredita un éxito. Los TODO se cuentan por separado. El informe completo
+necesita al menos un caso aprobado.
 Los informes pueden contener información privada. No los publiques sin revisión.
 
 El proyecto controla el comando y el informe. Validar su estructura detecta
