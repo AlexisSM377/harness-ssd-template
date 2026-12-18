@@ -7,12 +7,20 @@ activa para las rondas nuevas. Se conserva la suite completa.
 
 El coordinador ajusta las plazas para nuevos trabajos según la RAM disponible
 sobre el mínimo y la carga media del último minuto. Por defecto en suscripción
-reserva 512 MiB por plaza y reduce a una plaza si la carga alcanza el 90 %
+reserva 512 MiB por plaza y limita el equipo a una plaza si la carga alcanza el 90 %
 del número de procesadores disponibles. Este indicador incluye procesos en
 espera. Ajusta `TEAM_RAM_PER_AGENT_MIB` y `TEAM_LOAD_CEILING_PERCENT` en
 `init.config.sh` o usa 0 para desactivar cada ajuste. Se mantienen los mínimos
 de RAM y disco y se dejan terminar los trabajos activos. Consulta el límite
 actual con `bash scripts/harness team resources`.
+
+Si falta memoria para la primera reserva, quedan cero plazas nuevas. Por
+ejemplo, con un mínimo de 1024 MiB y una reserva de 512 MiB hacen falta
+1536 MiB disponibles. `team run` devuelve **3** si queda trabajo aprobado
+sin iniciar por falta de memoria o espacio. El resumen indica el motivo de
+cada espera. Las tareas pendientes de especificación o aprobación no ocupan
+plazas y por sí solas no causan ese código. Un 0 indica que la cola ejecutable
+terminó. Comprueba también el estado de las especificaciones antes de entregar.
 
 ## Cuotas del equipo en Linux
 
@@ -48,8 +56,17 @@ original. No se instala ningún servicio de arranque al iniciar el sistema.
 - El coordinador consulta las copias, los informes y las ramas existentes.
   Si el agente sigue trabajando, espera. Si se perdió el servidor y la copia
   conserva su identidad y el commit inicial sin cambios, puede relevar al
-  agente usando el mismo límite de rondas. Un trabajo detenido por el
-  usuario queda detenido.
+  agente usando el mismo límite de rondas. En suscripción puede reiniciar
+  al mismo implementador y reservar al otro cliente para la revisión. Se
+  comprueban de nuevo el equipo autorizado, la cuota y el presupuesto.
+  El coordinador repite la consulta de espacios tras un error de conexión.
+  Antes de sustituir un servidor propio comprueba el PID registrado en
+  `.agent-team/server-pid` y si aún responde el espacio anterior. Solo
+  publica otra identidad de sesión cuando Herdr vuelve a responder.
+  Si el servidor sigue activo, falta el registro de una sesión antigua o
+  quedan cambios sin acreditar, se conserva el turno. Comprueba el panel
+  y el proceso antes de intervenir. Evita borrar los registros a mano.
+  Un trabajo detenido por el usuario queda detenido.
 - Si la integración quedó confirmada en la rama base, el coordinador recupera
   el cierre sin repetir el merge ni duplicar su entrada en el historial.
   Si no puede comprobar el estado, conserva la copia. Revisa el mensaje,
@@ -68,7 +85,10 @@ del fallo al acreditar el arranque. El estado compartido solo guarda la huella.
 El detalle depurado se consulta en la copia del agente.
 
 Antes de enviar un arranque, el coordinador puede reutilizar su reserva por
-identificador. Una vez enviado, al repetir la orden consulta el panel de la
+identificador. Vuelve a sumar el consumo actualizado y las reservas pendientes,
+incluida una sola vez la del reintento, tanto para tokens como para dinero.
+Si se supera un límite, mantiene la reserva sin enviar el trabajo.
+Una vez enviado, al repetir la orden consulta el panel de la
 misma sesión. Si no puede verificarlo, se detiene. Contrasta `launch_id`,
 `pane` y `workspace` de `.agent-team/launch-<feature>` con Herdr y con la fila
 de `.agent-team/usage/rounds.tsv` si hay medición. Conserva la reserva mientras

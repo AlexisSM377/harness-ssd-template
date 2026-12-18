@@ -13,6 +13,25 @@ coordinan y verifican el trabajo de los agentes. El comando `scripts/harness`
 y la vista `watch` siguen incluidos. Una aplicación CLI/TUI independiente
 se desarrollaría en otro repositorio.
 
+### Cambios de la rama en revisión
+
+- **Entrega Full.** El equipo conserva el perfil más exigente de cada tarea
+  entre terminales. Las rutas críticas elevan el perfil a Full. La revisión
+  requiere otro autor y la integración vuelve a comprobar el candidato en fresco.
+- **Admisión.** Antes de reintentar un envío, el equipo recalcula el presupuesto.
+  Si hay trabajo aprobado pendiente por memoria o disco, `team run` devuelve 3.
+  Consulta la [guía de operación](template/docs/team-operations.md).
+- **Pruebas y migración.** Hay [adaptadores](template/docs/verification.md)
+  para unittest, JUnit XML, Go JSON y TRX. El instalador señala los módulos
+  que Git excluiría de otras copias.
+- **Cuota y consumo.** La [lectura de cuota](template/docs/providers.md#lectura-automática-de-la-cuota)
+  usa ventanas de Codex y eventos de Claude Code. El titular conserva el
+  control de la autorización. El [piloto anterior](plans/038-piloto-suscripciones.md)
+  observó 15 011 tokens entre dos roles. Los dos importes quedaron pendientes
+  de conciliación.
+
+Consulta las [regresiones F01–F08 y las mediciones](plans/039-revision-integracion.md).
+
 ### Novedades de [v2.1.0](https://github.com/AlexisSM377/harness-ssd-template/releases/tag/v2.1.0)
 
 - **Antes de actualizar**, revisa [cómo acreditar las pruebas](template/docs/verification.md).
@@ -98,6 +117,15 @@ La ausencia del aviso no garantiza que el informe sea válido.
 ./apply-template.sh --upgrade --dry-run <dir-proyecto>   # ver el plan
 ./apply-template.sh --upgrade <dir-proyecto>
 ```
+
+Si Git excluye archivos necesarios, revisa la regla que muestra el instalador.
+Para los módulos de `lib/harness/` que coinciden con la plantilla, la vista
+previa propone excepciones individuales en `.gitignore` y la instalación o
+actualización las añade. Conserva las exclusiones del resto de `lib/`.
+Las reglas anidadas o los módulos personalizados pueden requerir intervención.
+Comprueba `git diff -- .gitignore` y, después del commit,
+`git ls-tree -r --name-only HEAD -- lib/harness/`. Valida una copia nueva
+con `bash scripts/harness check --fresh` antes de repartir trabajo.
 
 Durante una actualización real, el instalador guarda los archivos que va a
 cambiar en un diario privado en `.harness-upgrade/`. Ante un fallo o una señal

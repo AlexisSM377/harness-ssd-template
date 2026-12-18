@@ -11,8 +11,8 @@
 |---|---|---|
 | Arranque de sesión | Leader | `./init.sh --harness-only` comprueba el entorno, las specs, la trazabilidad y el conteo de features. |
 | Rojo, verde y refactor | Implementer | Ejecuta los tests del requisito y de los módulos afectados. |
-| Entrega de la feature integrada | Implementer | Ejecuta una vez `./init.sh` sin argumentos. En el reporte registra el resultado del build y la suite de esa ejecución. |
-| Revisión | Reviewer | Ejecuta personalmente `./init.sh` sin argumentos y registra su propio resultado antes de aprobar. |
+| Entrega de la feature integrada | Implementer | Ejecuta `bash scripts/harness check --fresh` una vez. En el reporte registra el resultado del build y la suite de esa ejecución. |
+| Revisión | Reviewer | Ejecuta personalmente `bash scripts/harness check --fresh` y registra su propio resultado antes de aprobar. |
 | Cierre administrativo | Leader | Tras actualizar `feature_list.json` y `STATUS.md`, ejecuta `./init.sh --harness-only`. |
 
 Configura en `init.config.sh` el build y la suite completa del proyecto. El
@@ -38,10 +38,12 @@ init completo mide instalación, build y tests por separado.
   (`git commit -S`) de una de esas identidades.
 - **Perfiles.** `HARNESS_PROFILE` (`lite`, `standard`, `full`) fija un
   mínimo de controles: `lite` exige tests; `standard`, build y tests; `full`,
-  además lint, typecheck, formato y auditoría. Si una feature toca
-  `CRITICAL_PATHS`, `agent-team` la prueba con `full` y no deja que la revise
-  ninguno de los agentes que participaron en su implementación. Del entorno solo se acepta un perfil más
-  exigente que el del proyecto.
+  además lint, typecheck, formato y auditoría. El equipo aplica el máximo
+  entre el perfil del proyecto, el del entorno y el guardado para la tarea.
+  Una ruta prevista o modificada que coincida con `CRITICAL_PATHS` eleva
+  el perfil a `full`. Esa exigencia persiste al cambiar de terminal y se
+  aplica al elegir modelo, lanzar trabajadores, revisar e integrar. En Full
+  todos los implementadores quedan excluidos de la revisión.
 - **Salida compacta para agentes.** `HARNESS_COMPACT=1 ./init.sh` guarda la
   salida de cada paso en `.harness-logs/<paso>.log` (fuera de git). En
   pantalla deja solo el resumen y, si algo falla, las líneas de error y el
@@ -111,12 +113,29 @@ proporciona la ruta temporal. Configura el comando de acuerdo con esa política.
 ### unittest de Python
 
 El adaptador ejecuta el descubrimiento de pruebas y registra los casos que
-observa, incluidos los omitidos y los fallos esperados. Necesita Python 3.
+observa. Las omisiones de clase o módulo quedan en el diagnóstico del
+ejecutor. Solo un caso individual aprobado acredita una prueba.
+
+Si `tests/` contiene `__init__.py` y tus pruebas importan módulos de la raíz,
+declara el directorio superior del proyecto.
 
 ```bash
 TEST_REPORT_FORMAT=tap
-TEST_CMD='python3 -I lib/harness/unittest_tap.py discover -s tests'
+TEST_CMD='python3 -I lib/harness/unittest_tap.py discover -s tests -t .'
 ```
+
+Para una carpeta `tests/` sin `__init__.py`, puedes autorizar explícitamente
+las importaciones desde la raíz del proyecto de confianza. La opción añade
+esa ruta al final de la búsqueda y mantiene `-I` para ignorar `PYTHONPATH` y
+los paquetes del usuario.
+
+```bash
+TEST_REPORT_FORMAT=tap
+TEST_CMD='python3 -I lib/harness/unittest_tap.py --project-root discover -s tests'
+```
+
+Si ya instalaste tu paquete en el entorno virtual de pruebas puedes usar
+`discover -s tests` sin añadir rutas.
 
 ### JUnit XML, Go JSON y TRX
 
@@ -136,8 +155,9 @@ JUnit admite `testsuite` y `testsuites` anidados con `testcase` identificados,
 incluidas salidas compatibles de Java y Rust con un reportero JUnit.
 Rechaza XML con DTD, fallos, errores y recuentos contradictorios. TRX admite
 resultados planos identificados como `Passed` o `NotExecuted`. Go requiere
-eventos de apertura y cierre de paquetes y casos. Cuenta las hojas para
-evitar acreditar dos veces un caso con subpruebas. Se rechazan los formatos
+eventos de apertura y cierre de paquetes y casos. Solo acredita las hojas
+aprobadas de cada paquete. Por ejemplo, si se omite `TestA/api/v1`, el
+contenedor `TestA` aporta cero aprobados aunque falte el evento `TestA/api`. Se rechazan los formatos
 no reconocidos o interrumpidos. Comprueba el dialecto de tu ejecutor antes de
 activar el perfil obligatorio.
 
