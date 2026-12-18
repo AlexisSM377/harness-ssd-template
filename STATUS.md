@@ -3,10 +3,17 @@
 **Última actualización**: 2026-12-18
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 19 suites en `bash tests/run.sh`
+**Pruebas**: 21 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Recursos y adaptadores en la rama de revisión
+
+La [guía de operaciones](template/docs/team-operations.md) explica cómo
+supervisar recursos y comprobar qué salidas registradas se pueden retirar.
+Los [adaptadores](template/docs/verification.md) incluyen unittest, JUnit
+XML, TRX y Go JSON. Consulta el [resultado del piloto](plans/036-recursos-y-adaptadores.md).
 
 ## Segunda revisión local sobre v2.1.0
 

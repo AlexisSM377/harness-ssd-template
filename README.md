@@ -138,10 +138,10 @@ conservando tus skills. Las nuevas opciones de `init.config.sh` se añaden
 comentadas y se muestran en la vista previa. No se ejecuta tu configuración.
 
 **Antes de actualizar**, adapta `TEST_CMD` si utilizas perfiles, rutas críticas
-o exiges `test`. El comando debe generar un informe TAP plano o JSON de Jest
+o exiges `test`. El comando debe generar un informe TAP, Jest, JUnit XML, TRX o Go JSON
 en `HARNESS_TEST_REPORT`. Sustituye cualquier adaptador que solo escriba un
 número en `HARNESS_TEST_COUNT_FILE`. Consulta los
-[ejemplos de Jest y Node.js](template/docs/verification.md#acreditar-pruebas-obligatorias).
+[ejemplos de adaptadores por ejecutor](template/docs/verification.md#acreditar-pruebas-obligatorias).
 Sin esa evidencia, la prueba obligatoria falla.
 
 Los proyectos instalados antes de que existiera el
@@ -371,6 +371,8 @@ bash scripts/agent-team specs    # qué features no tienen spec; con nombres o -
 bash scripts/agent-team plan     # qué puede empezar ya y qué espera
 bash scripts/agent-team run      # todo el ciclo; si se corta, sigue donde estaba
 bash scripts/agent-team report   # dónde se van el tiempo y el disco
+bash scripts/agent-team resources --watch 10  # CPU, memoria, cachés y espacio libre
+bash scripts/agent-team artifacts  # salidas registradas candidatas a retirada
 bash scripts/agent-team inventory  # vista previa de tamaños y motivos de conservación
 bash scripts/agent-team cleanup  # copias integradas que no se pudieron borrar
 ```
