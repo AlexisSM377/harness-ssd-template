@@ -35,6 +35,9 @@ grep -Fq 'requiere TEST_REPORT_FORMAT=junit' "$tmp/log" || fail "faltó aviso de
 echo 'TEST_REPORT_FORMAT=junit' >>init.config.sh
 bash "$tmp/apply-template.sh" --upgrade --dry-run "$app" >"$tmp/log"
 if grep -Fq 'AVISO de pruebas' "$tmp/log"; then fail "aviso incorrecto del adaptador"; fi
+echo 'TEST_CMD="bash scripts/test-cargo-vitest cargo test --locked --manifest-path api/Cargo.toml -- pnpm --dir web test"' >>init.config.sh
+bash "$tmp/apply-template.sh" --upgrade --dry-run "$app" >"$tmp/log"
+if grep -Fq 'AVISO de pruebas' "$tmp/log"; then fail "aviso incorrecto del adaptador explícito"; fi
 cp "$tmp/config" init.config.sh
 cp .claude/harness-manifest.tsv "$tmp/before"
 cp -p init.sh "$tmp/original"

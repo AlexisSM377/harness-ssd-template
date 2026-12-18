@@ -330,7 +330,7 @@ check_report_config() {
         msg="TEST_CMD usa el contador antiguo HARNESS_TEST_COUNT_FILE"
       else if (format!="" && format !~ /^(tap|jest|junit|trx|go-json)$/)
         msg="revisa TEST_REPORT_FORMAT (tap, jest, junit, trx o go-json)"
-      else if (cmd ~ /^bash (\.\/)?scripts\/test-cargo-vitest [^ ]+ [^ ]+$/) {
+      else if (cmd ~ /^bash (\.\/)?scripts\/test-cargo-vitest ([^ ]+ [^ ]+|cargo test --locked --manifest-path [^ ]+ -- pnpm --dir [^ ]+ test)$/) {
         if (format!="junit") msg="test-cargo-vitest requiere TEST_REPORT_FORMAT=junit"
       } else if (cmd !~ /HARNESS_TEST_REPORT/) {
         msg="no se detecta HARNESS_TEST_REPORT en TEST_CMD"

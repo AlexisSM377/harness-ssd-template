@@ -99,6 +99,11 @@ mixed
 [ "$(validate junit)" = 2 ]
 grep -q 'demo::pendiente' report
 rm report web-ran
+bash "$root/scripts/test-cargo-vitest" cargo test --locked --manifest-path api/Cargo.toml -- pnpm --dir web test >output
+[ "$(validate junit)" = 2 ]
+rm report web-ran
+if bash "$root/scripts/test-cargo-vitest" cargo test --locked --manifest-path api/Cargo.toml -- pnpm --dir web build 2>/dev/null; then exit 1; fi
+[ ! -e report ]
 CARGO_EXIT=23 reject_mixed
 [ ! -f web-ran ]
 VITEST_EXIT=19 reject_mixed

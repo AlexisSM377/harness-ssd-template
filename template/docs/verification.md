@@ -151,6 +151,14 @@ TEST_REPORT_FORMAT=junit
 TEST_CMD='bash scripts/test-cargo-vitest api/Cargo.toml web'
 ```
 
+Si el proyecto comprueba que ambos comandos aparecen en `TEST_CMD`, usa
+la forma explícita. El adaptador ejecuta esos argumentos y añade las
+opciones de informe. La prueba de cada paquete se ejecuta una vez.
+
+```bash
+TEST_CMD='bash scripts/test-cargo-vitest cargo test --locked --manifest-path api/Cargo.toml -- pnpm --dir web test'
+```
+
 Ajusta el manifiesto de Cargo y el directorio del paquete web. Instala las
 dependencias del proyecto y prepara las bases de datos que requieran sus
 pruebas. El adaptador necesita Python 3, Cargo y pnpm. No inicia servicios

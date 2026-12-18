@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Ejecuta ambas suites completas. No reutiliza informes de otra ejecución.
 set -euo pipefail
-if [ "$#" -ne 2 ]; then
+if [ "$#" -eq 2 ]; then
+  cargo_args=(cargo test --locked --manifest-path "$1")
+  web_args=(pnpm --dir "$2" test)
+elif [ "$#" -eq 10 ] && [ "$1 $2 $3 $4" = "cargo test --locked --manifest-path" ] &&
+     [ "$6 $7 $8 ${10}" = "-- pnpm --dir test" ]; then
+  cargo_args=("${@:1:5}")
+  web_args=("${@:7:4}")
+else
   echo "Uso: bash scripts/test-cargo-vitest api/Cargo.toml web" >&2
   exit 2
 fi
@@ -11,7 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 tmp="$(cd "$tmp" && pwd -P)"
 target="${HARNESS_TEST_REPORT:-$tmp/results.xml}"
 unset HARNESS_TEST_REPORT
-cargo test --locked --manifest-path "$1" --color never -- --format pretty --color never | tee "$tmp/cargo.log"
+"${cargo_args[@]}" --color never -- --format pretty --color never | tee "$tmp/cargo.log"
 HARNESS_TEST_REPORT="$tmp/cargo.xml" python3 -I "$reader" cargo-junit "$tmp/cargo.log"
-pnpm --dir "$2" test --reporter=junit --outputFile="$tmp/vitest.xml"
+"${web_args[@]}" --reporter=junit --outputFile="$tmp/vitest.xml"
 HARNESS_TEST_REPORT="$target" python3 -I "$reader" merge-junit "$tmp/cargo.xml" "$tmp/vitest.xml"
