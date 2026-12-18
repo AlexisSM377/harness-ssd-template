@@ -332,8 +332,16 @@ write_file() {
   fi
   if [ "$src" != - ]; then
     temp="$(mktemp "$TX/stage.XXXXXX")"
-    if [ -f "$slot.before" ]; then cp -p "$slot.before" "$temp"; else cp -p "$src" "$temp"; fi
-    cat "$src" >"$temp"
+    if [ -f "$slot.before" ]; then
+      cp -p "$slot.before" "$temp"
+      cat "$src" >"$temp"
+    else
+      # Las ACL de la plantilla pueden ser incompatibles con el destino.
+      # Mantén el propietario local y respeta la umask al habilitar lectura.
+      cat "$src" >"$temp"
+      chmod +r "$temp"
+      [ ! -x "$src" ] || chmod +x "$temp"
+    fi
     new="$(sha256_file "$temp")"
     case "$name" in
       init.sh|scripts/*|.claude/hooks/*|.githooks/*)
