@@ -691,7 +691,11 @@ run_install() { # feature
   mem="$(config_value WORKER_VMEM_MIB)"
   limit="$(config_value LOG_MAX_KIB)"
   output="$(run_output "$1")" || die "salidas sin verificar"
-  (cd "$path" && export HARNESS_RUN_DIR="$output" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
+  (HARNESS_SCCACHE="$(config_value HARNESS_SCCACHE)" &&
+    HARNESS_SCCACHE_DIR="$(config_value HARNESS_SCCACHE_DIR)" &&
+    HARNESS_SCCACHE_SIZE="$(config_value HARNESS_SCCACHE_SIZE)" &&
+    export HARNESS_SCCACHE HARNESS_SCCACHE_DIR HARNESS_SCCACHE_SIZE &&
+    cd "$path" && export HARNESS_RUN_DIR="$output" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
     WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits && bash -c "$cmd") </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/install.log" || code=$?
   record_output "$1" .agent-team/install.log

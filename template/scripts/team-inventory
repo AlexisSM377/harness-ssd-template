@@ -84,11 +84,23 @@ cmd_inventory() {
 
 # Las nuevas admisiones consideran también los volúmenes de las demás
 # copias y las cachés declaradas, aunque estén en otro dispositivo.
+cache_paths() {
+  local paths enabled dir
+  paths="$(config_value TEAM_CACHE_DIRS strict)" || return 1
+  enabled="$(config_value HARNESS_SCCACHE strict)" || return 1
+  if [ "$enabled" = 1 ]; then
+    dir="$(config_value HARNESS_SCCACHE_DIR strict)" || return 1
+    [ -n "$dir" ] || return 1
+    printf '%s\n' "$dir"
+  fi
+  printf '%s\n' "$paths"
+}
+
 team_capacity() {
   local f path caches
   disk_room "$ROOT" || return 1
-  caches="$(config_value TEAM_CACHE_DIRS strict)" ||
-    { DISK_REASON="no se pudo leer TEAM_CACHE_DIRS"; return 1; }
+  caches="$(cache_paths)" ||
+    { DISK_REASON="revisa TEAM_CACHE_DIRS y HARNESS_SCCACHE_DIR"; return 1; }
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     if [ ! -d "$path" ]; then DISK_REASON="caché no disponible: $path"; return 1; fi
@@ -129,7 +141,7 @@ cmd_resources() {
       fi
     fi
     resource_path proyecto "$ROOT"
-    caches="$(config_value TEAM_CACHE_DIRS)"
+    caches="$(cache_paths)" || caches=""
     while IFS= read -r path; do
       if [ -n "$path" ]; then resource_path caché "$path"; fi
     done <<<"$caches"

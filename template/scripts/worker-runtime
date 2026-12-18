@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
 # Funciones compartidas por init.sh y agent-team. Aplicar en el subproceso.
+configure_sccache() {
+  case "${HARNESS_SCCACHE:-0}" in
+    0) return 0 ;;
+    1) ;;
+    *) echo "HARNESS_SCCACHE debe ser 0 o 1" >&2; return 1 ;;
+  esac
+  local tool dir="${HARNESS_SCCACHE_DIR:-}" size="${HARNESS_SCCACHE_SIZE:-1G}" current
+  tool="$(command -v sccache)" && [ -x "$tool" ] || { echo "Falta sccache" >&2; return 1; }
+  [[ "$dir" = /* && "$dir" != *$'\n'* && "${#dir}" -le 85 && "$size" =~ ^[1-9][0-9]{0,4}[MG]$ ]] &&
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -w "$dir" ] && [ -O "$dir" ] ||
+    { echo "Revisa HARNESS_SCCACHE_DIR (ruta absoluta, propia y corta) y HARNESS_SCCACHE_SIZE" >&2; return 1; }
+  for current in "${RUSTC_WRAPPER:-}" "${CMAKE_C_COMPILER_LAUNCHER:-}" "${CMAKE_CXX_COMPILER_LAUNCHER:-}"; do
+    [ -z "$current" ] || [ "$current" = sccache ] || [ "$current" = "$tool" ] ||
+      { echo "Ya hay otro compilador intermediario configurado" >&2; return 1; }
+  done
+  export SCCACHE_DIR="$dir" SCCACHE_CACHE_SIZE="$size" SCCACHE_SERVER_UDS="$dir/server.sock"
+  export RUSTC_WRAPPER="$tool" CARGO_INCREMENTAL=0
+  export CMAKE_C_COMPILER_LAUNCHER="$tool" CMAKE_CXX_COMPILER_LAUNCHER="$tool"
+}
+
 worker_limits() {
+  configure_sccache || return 1
   [ -n "${HARNESS_WORKER:-}" ] || return 0
   local jobs="${WORKER_JOBS:-1}" cpu="${WORKER_CPU_SECONDS:-0}" mem="${WORKER_VMEM_MIB:-0}"
   if ! [[ "$jobs" =~ ^[1-9][0-9]{0,4}$ && "$cpu" =~ ^(0|[1-9][0-9]{0,8})$ && "$mem" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
