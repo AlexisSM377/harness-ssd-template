@@ -28,6 +28,8 @@
 #                                   Previsualiza o retira salidas registradas.
 #   agent-team model <feature> <rol> <cliente|auto> [motivo]   Prever la selección.
 #   agent-team quota [cliente included minutos|exhausted]   Estado local del plan.
+#   agent-team quota refresh codex          Lee los límites de ChatGPT sin generar texto.
+#   agent-team quota import claude          Recibe el JSON de la barra de estado por stdin.
 #   agent-team query <feature> <cliente|auto> < pregunta.txt   Consulta con reserva.
 #   agent-team observe <round.id> < salida    Importa JSON de Claude o JSONL de Codex.
 #   agent-team omniroute                  Comprueba el catálogo local.

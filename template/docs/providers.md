@@ -48,6 +48,38 @@ Puede generar cargos. Evita guardar esta excepción en el proyecto, el perfil
 de la terminal o una sesión de trabajo. El coordinador nunca la activa al
 agotar la cuota.
 
+## Lectura automática de la cuota
+
+Las ventanas de cuota miden el porcentaje disponible de un límite del
+proveedor. La autorización local caduca por separado. Confirmar la cuota
+incluida sigue siendo una decisión del titular.
+
+**Codex.** Ejecuta `bash scripts/harness team quota refresh codex` una vez
+para leer las ventanas de la sesión de ChatGPT mediante
+[account/rateLimits/read](https://developers.openai.com/codex/app-server/).
+El protocolo por entrada estándar no genera una respuesta de modelo. En las
+admisiones posteriores se actualiza al pasar 90 segundos o alcanzar el reinicio.
+Solo se usan los límites generales de Codex. El proveedor puede aplicar otros
+límites específicos de cada modelo.
+
+**Claude Code.** Las nuevas órdenes `team query` en suscripción capturan las
+ventanas de `rate_limit_event` si están presentes. En una sesión interactiva
+puedes enviar el JSON de la [barra de estado](https://code.claude.com/docs/en/statusline)
+a `bash scripts/harness team quota import claude` por entrada estándar.
+Añade la llamada en tu script de barra de estado, conservando su salida
+habitual. Usa la ruta absoluta de la copia principal si trabajas en otra
+carpeta. Si aún no hay una respuesta con `rate_limits`, espera al próximo
+evento. La orden también acepta un único evento JSON de límite de Claude.
+
+`team quota` muestra la última lectura válida de cada cliente. Se guardan
+solo ventanas, tiempo y bloqueo en la carpeta privada del titular. No se
+guardan los identificadores de cuenta ni el texto de la sesión. El porcentaje
+puede estar redondeado. Una lectura de Codex con más de cinco minutos o de
+Claude con más de una hora se considera caducada. Si el coordinador ya tiene
+una lectura, un límite agotado o una lectura inválida impide usar ese cliente.
+Sin una primera lectura, se conserva el flujo de declaración manual. Las
+órdenes de cuota nunca activan excedentes, recargas ni reinicios de pago.
+
 ## Elegir el modelo antes de lanzar una ronda
 
 Crea `docs/team-models.json` en la copia principal. Sustituye los nombres de
@@ -198,6 +230,26 @@ pendiente. Un adaptador también puede publicar el resultado estructurado en
 `<round_id>.claude.json` o `<round_id>.codex.jsonl` en la misma carpeta.
 El informe importa automáticamente los contadores. Protege el archivo original,
 que puede contener el texto de la conversación.
+
+## Contrastar el coste total de una organización
+
+Si ya dispones de exportaciones de una cuenta de API, `team report` admite
+dos archivos opcionales en `TEAM_RECEIPT_DIR`. El adaptador que los
+deposita debe comprobar su origen y publicar cada archivo de forma atómica.
+Usa un solo periodo por proveedor. El informe suma los resultados de cada
+intervalo una vez, sin acumular de nuevo los archivos de ejecuciones anteriores.
+
+| Archivo | Origen y unidad |
+|---|---|
+| `openai-costs.json` | [Costs de OpenAI](https://platform.openai.com/docs/api-reference/usage/costs), `amount.value` en USD y `currency` igual a `usd`. |
+| `anthropic-costs.json` | [Cost Report de Anthropic](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) de `/v1/organizations/cost_report`, `amount` en centavos decimales de USD. |
+
+Usa los campos `data` y `has_more: false` con intervalos completos,
+consecutivos, ordenados y sin solapamientos. Si hay varias páginas, el
+adaptador debe consolidarlas antes de publicar el archivo. Las exportaciones
+pueden incluir otras aplicaciones. Se muestran separadas del saldo y de las
+rondas individuales. Los archivos de costes de API no acreditan la cobertura
+de una suscripción. El harness no necesita una clave administrativa.
 
 ## Estimar costes equivalentes
 

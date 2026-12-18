@@ -84,6 +84,7 @@ echo '{"codex":{"tiny":{"input":2,"cache_read":1,"output":5}},"reference":{"inpu
 team report >"$temp/report"
 grep -q 'Equivalente estimado · codex / tiny · 2 muestra(s) · 0.000052 USD' "$temp/report"
 grep -q 'Pendientes: 5' "$temp/report"
+grep -q '30 tokens observados en 3 pendientes' "$temp/report"
 grep -q 'Ahorro estimado frente a la tarifa de referencia · 0.000012 USD' "$temp/report"
 grep -q 'importe desconocido' "$temp/report"
 grep -q 'list 0.01 USD' "$temp/report"

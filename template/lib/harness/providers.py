@@ -14,7 +14,9 @@ import tempfile
 # Con -I Python excluye la carpeta del script. Solo se carga la biblioteca instalada.
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from subscriptions import protected, record, require_ready
+from subscriptions import protected, record, require_ready, save_limits
+from limits import claude_limits
+from statements import report_statements
 
 
 def unique_fields(pairs):
@@ -147,6 +149,26 @@ def chat(client, obj):
     return choice['message']['content'], data
 
 
+def claude_stream(raw):
+    result = None
+    latest = None
+    for line in raw.splitlines():
+        item = json.loads(line, object_pairs_hook=unique_fields)
+        if item['type'] == 'rate_limit_event':
+            info = item['rate_limit_info']
+            if info.get('status') == 'rejected' or info.get('isUsingOverage') is True:
+                record('claude', 'exhausted')
+            if 'unifiedWindows' in info:
+                latest = claude_limits(item)
+        if item['type'] == 'result':
+            require(result is None)
+            result = line
+    if latest is not None:
+        save_limits('claude', latest)
+    require(result is not None)
+    return claude(result)
+
+
 def query(client, model, prompt):
     require_ready(client)
     if client in ('openrouter', 'omniroute'):
@@ -156,6 +178,10 @@ def query(client, model, prompt):
         args = ['claude', '-p', '--safe-mode', '--tools', '', '--strict-mcp-config',
                 '--no-session-persistence', '--output-format', 'json', '--model', model]
         parse = claude
+        if protected():
+            args[args.index('json')] = 'stream-json'
+            args.append('--verbose')
+            parse = claude_stream
     else:
         require(client == 'codex')
         args = ['codex', 'exec', '--no-subagents', '--ignore-user-config', '--sandbox',
@@ -276,6 +302,10 @@ def reconcile(root, inbox, report=False):
         require(inbox.is_absolute() and inbox.is_dir() and not inbox.is_symlink()
                 and inbox.stat().st_uid == os.getuid() and not inbox.stat().st_mode & 0o077
                 and Path.cwd().resolve() not in (inbox.resolve(), *inbox.resolve().parents))
+    if report and inbox:
+        report_statements(inbox)
+        if not (root/"rounds.tsv").exists():
+            return
     seen = set()
     pending = []
     estimates = []

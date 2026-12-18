@@ -10,6 +10,9 @@ team_budget() (
   local rt="${ROUND_TOKEN_RESERVE:-0}" rc="${ROUND_COST_RESERVE_MICRO_USD:-0}" period="${TEAM_BUDGET_PERIOD:-project}"
   set -u
   if [ "$action" = report ] && [ ! -s "$dir/rounds.tsv" ]; then
+    if [ -n "${TEAM_RECEIPT_DIR:-}" ]; then
+      python3 -I "$ROOT/lib/harness/providers.py" report "$dir" "$TEAM_RECEIPT_DIR" || exit 1
+    fi
     echo "Tokens y coste desconocidos. No hay rondas con medición habilitada."
     return
   fi
@@ -77,6 +80,10 @@ team_budget() (
           if (number !~ /^(0|[1-9][0-9]*)$/ || length(number)>13 || (getline extra < observed)!=0)
             error("Observación inválida en " observed)
           if (number+0>heldTokens) heldTokens=number+0
+          if (action=="report") {
+            observedByRole[group]+=number; observedCount[group]++
+            observedTotal+=number; observedPending++
+          }
         }
         close(observed)
         if (action=="report") {
@@ -95,8 +102,10 @@ team_budget() (
           g=order[i]; split(g,fields,SUBSEP)
           printf "  %s / %s: %d de %d rondas medidas, %.0f entrada, %.0f salida, %.0f micro-USD",fields[1],fields[2],measured[g],byRole[g],roleIn[g],roleOut[g],roleCost[g]
           if (openRounds[g]) printf " · incompleto, %d pendientes (reserva %.0f tokens y %.0f micro-USD)",openRounds[g],roleTokens[g],roleHeld[g]
+          if (observedCount[g]) printf " · %.0f tokens observados en %d pendientes",observedByRole[g],observedCount[g]
           printf "\n"
         }
+        if (observedPending) printf "Sin importe conciliado: %.0f tokens observados en %d rondas.\n",observedTotal,observedPending
         printf "Medido (%d rondas): %.0f tokens de entrada, %.0f de salida, %.0f micro-USD. Pendientes: %d (reserva %.0f tokens y %.0f micro-USD)\n",actual,input,output,paid,pending,reserved,held
       } else {
         if (tokens && input+output+reserved+rt>tokens) error("Presupuesto de tokens insuficiente para otra ronda")
