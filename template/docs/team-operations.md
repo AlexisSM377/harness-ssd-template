@@ -49,6 +49,48 @@ original. No se instala ningún servicio de arranque al iniciar el sistema.
   El bloqueo protege a los coordinadores que usan este mecanismo. Evita
   modificar manualmente las mismas copias durante la integración.
 
+### Arranques y reservas pendientes
+
+Si se agotan los recursos, la pausa solicitada con `stop` sigue vigente.
+Para reanudar esa tarea usa `bash scripts/agent-team start <feature>`.
+El coordinador confirma la ronda, su contador de correcciones y la huella
+del fallo al acreditar el arranque. El estado compartido solo guarda la huella.
+El detalle depurado se consulta en la copia del agente.
+
+Antes de enviar un arranque, el coordinador puede reutilizar su reserva por
+identificador. Una vez enviado, al repetir la orden consulta el panel de la
+misma sesión. Si no puede verificarlo, se detiene. Contrasta `launch_id`,
+`pane` y `workspace` de `.agent-team/launch-<feature>` con Herdr y con la fila
+de `.agent-team/usage/rounds.tsv` si hay medición. Conserva la reserva mientras
+haya dudas. Una fecha UTC inválida bloquea la admisión incluso en registros
+históricos. Corrige la fila indicada a partir del registro original.
+
+### Inventario y vista previa de disco
+
+```bash
+bash scripts/harness team inventory
+bash scripts/harness team cleanup --dry-run
+```
+
+Ambas órdenes leen el inventario sin cerrar sesiones ni retirar archivos.
+Muestran las copias activas, pausadas o retenidas y el último motivo de
+conservación registrado. Los tamaños se calculan en KiB con `du` en el
+volumen de cada ruta. Son medidas puntuales. La ocupación máxima durante
+una compilación y las cachés externas requieren medición adicional.
+
+Cada copia nueva recibe una ejecución en `.agent-team/runs/run.*/`.
+El registro incluye la tarea, la fecha, la ruta canónica de `output/`, el
+propietario, el dispositivo y el inode. Las rondas de esa copia comparten
+`HARNESS_RUN_DIR` durante la instalación, el trabajo y la integración.
+Un adaptador puede dirigir allí resultados propios si la variable tiene
+valor y el cliente tiene permiso para escribir. Las copias antiguas y los
+comandos fuera del equipo pueden carecer de esta variable.
+
+La vista indica si se cerró la copia y cuánto ocupan sus salidas. El equipo
+conserva esas salidas incluso tras `cleanup`. Revisa su contenido y los
+procesos que puedan estar usándolas antes de intervenir. Los directorios
+ignorados dentro de la copia siguen protegidos, cualquiera que sea su nombre.
+
 ## Pruebas por impacto solo durante el desarrollo
 
 Define `IMPACT_TEST_CMD` como el comando que acepta una lista de rutas al final.

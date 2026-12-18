@@ -23,6 +23,8 @@
 #   agent-team start <feature> [agente]    agent-team review <feature> [agente]
 #   agent-team fix <feature> [agente]      agent-team integrate <feature>
 #   agent-team stop [feature]       Cierra su agente; la rama y la copia se quedan.
+#   agent-team inventory            Vista previa de copias y salidas, sin borrar.
+#   agent-team cleanup --dry-run    Equivale a inventory.
 #   agent-team cleanup              Reintenta borrar las copias ya integradas que
 #                                   no se pudieron borrar (nunca a la fuerza).
 #   agent-team report               Tiempo, fallos, instalaciones y disco por fase.
@@ -48,6 +50,7 @@ cd "$ROOT"
 source ./scripts/worker-runtime
 source ./scripts/team-control
 source ./scripts/team-budget
+source ./scripts/team-inventory
 TEAM_INVOCATION=""
 SESSION_RESTARTED=0
 
@@ -270,6 +273,12 @@ ensure_session() {
     return 0
   fi
   SESSION_RESTARTED=1
+  # Los identificadores de panel se pueden reutilizar tras reiniciar Herdr.
+  local generation
+  generation="$(mktemp "$WORK/session.XXXXXXXX")" || die "sin identificador de sesión"
+  mv "$generation" "$WORK/session-id.new" || die "no se pudo registrar la sesión"
+  printf '%s\n' "${generation##*/}" >"$WORK/session-id.new"
+  mv "$WORK/session-id.new" "$WORK/session-id" || die "no se pudo registrar la sesión"
   if [ -n "$TEAM_INVOCATION" ]; then printf '%s\n' "$TEAM_INVOCATION" >"$WORK/scope-id"; else rm -f "$WORK/scope-id"; fi
   if [ -z "$SESSION" ]; then
     rm -f "$WORK/herdr"
@@ -390,7 +399,9 @@ recover_launch() {
   [ -f "$pending" ] || return 1
   pane="$(sed -n 's/^pane=//p' "$pending")"
   ws="$(sed -n 's/^workspace=//p' "$pending")"
-  if [ "$SESSION_RESTARTED" = 0 ] && hd workspace get "$ws" >/dev/null 2>&1 &&
+  if [ "$SESSION_RESTARTED" = 0 ] &&
+     [ "$(sed -n 's/^generation=//p' "$pending")" = "$(cat "$WORK/session-id" 2>/dev/null || true)" ] &&
+     hd workspace get "$ws" >/dev/null 2>&1 &&
      status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" && [ -n "$status" ]; then
     confirm_launch "$f"
     return 0
@@ -403,9 +414,11 @@ launch() { # feature rol agente motivo
   path="$(sget "$f" path)"
   require_capacity "$path"
   if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
-  local usage request tmp authors start newtab author_key=impl_agent pending="$WORK/launch-$f"
+  local output usage request tmp authors start newtab author_key=impl_agent pending="$WORK/launch-$f"
   local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
   [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
+  output="$(run_output "$f")" || die "no se pudo verificar el directorio de salidas de $f"
+  [ -z "$output" ] || require_capacity "$output"
   request="$(sget "$f" reservation)"
   if [ -z "$request" ]; then
     usage="$(team_budget check "$f" 2>&1)" || die "$usage"
@@ -428,7 +441,7 @@ launch() { # feature rol agente motivo
 
   tab="$(sget "$f" tab)"
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
-    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_USAGE_FILE=$usage" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
   pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
   [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
   [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
@@ -444,10 +457,11 @@ launch() { # feature rol agente motivo
   # Antes de este rename se puede reutilizar la reserva. Después, solo
   # confirmar el panel existente, nunca enviar otro start a ciegas.
   {
-    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|implementers)=' "$WORK/state/$f" |
+    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|implementers)=' "$WORK/state/$f" |
       grep -v "^$author_key=" &&
     printf 'role=%s\nagent=%s\nround=%s\npane=%s\ntab=%s\nstart=%s\n' "$role" "$kind" "$round" "$pane" "$newtab" "$start" &&
     printf 'fixes=%s\nfail_signature=%s\nlaunch_id=%s\nimplementers=%s\n' "$fixes" "$signature" "$request" "$authors" &&
+    printf 'generation=%s\n' "$(cat "$WORK/session-id" 2>/dev/null || true)" &&
     printf '%s=%s\n' "$author_key" "$kind"
   } >"$pending.new" && mv "$pending.new" "$pending" || die "no se pudo guardar el lanzamiento de $f"
 
@@ -664,7 +678,7 @@ file_bytes() { wc -c <"$1" 2>/dev/null | tr -d ' ' || printf 0; }
 # Instala las dependencias en una copia nueva. Al integrar no se llama: ahí
 # instala ./init.sh, una sola vez por candidato.
 run_install() { # feature
-  local path cmd began code=0
+  local path cmd began code=0 output
   path="$(sget "$1" path)"
   cmd="$(config_value INSTALL_CMD)"
   [ -n "$cmd" ] || return 0
@@ -674,7 +688,8 @@ run_install() { # feature
   cpu="$(config_value WORKER_CPU_SECONDS)"
   mem="$(config_value WORKER_VMEM_MIB)"
   limit="$(config_value LOG_MAX_KIB)"
-  (cd "$path" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
+  output="$(run_output "$1")" || die "salidas sin verificar"
+  (cd "$path" && export HARNESS_RUN_DIR="$output" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
     WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits && bash -c "$cmd") </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/install.log" || code=$?
   record_output "$1" .agent-team/install.log
@@ -799,6 +814,9 @@ make_copy() { # feature rol
   } >"$WORK/state.start"
   mv "$WORK/state.start" "$WORK/state/$f"
   sset "$f" gitdir "$(git -C "$path" rev-parse --absolute-git-dir)"
+  local run
+  run="$(new_inventory "$f")" || die "no se pudo crear el inventario de $f"
+  sset "$f" run "$run"
   : >"$WORK/outputs-$f"
   rm -f "$WORK/closed-$f"
   # Los agentes también pueden ejecutar init.sh antes de la integración.
@@ -858,7 +876,12 @@ retire_copy() {
     expected="$(awk -F '\t' -v p="$file" '$2 == p { h=$1 } END {print h}' "$WORK/outputs-$f")" || return 1
     [ "$hash" = "$expected" ] || { echo "salida sin registrar o modificada: $file"; return 1; }
   done <"$WORK/others-$f"
+  local run
+  run="$(cget "$f" run)"
   git worktree remove "$path" || return 1
+  if [[ "$run" =~ ^run\.[a-zA-Z0-9]+$ ]] && [ ! -L "$WORK/runs" ] && [ ! -L "$WORK/runs/$run" ]; then
+    mkdir "$WORK/runs/$run/closed" || echo "no se pudo registrar el cierre de $run"
+  fi
   git branch -q -d "$branch" || echo "se conserva la rama $branch"
   rm -f "$WORK/cleanup/$f" "$WORK/outputs-$f" "$WORK/others-$f" "$WORK/closed-$f"
 }
@@ -1145,6 +1168,9 @@ cmd_integrate() {
   require_active "$f"
   ensure_session
   require_capacity "$(sget "$f" path)"
+  local output
+  output="$(run_output "$f")" || die "salidas sin verificar"
+  [ -z "$output" ] || require_capacity "$output"
   if is_spec "$f"; then integrate_spec "$f"; return 0; fi
   worker_state "$f"
   [ "$STATE" = aprobado ] || die "$f no está aprobada por el reviewer (está: $STATE${REASON:+, $REASON})"
@@ -1200,7 +1226,7 @@ cmd_integrate() {
   began="$(date +%s)" code=0
   local limit
   limit="$(config_value LOG_MAX_KIB)"
-  (cd "$path" && HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" bash init.sh) </dev/null 2>&1 |
+  (cd "$path" && HARNESS_RUN_DIR="$output" HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" bash init.sh) </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/init.log" || code=$?
   record_output "$f" .agent-team/init.log
   metric "$f" integrate "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/init.log")"
@@ -1530,7 +1556,10 @@ case "$command_name" in
       team_scope "$command_name" "$@"
       team_lock
     fi ;;
-  cleanup) team_lock ;;
+  cleanup)
+    if [ "$#" = 0 ]; then team_lock
+    elif [ "$#" = 1 ] && [ "$1" = --dry-run ]; then command_name=inventory
+    else die "usa cleanup o cleanup --dry-run"; fi ;;
 esac
 case "$command_name" in
   doctor) cmd_doctor ;;
@@ -1546,6 +1575,7 @@ case "$command_name" in
     if [ -f "$WORK/launch-$1" ]; then ensure_session; recover_launch "$1"; else "cmd_$command_name" "$1" "${2:-}"; fi ;;
   stop) cmd_stop "${1:-}" ;;
   cleanup) ! in_worker_copy || die "esta es la copia de trabajo de un agente"; cmd_cleanup ;;
+  inventory) cmd_inventory ;;
   report) cmd_report ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

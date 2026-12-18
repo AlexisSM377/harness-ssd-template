@@ -88,13 +88,24 @@ R04)
   features '[{"id":1,"name":"s1","status":"pending"}]'
   git add -A && git commit -qm spec
   echo trabaja >"$FAKE/plan/s1-spec_author"
-  AGENT_TEAM_POLL=1 bash scripts/agent-team specs --all >"$OUTPUT_FILE" 2>&1 &
-  pid=$!
-  for _ in {1..150}; do grep -q 'empieza como' "$OUTPUT_FILE" && break; sleep 0.1; done
-  assert_contains "$OUTPUT_FILE" 'empieza como'
-  kill -KILL "$pid"
-  wait "$pid" 2>/dev/null || true
-  sleep 2
+  interrupt_specs() {
+    local expected="$1" pid
+    : >"$OUTPUT_FILE"
+    AGENT_TEAM_POLL=1 bash scripts/agent-team specs --all >"$OUTPUT_FILE" 2>&1 &
+    pid=$!
+    for _ in {1..300}; do
+      grep -q "$expected" "$OUTPUT_FILE" && break
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    assert_contains "$OUTPUT_FILE" "$expected"
+    sleep 2
+  }
+  interrupt_specs 'empieza como'
+  interrupt_specs 'autor activo'
+  [ "$(wc -l <"$FAKE/turnos")" -eq 1 ] || fail 'duplicó al autor activo'
   rm "$FAKE/running" "$FAKE/pane/p1"
   features '[{"id":1,"name":"s1","status":"pending"},{"id":2,"name":"s2","status":"pending"}]'
   git add -A && git commit -qm otra
@@ -120,11 +131,18 @@ JSON
 R06)
   touch comun.txt
   echo "TEST_CMD='echo FAIL test \$(cat \"\$FAKE/case\"); exit 1'" >>init.config.sh
-  git add -A && git commit -qm fallo
+  budget 100
+  echo MAX_FIX_ROUNDS=2 >>init.config.sh
   team start a claude
   for name in A B B; do
     echo "$name" >"$FAKE/case"
-    team review a || { cat "$FAKE/turnos" "$state"; tail -20 "$TMP_COPIES/a/.agent-team/init.log"; fail revisión; }
+    team review a || fail "revisión de $name"
+    if [ "$name" = A ]; then
+      if team integrate a; then fail 'sin saldo para corregir'; fi
+      counts 2 0
+      grep -q '^fail_signature=.' "$state" && fail 'firma adelantada'
+      echo TEAM_TOKEN_BUDGET=500 >>init.config.sh
+    fi
     if [ "$(wc -l <"$FAKE/turnos")" -eq 6 ]; then
       if team integrate a; then fail 'repitió B'; fi
       assert_contains "$OUTPUT_FILE" 'falla igual'
@@ -132,6 +150,37 @@ R06)
       team integrate a || fail "no distinguió $name"
     fi
   done ;;
+disk)
+  features '[{"id":1,"name":"a","status":"spec_ready","files_affected":["src/a"]},{"id":2,"name":"b","status":"spec_ready","files_affected":["src/b"]}]'
+  echo /target/ >>.gitignore
+  cat >>init.config.sh <<'CONFIG'
+INSTALL_CMD='test -d "$HARNESS_RUN_DIR" && echo prueba >"$HARNESS_RUN_DIR/result"'
+CONFIG
+  git add -A && git commit -qm inventario
+  team start a claude || fail 'copia a'
+  team start b codex || fail 'copia b'
+  team inventory || fail 'vista previa'
+  assert_contains "$OUTPUT_FILE" "copia b"
+  [ "$(grep -c 'en curso' "$OUTPUT_FILE")" = 2 ] || fail 'dos trabajos'
+  team review a codex
+  mkdir -p "$TMP_COPIES/a/target"
+  echo privado >"$TMP_COPIES/a/target/demo"
+  team integrate a || fail 'integración a'
+  team cleanup --dry-run || fail 'vista previa sin borrado'
+  assert_contains "$OUTPUT_FILE" 'archivo ajeno: target/demo'
+  assert_contains "$OUTPUT_FILE" 'KiB'
+  [ -s "$TMP_COPIES/a/target/demo" ] || fail 'borró datos'
+  rm "$TMP_COPIES/a/target/demo"
+  team cleanup || fail 'limpieza de a'
+  team inventory
+  assert_contains "$OUTPUT_FILE" 'cerrada'
+  [ "$(find .agent-team/runs -name result | wc -l)" -eq 2 ] || fail 'borró salidas'
+  dir=".agent-team/runs/$(sed -n 's/^run=//p' .agent-team/state/b)"
+  mv "$dir/output" "$dir/old"
+  ln -s "$TMP_DIR" "$dir/output"
+  team inventory
+  assert_contains "$OUTPUT_FILE" 'identidad alterada'
+  if team review b claude; then fail 'aceptó enlace'; fi ;;
 R07)
   budget 50
   ROOT="$APP" WORK="$APP/.agent-team"
@@ -151,4 +200,5 @@ R07)
       esac
     done
   done ;;
+*) fail "Caso de revisión desconocido: $1" ;;
 esac

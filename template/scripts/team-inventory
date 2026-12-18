@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Una ejecución abarca la vida de una copia, con todas sus rondas.
+# Las salidas externas nunca se eliminan al retirar la copia.
+disk_identity() {
+  # propietario, dispositivo e inode
+  stat -c '%u:%d:%i' "$1" 2>/dev/null || stat -f '%u:%d:%i' "$1"
+}
+
+new_inventory() (
+  umask 077
+  local dir path identity
+  [ ! -L "$WORK" ] && [ ! -L "$WORK/runs" ] || exit 1
+  mkdir -p "$WORK/runs" || exit 1
+  dir="$(mktemp -d "$WORK/runs/run.XXXXXXXX")" || exit 1
+  mkdir "$dir/output" || exit 1
+  path="$(cd "$dir/output" && pwd -P)" || exit 1
+  identity="$(disk_identity "$path")" || exit 1
+  printf '%s\n' "$1" "$path" "$identity" "$(date +%s)" >"$dir/metadata" || exit 1
+  printf '%s\n' "${dir##*/}"
+)
+
+# Verifica la identidad en cada uso. Las copias anteriores a la actualización
+# no tenían directorio de salidas y pueden terminar sin él.
+run_output() {
+  local f="$1" run dir path identity
+  run="$(sget "$f" run)"
+  [ -n "$run" ] || return 0
+  [[ "$run" =~ ^run\.[a-zA-Z0-9]+$ ]] || return 1
+  dir="$WORK/runs/$run"
+  [ ! -L "$WORK" ] && [ ! -L "$WORK/runs" ] && [ ! -L "$dir" ] &&
+    [ ! -L "$dir/metadata" ] && [ ! -L "$dir/output" ] || return 1
+  path="$(cd "$dir/output" && pwd -P)" || return 1
+  identity="$(disk_identity "$path")" || return 1
+  [ "$(sed -n '1p' "$dir/metadata")" = "$f" ] &&
+    [ "$(sed -n '2p' "$dir/metadata")" = "$path" ] &&
+    [ "$(sed -n '3p' "$dir/metadata")" = "$identity" ] || return 1
+  printf '%s' "$path"
+}
+
+allocated_kib() {
+  [ -d "$1" ] && [ ! -L "$1" ] && du -skx "$1" 2>/dev/null | awk 'NR==1 {print $1}' || printf '?'
+}
+
+cmd_inventory() {
+  local file f path reason dir run identity created age now size
+  now="$(date +%s)"
+  say "Vista previa en KiB. Se conservan todas las rutas."
+  for file in "$WORK"/state/* "$WORK"/cleanup/*; do
+    [ -f "$file" ] || continue
+    f="${file##*/}"
+    path="$(sed -n 's/^path=//p' "$file")"
+    reason="activa"
+    if [ "$file" = "$WORK/cleanup/$f" ]; then
+      reason="pendiente de limpieza, último motivo: $(cget "$f" cleanup_reason)"
+    elif [ -n "$(sget "$f" stopped)" ]; then reason="detenida por el usuario"
+    elif [ -f "$WORK/launch-$f" ]; then reason="lanzamiento pendiente de confirmar"
+    fi
+    printf 'copia %s %s KiB · %s · %q\n' "$f" "$(allocated_kib "$path")" "$reason" "$path"
+  done
+  [ ! -L "$WORK" ] && [ ! -L "$WORK/runs" ] || { say "Raíz enlazada, inventario sin verificar"; return 1; }
+  for dir in "$WORK"/runs/run.*; do
+    [ -e "$dir" ] || continue
+    run="${dir##*/}"
+    if [ -L "$dir" ] || [ -L "$dir/metadata" ] || [ ! -f "$dir/metadata" ]; then
+      say "$run: identidad sin verificar"; continue
+    fi
+    { read -r f && IFS= read -r path && read -r identity && read -r created; } <"$dir/metadata" ||
+      { say "$run: registro incompleto"; continue; }
+    if ! [[ "$created" =~ ^[0-9]{1,12}$ && "$f" =~ ^[a-zA-Z0-9._-]+$ ]] ||
+      [ -L "$dir/output" ] || [ "$path" != "$dir/output" ] ||
+      [ "$(disk_identity "$path" 2>/dev/null || true)" != "$identity" ]; then
+      say "$run: ruta o identidad alterada, se conserva"; continue
+    fi
+    age=$(( (now-created)/3600 ))
+    size="$(allocated_kib "$path")"
+    if [ "$(sget "$f" run)" = "$run" ]; then reason="en curso"
+    elif [ "$(cget "$f" run)" = "$run" ]; then reason="copia retenida"
+    elif [ -d "$dir/closed" ]; then reason="cerrada, contenido pendiente de revisión"
+    else reason="estado desconocido"
+    fi
+    printf '%s %s %s KiB · %s h · %s · uid:dispositivo:inode=%s · %q\n' "$run" "$f" "$size" "$age" "$reason" "$identity" "$path"
+  done
+}

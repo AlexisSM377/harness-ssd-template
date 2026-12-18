@@ -365,6 +365,7 @@ bash scripts/agent-team specs    # qué features no tienen spec; con nombres o -
 bash scripts/agent-team plan     # qué puede empezar ya y qué espera
 bash scripts/agent-team run      # todo el ciclo; si se corta, sigue donde estaba
 bash scripts/agent-team report   # dónde se van el tiempo y el disco
+bash scripts/agent-team inventory  # vista previa de tamaños y motivos de conservación
 bash scripts/agent-team cleanup  # copias integradas que no se pudieron borrar
 ```
 

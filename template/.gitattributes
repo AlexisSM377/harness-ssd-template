@@ -18,6 +18,7 @@
 /scripts/validate-feature-gates text eol=lf
 /scripts/team-budget            text eol=lf
 /scripts/test-impact            text eol=lf
+/scripts/team-inventory         text eol=lf
 /scripts/team-control           text eol=lf
 /scripts/worker-runtime         text eol=lf
 /.claude/**            text=auto eol=lf

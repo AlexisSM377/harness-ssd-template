@@ -1,12 +1,21 @@
 # harness-sdd-template — Status
 
-**Última actualización**: 2026-12-17
+**Última actualización**: 2026-12-18
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 18 suites en `bash tests/run.sh`
+**Pruebas**: 19 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Segunda revisión local sobre v2.1.0
+
+Las correcciones R01–R07 y la vista previa de disco se prueban con
+`bash tests/revision-test.sh`. Para repetir un caso aislado usa, por ejemplo,
+`bash tests/agent-team-test.sh revision R02`. Los identificadores válidos son
+R01 a R07 y `disk`. Consulta la [guía del equipo](template/docs/team-operations.md)
+para recuperar una ronda y revisar los tamaños. La etiqueta publicada sigue
+en la versión anterior a estas correcciones.
 
 ## Qué es este proyecto
 
