@@ -27,6 +27,12 @@ team_budget() (
   if [ ! -e "$dir/rounds.tsv" ]; then : >"$dir/rounds.tsv" || exit 1; fi
   today="$(date -u +%Y-%m-%d)" || exit 1
   [ -z "$request" ] || [[ "$request" =~ ^round\.[a-zA-Z0-9]+$ ]] || exit 1
+  local providers="${TEAM_RECEIPT_DIR:-}" summary=""
+  if [ -n "$providers" ] || [ -e "$dir/.providers" ]; then
+    local mode=sync
+    [ "$action" != report ] || mode=report
+    summary="$(python3 -I "$ROOT/lib/harness/providers.py" "$mode" "$dir" "$providers")" || exit 1
+  fi
   replay="$(awk -F '\t' -v dir="$dir" -v action="$action" -v feature="$feature" -v today="$today" \
     -v request="$request" -v role="$role" -v agent="$agent" -v period="$period" -v tokens="$tokens" -v cost="$cost" -v rt="$rt" -v rc="$rc" '
     function valid(x) {return x ~ /^(0|[1-9][0-9]*)$/ && length(x)<=12}
@@ -63,10 +69,20 @@ team_budget() (
         used[key]+=a[1]+a[2]; billed[key]+=a[3]
       } else {
         if (action!="report" && ((tokens && !$6) || (cost && !$7))) error("Consumo pendiente sin reserva en " $1)
-        if (action=="report") {
-          roleTokens[group]+=$6; roleHeld[group]+=$7; openRounds[group]++
+        # Si el cliente ya observó más tokens que la reserva, respeta el
+        # consumo superior aunque el importe siga pendiente.
+        heldTokens=$6
+        observed=dir "/" $1 "/observed.tokens"
+        if ((getline number < observed)>0) {
+          if (number !~ /^(0|[1-9][0-9]*)$/ || length(number)>13 || (getline extra < observed)!=0)
+            error("Observación inválida en " observed)
+          if (number+0>heldTokens) heldTokens=number+0
         }
-        reserved+=$6; held+=$7; pending++; missing[key]++
+        close(observed)
+        if (action=="report") {
+          roleTokens[group]+=heldTokens; roleHeld[group]+=$7; openRounds[group]++
+        }
+        reserved+=heldTokens; held+=$7; pending++; missing[key]++
       }
       close(path); rounds[key]++
     }
@@ -87,7 +103,11 @@ team_budget() (
         if (cost && paid+held+rc>cost) error("Presupuesto de coste insuficiente para otra ronda")
       }
     }' "$dir/rounds.tsv")" || exit 1
-  if [ "$action" = report ]; then printf '%s\n' "$replay"; return; fi
+  if [ "$action" = report ]; then
+    printf '%s\n' "$replay"
+    [ -z "$summary" ] || printf '%s\n' "$summary"
+    return
+  fi
   if [ "$action" = reserve ]; then
     if [ -n "$request" ]; then
       id="$dir/$request"

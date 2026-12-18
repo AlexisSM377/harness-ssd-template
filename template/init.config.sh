@@ -152,3 +152,10 @@ AUDIT_CMD=""
 # Opcional. Al ejecutar team cleanup, retirar solo salidas registradas de
 # ejecuciones cerradas desde hace estas horas. Cero desactiva esta opción.
 # ARTIFACT_RETENTION_HOURS=0
+
+# Integraciones opcionales. Ver docs/providers.md. Guarda las claves fuera del proyecto.
+# TEAM_MODEL_ROUTING=1
+# TEAM_RECEIPT_DIR="$HOME/.local/share/mi-proyecto/recibos"
+# HARNESS_SCCACHE=1
+# HARNESS_SCCACHE_DIR="$HOME/.cache/mi-proyecto-sccache"
+# HARNESS_SCCACHE_SIZE=1G

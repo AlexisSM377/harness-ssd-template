@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Solo la copia principal decide el modelo. El permiso del revisor se
+# comprueba en agent-team antes de elegir el modelo para la ronda.
+model_choice() {
+  local profile critical
+  profile="$(config_value HARNESS_PROFILE strict)" || return 1
+  critical="$(config_value CRITICAL_PATHS strict)" || return 1
+  python3 -I lib/harness/routing.py "$1" "$2" "$3" "${4:-nueva}" "$profile" "$critical"
+}
+
+# Una consulta explícita por stdin, independiente de los turnos de Herdr.
+# No modifica los estados ni puede emitir un veredicto de revisión.
+cmd_query() {
+  local feature="${1:-}" client="${2:-}" choice model usage prompt
+  [ "$#" = 2 ] || die "uso: team query <feature> <claude|codex|omniroute|openrouter> < pregunta.txt"
+  check_start_args "$feature" ""
+  choice="$(model_choice "$feature" query "$client")" || die "no se pudo elegir un modelo"
+  model="${choice%%$'\t'*}"
+  case "$client" in
+    claude|codex) has "$client" && signed_in "$client" || die "revisa el acceso a $client" ;;
+    omniroute) python3 -I lib/harness/providers.py gateway-check "$model" || die "revisa OmniRoute y su catálogo" ;;
+    openrouter) [ -n "${OPENROUTER_API_KEY:-}" ] || die "falta OPENROUTER_API_KEY" ;;
+    *) die "cliente de consulta no admitido" ;;
+  esac
+  if IFS= read -r -d '' prompt; then die "la pregunta debe ser texto"; fi
+  [[ "$prompt" =~ [^[:space:]] ]] || die "falta la pregunta por entrada estándar"
+  usage="$(team_budget reserve "$feature" query "$client" 2>&1)" || die "$usage"
+  [ -n "$usage" ] || die "activa TEAM_TRACK_USAGE=1 en init.config.sh antes de consultar"
+  printf '%s\n' "$choice" >"${usage%/*}/route.tsv"
+  touch "$WORK/usage/.providers"
+  printf '%s' "$prompt" | python3 -I lib/harness/providers.py query "$client" "$model" "${usage%/*}"
+}

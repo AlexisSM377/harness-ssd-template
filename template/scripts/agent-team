@@ -26,6 +26,10 @@
 #   agent-team resources [--watch segundos]   CPU, RAM, copias, cachés y espacio libre.
 #   agent-team artifacts [--older-hours N] [--min-kib N] [--apply]
 #                                   Previsualiza o retira salidas registradas.
+#   agent-team model <feature> <rol> <cliente> [motivo]   Prever la selección.
+#   agent-team query <feature> <cliente> < pregunta.txt   Consulta con reserva.
+#   agent-team observe <round.id> < salida    Importa JSON de Claude o JSONL de Codex.
+#   agent-team omniroute                  Comprueba el catálogo local.
 #   agent-team inventory            Vista previa de copias y salidas, sin borrar.
 #   agent-team cleanup --dry-run    Equivale a inventory.
 #   agent-team cleanup              Reintenta borrar las copias ya integradas que
@@ -54,6 +58,7 @@ source ./scripts/worker-runtime
 source ./scripts/team-control
 source ./scripts/team-budget
 source ./scripts/team-inventory
+source ./scripts/team-routing
 TEAM_INVOCATION=""
 SESSION_RESTARTED=0
 
@@ -116,12 +121,14 @@ agent_note() {
 }
 
 # Argumentos con los que arranca cada agente, con el encargo incluido
-agent_args() { # agente rol encargo → ARGS
+agent_args() { # agente rol encargo modelo → ARGS
+  local -a selection=()
+  if [ -n "${4:-}" ]; then selection=(--model "$4"); fi
   case "$1" in
-    claude) ARGS=(--agent "$2" --permission-mode auto "$3") ;;
+    claude) ARGS=(--agent "$2" --permission-mode auto ${selection[@]+"${selection[@]}"} "$3") ;;
     # El aviso de actualización de Codex ofrece por defecto ejecutar un script de internet
-    codex) ARGS=(--approve-for-me -c check_for_update_on_startup=false "$3") ;;
-    opencode) ARGS=(--prompt "$3") ;;
+    codex) ARGS=(--approve-for-me -c check_for_update_on_startup=false ${selection[@]+"${selection[@]}"} "$3") ;;
+    opencode) ARGS=(${selection[@]+"${selection[@]}"} --prompt "$3") ;;
     agy) ARGS=(--mode auto --prompt-interactive "$3") ;;
     *) die "no sé lanzar el agente '$1' (sé: $KINDS)" ;;
   esac
@@ -421,6 +428,16 @@ launch() { # feature rol agente motivo
   local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
   [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
   output="$(run_output "$f")" || die "no se pudo verificar el directorio de salidas de $f"
+  local routing choice="" model=""
+  routing="$(config_value TEAM_MODEL_ROUTING strict)" || die "no se pudo leer TEAM_MODEL_ROUTING"
+  case "$routing" in
+    1)
+      choice="$(model_choice "$f" "$role" "$kind" "$why")" || die "sin modelo permitido para $kind"
+      model="${choice%%$'\t'*}"
+      event "$f: $kind, modelo solicitado $model (${choice##*$'\t'})" ;;
+    0|"") ;;
+    *) die "TEAM_MODEL_ROUTING debe ser 0 o 1" ;;
+  esac
   request="$(sget "$f" reservation)"
   if [ -z "$request" ]; then
     usage="$(team_budget check "$f" 2>&1)" || die "$usage"
@@ -430,20 +447,28 @@ launch() { # feature rol agente motivo
     rm -f "$tmp"
   fi
   usage="$(team_budget reserve "$f" "$role" "$kind" "$request" 2>&1)" || die "$usage"
+  if [ -n "$usage" ]; then
+    local route="${usage%/*}/route.tsv"
+    if [ -e "$route" ]; then
+      [ "$(cat "$route")" = "$choice" ] || die "cambió el modelo de una ronda reservada, revisa $request"
+    else
+      printf '%s\n' "$choice" >"$route" || die "no se pudo registrar el modelo"
+    fi
+  fi
   # El revisor ignora recibos sin eliminar carpetas de la copia.
   local fresh="${HARNESS_FRESH:-0}"
   [ "$role" != reviewer ] || fresh=1
   ensure_workspace "$f"
   write_brief "$f" "$role" "$why"
   record_output "$f" .agent-team/encargo.md
-  agent_args "$kind" "$role" "Lee .agent-team/encargo.md y haz lo que dice."
+  agent_args "$kind" "$role" "Lee .agent-team/encargo.md y haz lo que dice." "$model"
   round=$(($(sget "$f" round) + 1))
   # Nombre único en herdr: proyecto, feature y ronda
   name="t$(short_hash)-$(sget "$f" slot)-$(sget "$f" uid)-$round"
 
   tab="$(sget "$f" tab)"
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
-    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
   pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
   [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
   [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
@@ -459,10 +484,11 @@ launch() { # feature rol agente motivo
   # Antes de este rename se puede reutilizar la reserva. Después, solo
   # confirmar el panel existente, nunca enviar otro start a ciegas.
   {
-    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|implementers)=' "$WORK/state/$f" |
+    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|requested_model|implementers)=' "$WORK/state/$f" |
       grep -v "^$author_key=" &&
     printf 'role=%s\nagent=%s\nround=%s\npane=%s\ntab=%s\nstart=%s\n' "$role" "$kind" "$round" "$pane" "$newtab" "$start" &&
     printf 'fixes=%s\nfail_signature=%s\nlaunch_id=%s\nimplementers=%s\n' "$fixes" "$signature" "$request" "$authors" &&
+    printf 'requested_model=%s\n' "$model" &&
     printf 'generation=%s\n' "$(cat "$WORK/session-id" 2>/dev/null || true)" &&
     printf '%s=%s\n' "$author_key" "$kind"
   } >"$pending.new" && mv "$pending.new" "$pending" || die "no se pudo guardar el lanzamiento de $f"
@@ -1561,6 +1587,7 @@ case "$command_name" in
       team_scope "$command_name" "$@"
       team_lock
     fi ;;
+  query|observe) ! in_worker_copy || die "usa la copia principal"; team_lock ;;
   artifacts)
     ! in_worker_copy || die "usa la copia principal"
     for arg in "$@"; do
@@ -1575,6 +1602,15 @@ case "$command_name" in
     else die "usa cleanup o cleanup --dry-run"; fi ;;
 esac
 case "$command_name" in
+  model) [ "$#" -ge 3 ] && [ "$#" -le 4 ] || die "uso: model <feature> <rol> <cliente> [motivo]"
+    model_choice "$@" ;;
+  query) cmd_query "$@" ;;
+  observe)
+    [ "$#" = 1 ] || die "uso: observe <round.id> < salida"
+    python3 -I lib/harness/providers.py observe "$WORK/usage" "$1"
+    touch "$WORK/usage/.providers"
+    team_budget report ;;
+  omniroute) python3 -I lib/harness/providers.py models ;;
   doctor) cmd_doctor ;;
   propose) cmd_propose ;;
   plan) cmd_plan ;;

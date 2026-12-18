@@ -13,6 +13,20 @@ counts() {
   grep -qx "fixes=$2" "$state" || fail "se esperaba fixes=$2"
 }
 case "$1" in
+routing)
+  cat >docs/team-models.json <<'JSON'
+{"claude":{"light":"c-small","standard":"c","complex":"c-big"},
+ "codex":{"light":"x-small","standard":"x","complex":"x-big"}}
+JSON
+  printf '\nTEAM_MODEL_ROUTING=1\nHARNESS_PROFILE=lite\n' >>init.config.sh
+  budget 100
+  team start a claude || fail 'arranque con modelo'
+  team review a codex || fail 'revisión con modelo'
+  assert_contains "$FAKE/log" '--model c-small'
+  assert_contains "$FAKE/log" '--model x-big'
+  assert_contains "$FAKE/log" 'HARNESS_ROUND_ID=round.'
+  assert_contains "$state" requested_model=x-big
+  counts 2 0 ;;
 R01)
   cat >>init.config.sh <<'CONFIG'
 HARNESS_PROFILE=full
