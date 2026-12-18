@@ -1,10 +1,13 @@
 # Harness SDD Architecture
 
-> Plantilla canónica y versionada para arrancar proyectos nuevos con un arnés
-> completo de trabajo autónomo con agentes de IA: Harness SDD (Spec-Driven
-> Development), Clean Architecture, integración con Obsidian, coordinación
-> multi-IA, jerarquía de agentes/skills, disciplina TDD, y trazabilidad
-> Requisito → Test → Commit.
+Harness SDD es una plantilla para coordinar agentes de programación a partir
+de especificaciones aprobadas. Cada requisito se vincula con sus pruebas y
+sus commits. El equipo puede trabajar en paralelo en copias de Git, revisar
+los cambios e integrarlos localmente cuando pasan los controles del proyecto.
+
+[Verificar la plantilla](#verificación-de-la-plantilla) ·
+[Usar el equipo de agentes](#varias-features-a-la-vez-equipo-de-agentes) ·
+[Consultar modelos, cuota y costes](template/docs/providers.md)
 
 ## Alcance del repositorio
 
@@ -15,22 +18,19 @@ se desarrollaría en otro repositorio.
 
 ### Cambios de la rama en revisión
 
-- **Entrega Full.** El equipo conserva el perfil más exigente de cada tarea
-  entre terminales. Las rutas críticas elevan el perfil a Full. La revisión
-  requiere otro autor y la integración vuelve a comprobar el candidato en fresco.
-- **Admisión.** Antes de reintentar un envío, el equipo recalcula el presupuesto.
-  Si hay trabajo aprobado pendiente por memoria o disco, `team run` devuelve 3.
-  Consulta la [guía de operación](template/docs/team-operations.md).
-- **Pruebas y migración.** Hay [adaptadores](template/docs/verification.md)
-  para unittest, JUnit XML, Go JSON y TRX. El instalador señala los módulos
-  que Git excluiría de otras copias.
-- **Cuota y consumo.** La [lectura de cuota](template/docs/providers.md#lectura-automática-de-la-cuota)
-  usa ventanas de Codex y eventos de Claude Code. El titular conserva el
-  control de la autorización. El [piloto anterior](plans/038-piloto-suscripciones.md)
-  observó 15 011 tokens entre dos roles. Los dos importes quedaron pendientes
-  de conciliación.
+La rama `feat/harness-2.0` incluye las [ocho correcciones F01–F08](plans/039-revision-integracion.md)
+posteriores a la publicación de v2.1.0. En el [commit `bbe0942`](https://github.com/AlexisSM377/harness-ssd-template/commit/bbe09425b17a8c5040c88643a742da0642299ebc)
+pasaron las **25 suites en Ubuntu y macOS**, incluidos los 13 escenarios de
+esta revisión. [Ver resultados de GitHub Actions](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50355589355).
 
-Consulta las [regresiones F01–F08 y las mediciones](plans/039-revision-integracion.md).
+| Caso | Qué cambia |
+|---|---|
+| F01 · Entrega Full | La tarea conserva el perfil más exigente entre la configuración, el entorno y las rutas críticas, incluso al cambiar de terminal. Full exige revisión independiente y vuelve a verificar el candidato antes de integrarlo. |
+| F02 · Presupuesto | Antes de reintentar un envío, el coordinador comprueba el consumo actualizado y cuenta cada reserva una sola vez, tanto en tokens como en dinero. |
+| F03 · Copias de Git | El instalador identifica las reglas que excluyen módulos de `lib/harness/` y limita las excepciones a los archivos de la plantilla. |
+| F04 y F08 · Recursos | Si falta memoria para el primer agente, quedan cero plazas nuevas. Si hay trabajo aprobado bloqueado por RAM o disco, `team run` explica el motivo y devuelve `3`. |
+| F05 y F06 · Informes | Go cuenta solo las subpruebas finales cuando hay casos anidados. El adaptador de unittest permite importar desde la raíz y conserva el diagnóstico de clases o módulos omitidos sin contarlos como aprobados. |
+| F07 · Recuperación | Tras perder una sesión de Herdr, el equipo puede reiniciar al mismo implementador y reservar al otro agente para revisar. Si la sesión aún puede estar activa, conserva el turno para evitar duplicarlo. |
 
 ### Novedades de [v2.1.0](https://github.com/AlexisSM377/harness-ssd-template/releases/tag/v2.1.0)
 
@@ -89,10 +89,10 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
 ```
 
 - `<dir-proyecto-destino>` debe **existir ya** (el script no lo crea).
-- Copia todo `template/` (incluidos los archivos ocultos de `.claude/`) al
-  destino, **sin sobrescribir** archivos existentes (los reporta como
-  `SKIP: <archivo> ya existe`) — aplicar la plantilla dos veces es seguro
-  (idempotente).
+- Copia `template/` (incluidos los archivos ocultos de `.claude/`) al destino.
+  En la instalación inicial omite los archivos que ya existen. Si Git excluye
+  módulos de la plantilla, puede añadir excepciones a `.gitignore`. Revisa
+  esas reglas con `git diff -- .gitignore`.
 - Sustituye `{{PROJECT_NAME}}` y `{{STACK}}` en los archivos recién copiados.
   `[stack]` es opcional: si se omite, se detecta de los manifiestos del destino
   (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`…) con
@@ -413,7 +413,7 @@ bash scripts/harness hooks       # protecciones en git para cualquier agente
 bash scripts/agent-team doctor   # qué hay instalado y qué falta
 bash scripts/agent-team specs    # qué features no tienen spec; con nombres o --all, las escribe
 bash scripts/agent-team plan     # qué puede empezar ya y qué espera
-bash scripts/agent-team run      # todo el ciclo; si se corta, sigue donde estaba
+bash scripts/agent-team run      # inicia o reanuda la cola aprobada
 bash scripts/agent-team report   # dónde se van el tiempo y el disco
 bash scripts/agent-team resources --watch 10  # CPU, memoria, cachés y espacio libre
 bash scripts/agent-team artifacts  # salidas registradas candidatas a retirada
@@ -421,7 +421,19 @@ bash scripts/agent-team inventory  # vista previa de tamaños y motivos de conse
 bash scripts/agent-team cleanup  # copias integradas que no se pudieron borrar
 ```
 
-Qué conviene saber:
+Si `run` devuelve `3`, revisa el motivo de la pausa. Para comprobar los recursos
+usa `bash scripts/harness team resources`. Tras un corte, sigue la
+[guía de recuperación](template/docs/team-operations.md#continuar-tras-un-corte).
+Un `0` indica que terminó la cola ejecutable. Puede haber especificaciones
+pendientes de aprobación.
+
+### Cuota y operación del equipo
+
+- **Cuota y facturación.** La [lectura automática](template/docs/providers.md#lectura-automática-de-la-cuota)
+  usa ventanas de Codex y eventos de Claude Code. El titular autoriza el uso
+  de la suscripción. El [piloto anterior](plans/038-piloto-suscripciones.md)
+  registró 15 011 tokens entre dos roles. Ambos importes quedaron pendientes
+  de [conciliación por proveedor](template/docs/providers.md#conciliar-por-proveedor).
 
 - **Modelos y costes.** Puedes elegir el modelo según la tarea y el rol,
   registrar el consumo de Claude Code y Codex, conciliar cargos por proveedor
@@ -471,12 +483,26 @@ Qué conviene saber:
 
 ## Verificación de la plantilla
 
-Este repositorio incluye comprobaciones de regresión para mantener coherentes
-los documentos y archivos que se copian al proyecto destino:
+Ejecuta estas órdenes desde la raíz de este repositorio. Las pruebas usan
+directorios temporales y simulan Herdr, los clientes de IA, la cuota y los
+recibos. Puedes comprobar el Harness sin conectar cuentas ni instalarlo
+en una aplicación propia.
 
 ```bash
-bash tests/run.sh
+bash tests/run.sh                                  # todas las suites
+bash tests/integration-review-test.sh               # solo los 13 escenarios F01–F08
+bash tests/integration-review-test.sh F01-sub F07   # solo Full y recuperación en suscripción
 ```
+
+El caso F05 siempre comprueba informes JSON de ejemplo y ejecuta también
+`go test -json` cuando Go está instalado. En la ejecución de CI de `bbe0942`,
+Ubuntu ejecutó ambas comprobaciones y macOS omitió la segunda por falta de Go.
+
+El [flujo de CI](.github/workflows/ci.yml) ejecuta `bash tests/run.sh`,
+comprueba la sintaxis de Bash y aplica ShellCheck en Ubuntu y macOS.
+También puedes iniciarlo manualmente desde la pestaña Actions.
+
+### Piloto opcional de actualización y uso de disco
 
 Para comprobar la migración desde `fa9b2d0` y medir dos trabajos simultáneos
 en el volumen del proyecto, ejecuta el piloto opcional en una rama de confianza.
@@ -500,9 +526,7 @@ El muestreo espera medio segundo entre lecturas. Puede omitir picos breves.
 `discarded` cuenta muestras incompletas y `min_free_kib` mide el volumen entero.
 Comprueba el destino de `TMPDIR` si comparas disco físico y memoria temporal.
 
-GitHub Actions ejecuta esta suite y valida la sintaxis y el lint de los scripts
-en Linux con GNU `sed` y macOS con BSD `sed`. La workflow también puede lanzarse
-manualmente desde la pestaña Actions.
+### Controles en un proyecto con el Harness instalado
 
 Además de probar el instalador, la suite verifica que `init.sh` haga cumplir los
 gates de aprobación humana y trazabilidad definidos por el ciclo SDD, así como
