@@ -8,13 +8,16 @@ F01*)
     F01-lite) echo HARNESS_PROFILE=lite >>init.config.sh ;;
     F01-full) echo HARNESS_PROFILE=full >>init.config.sh ;;
     F01-critical) echo 'CRITICAL_PATHS="src/a"' >>init.config.sh ;;
-    F01-sub) fake_subscriptions; team quota claude included 15; team quota codex included 15 ;;
+    F01-sub)
+      fake_subscriptions
+      team quota claude included 15 || fail 'cuota simulada de Claude'
+      team quota codex included 15 || fail 'cuota simulada de Codex' ;;
   esac
   git add -A && git commit -qm equipo
   case "$1" in
-    F01-full) HARNESS_PROFILE=lite team start a claude ;;
-    F01-critical) team start a claude ;;
-    *) HARNESS_PROFILE=full team start a claude ;;
+    F01-full) HARNESS_PROFILE=lite team start a claude || fail "arranque de $1" ;;
+    F01-critical) team start a claude || fail "arranque de $1" ;;
+    *) HARNESS_PROFILE=full team start a claude || fail "arranque de $1" ;;
   esac
   if [ "$1" != F01-sub ]; then
     if team review a claude; then fail 'autorrevisión con Full'; fi
@@ -32,7 +35,7 @@ F02*)
     printf '\nTEAM_COST_BUDGET_MICRO_USD=100\nROUND_COST_RESERVE_MICRO_USD=50\n' >>init.config.sh
     budget 0
   else budget 100; fi
-  team start a claude
+  team start a claude || fail "arranque de $1"
   touch "$FAKE/deny-tab"
   if team review a codex; then fail 'pestaña denegada'; fi
   rm "$FAKE/deny-tab"
@@ -185,7 +188,7 @@ F07)
   team quota claude included 15
   team quota codex included 15
   echo trabaja >"$FAKE/plan/a-implementer"
-  team start a claude
+  team start a claude || fail "arranque de $1"
   cp .agent-team/session-id "$TMP_DIR/generation"
   touch "$FAKE/no-reply" "$FAKE/corte"
   if team run; then fail 'reinicio tras un corte de comunicación'; fi

@@ -130,6 +130,6 @@ admission_limit() {
         if (cap<n) n=cap
       }
       if (n>1 && threshold && cores && pressure*100>=threshold*cores) n=1
-      print n<0 ? 0 : n
+      print (n < 0 ? 0 : n)
     }'
 }
