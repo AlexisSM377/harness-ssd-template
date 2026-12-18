@@ -12,11 +12,23 @@ class Results(unittest.TextTestResult):
 
     def startTest(self, test):
         self.current = test
+        self.skipped_subtest = False
+        self.passed_subtest = False
+        self.case_start = len(self.cases)
         super().startTest(test)
 
     def stopTest(self, test):
+        # unittest no llama a addSuccess si omitió algún subcaso. Conservar
+        # un resultado por método, aunque haya varias iteraciones.
+        if self.skipped_subtest and len(self.cases) == self.case_start:
+            self.cases.append((test.id(), '' if self.passed_subtest else ' # SKIP'))
         self.current = None
         super().stopTest(test)
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is None:
+            self.passed_subtest = True
 
     def addSuccess(self, test):
         super().addSuccess(test)
@@ -28,6 +40,8 @@ class Results(unittest.TextTestResult):
         if test is getattr(self, 'current', None):
             self.cases.append((test.id(), ' # SKIP'))
         else:
+            if getattr(self, 'current', None) is not None:
+                self.skipped_subtest = True
             self.stream.writeln(f'Omisión en {test}: {reason}')
 
     def addExpectedFailure(self, test, err):

@@ -24,6 +24,8 @@ MOCK
   printf '#!/bin/sh\necho "Logged in using ChatGPT" >&2\n' >"$TMP_DIR/bin/codex"
 }
 case "$1" in
+C0*) source "$ROOT_DIR/tests/control-cases.sh" "$1" ;;
+M0*) source "$ROOT_DIR/tests/main-review-cases.sh" "$1" ;;
 F0*) source "$ROOT_DIR/tests/integration-review-cases.sh" "$1" ;;
 subscription)
   fake_subscriptions

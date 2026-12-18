@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Cargado por revision-cases.sh en el entorno aislado de agent-team-test.sh.
+: "${state:?}" "${ledger:?}"
+two_tasks() {
+  features '[{"id":1,"name":"a","status":"spec_ready","files_affected":["src/a"]},{"id":2,"name":"b","status":"spec_ready","files_affected":["src/b"]}]'
+  printf 'trabaja\ntrabaja\n' >"$FAKE/plan/a-implementer"
+  echo trabaja >"$FAKE/plan/b-implementer"
+  budget 200
+  team start a claude || fail 'inicio A'
+}
+case "$1" in
+M01)
+  two_tasks
+  team start b codex || fail 'inicio B'
+  team stop a || fail 'pausa A'
+  if AGENT_TEAM_CPUS=1 team start a claude; then fail 'A sobrepasó la plaza que ocupa B'; fi
+  counts 2 0
+  assert_contains "$state" 'stopped=1'
+  AGENT_TEAM_CPUS=1 team resources
+  assert_contains "$OUTPUT_FILE" 'ocupadas 1 · libres 0'
+  assert_contains "$OUTPUT_FILE" 'Admisiones en pausa'
+  # Un corte durante una reanudación deja stopped=1 hasta confirmar el panel.
+  cp "$state" .agent-team/launch-a
+  cp .agent-team/state/b .agent-team/launch-b
+  AGENT_TEAM_CPUS=2 team resources
+  assert_contains "$OUTPUT_FILE" 'ocupadas 2 · libres 0'
+  rm .agent-team/launch-a .agent-team/launch-b
+  # Inyectar la lectura de RAM solo en el simulador.
+  sed '/^cmd_start() {/i\
+free_ram_mib() { echo 1200; }
+' scripts/agent-team >"$TMP_DIR/coordinator"
+  cp "$TMP_DIR/coordinator" scripts/agent-team
+  echo TEAM_RAM_PER_AGENT_MIB=1000 >>init.config.sh
+  if team start a claude; then fail 'A excedió la reserva de memoria'; fi
+  counts 2 0
+  [ "$(cat "$FAKE/pane/p2")" = working ] || fail 'se interrumpió B'
+  echo TEAM_RAM_PER_AGENT_MIB=600 >>init.config.sh
+  team start a claude || fail 'no retomó A con dos plazas'
+  counts 3 0
+  [ "$(grep -cx 'a implementer claude' "$FAKE/turnos")" = 2 ] || fail 'reinicio duplicado' ;;
+M02|M02-clone)
+  mkdir "$TMP_DIR/origen"
+  cd "$TMP_DIR/origen" || exit 1
+  git init -q
+  touch .gitignore
+  echo lib/ >>.git/info/exclude
+  bash "$ROOT_DIR/apply-template.sh" . demo >"$OUTPUT_FILE"
+  if [ "$1" = M02 ]; then
+    [ ! -s .gitignore ] || fail 'exclusión privada publicada'
+    assert_contains "$OUTPUT_FILE" 'git add -f -- lib/harness/reports.py'
+    echo lib/ >"$TMP_DIR/global"
+    git config core.excludesFile "$TMP_DIR/global"
+    : >.git/info/exclude
+    bash "$ROOT_DIR/apply-template.sh" --upgrade . >"$OUTPUT_FILE"
+    refute_contains .gitignore '/lib/'
+    assert_contains "$OUTPUT_FILE" 'git add -f -- lib/harness/reports.py'
+    for file in "$ROOT_DIR"/template/lib/harness/*.py; do git add -f -- "lib/harness/${file##*/}"; done
+  else
+    # Estado legado: solo viaja el manifiesto. La regla es local al origen.
+    : >.gitignore
+  fi
+  git add -A && git commit -qm plantilla
+  git clone -q --no-local . "$TMP_DIR/clon"
+  cd "$TMP_DIR/clon" || exit 1
+  if [ "$1" = M02-clone ]; then
+    [ ! -e lib/harness/reports.py ] || fail 'el clon debía estar incompleto'
+    bash "$ROOT_DIR/apply-template.sh" --upgrade . >"$OUTPUT_FILE"
+    assert_contains "$OUTPUT_FILE" 'instalación incompleta'
+    assert_contains "$OUTPUT_FILE" '--repair-modules'
+    bash "$ROOT_DIR/apply-template.sh" --upgrade --repair-modules --dry-run . >"$OUTPUT_FILE"
+    [ ! -e lib/harness/reports.py ] || fail 'la vista previa escribió'
+    bash "$ROOT_DIR/apply-template.sh" --upgrade --repair-modules . >"$OUTPUT_FILE"
+    git add -A && git commit -qm reparado
+  fi
+  mkdir -p lib/app
+  touch lib/app/nuevo.py
+  git add -A
+  git ls-files --error-unmatch lib/app/nuevo.py >/dev/null || fail 'se ocultó código ajeno'
+  git worktree add -qd "$TMP_DIR/copia"
+  cd "$TMP_DIR/copia" || exit 1
+  [ "$(git ls-files lib/harness | wc -l)" -eq "$(find "$ROOT_DIR/template/lib/harness" -name '*.py' | wc -l)" ] || fail 'faltan módulos en Git'
+  echo '<testsuite><testcase name="x"/></testsuite>' >result.xml
+  [ "$(bash scripts/validate-test-report junit result.xml)" = 1 ]
+  git rm -q lib/harness/reports.py && git commit -qm eliminado
+  bash "$ROOT_DIR/apply-template.sh" --upgrade --repair-modules . >"$OUTPUT_FILE"
+  [ ! -e lib/harness/reports.py ] || fail 'se restauró una eliminación versionada' ;;
+M03)
+  two_tasks
+  rm "$FAKE/running" "$FAKE/pane/p1" "$FAKE/ws/w1" "$FAKE/ws-count" "$FAKE/pane-count"
+  team start b codex || fail 'inicio B en otra generación'
+  [ "$(cat "$FAKE/ws/w1")" = "$TMP_COPIES/b" ] || fail 'no se reutilizó w1'
+  : >"$FAKE/log"
+  team stop a || fail 'no se registró la pausa local'
+  [ -e "$FAKE/ws/w1" ] || fail 'stop A cerró B'
+  assert_contains "$OUTPUT_FILE" 'otra sesión'
+  refute_contains "$FAKE/log" 'workspace close w1'
+  team start a claude || fail 'no abrió otro espacio'
+  [ "$(cat "$FAKE/ws/w2")" = "$TMP_COPIES/a" ] || fail 'reutilizó el espacio de B'
+  refute_contains "$FAKE/log" 'tab close t-p1'
+  echo "$TMP_COPIES/b" >"$FAKE/ws/w2"
+  if team stop a; then fail 'aceptó un espacio de otra ruta'; fi
+  refute_contains "$FAKE/log" 'workspace close w2'
+  # Un retiro pendiente anterior tampoco puede cerrar un espacio reutilizado.
+  git merge -q --ff-only equipo/a
+  mkdir -p .agent-team/cleanup
+  sed 's/^generation=.*/generation=anterior/' "$state" >.agent-team/cleanup/a
+  rm "$state"
+  echo idle >"$FAKE/pane/p2"
+  : >"$FAKE/log"
+  if team cleanup; then fail 'retiró una copia de otra sesión'; fi
+  touch .agent-team/closed-a
+  if team cleanup; then fail 'retiró una copia ya cerrada de otra sesión'; fi
+  refute_contains "$FAKE/log" 'agent get p2'
+  refute_contains "$FAKE/log" 'workspace close w2'
+  [ -d "$TMP_COPIES/a" ] || fail 'borró A sin confirmar la sesión' ;;
+M04)
+  fake_subscriptions
+  # Revisión Full con controles del simulador y prueba nativa de Python.
+  mkdir cases
+  cat >cases/test_delivery.py <<'PYTEST'
+import unittest
+from pathlib import Path
+class Delivery(unittest.TestCase):
+    def test_output(self): self.assertTrue(Path('src-a.txt').is_file())
+PYTEST
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=full
+BUILD_CMD=true
+TEST_CMD='python3 -I lib/harness/unittest_tap.py discover -s cases'
+LINT_CMD=true
+TYPECHECK_CMD=true
+FORMAT_CMD=true
+AUDIT_CMD=true
+CONFIG
+  budget 150
+  team quota claude included 15
+  team quota codex included 15
+  team start a claude || fail 'implementación'
+  echo trabaja >"$FAKE/plan/a-reviewer"
+  team review a codex || fail 'primera revisión'
+  rm "$FAKE/running" "$FAKE/pane/p2" "$FAKE/ws/w1"
+  team quota codex exhausted
+  if team run; then fail 'reinició sin cuota'; fi
+  counts 2 0
+  team quota codex included 15
+  echo TEAM_TOKEN_BUDGET=100 >>init.config.sh
+  if team run; then fail 'reinició sin margen'; fi
+  counts 2 0
+  git restore init.config.sh
+  team run || fail 'no recuperó al revisor independiente'
+  [ -f src-a.txt ] && [ "$(wc -l <"$ledger")" -eq 3 ] || fail 'entrega o reservas'
+  [ "$(grep -cx 'a reviewer codex' "$FAKE/turnos")" = 2 ] || fail 'revisor equivocado'
+  refute_contains "$FAKE/turnos" 'a reviewer claude' ;;
+M05)
+  export HARNESS_TEST_REPORT="$TMP_DIR/result.tap"
+  cat >test_demo.py <<'PY'
+import unittest
+class Demo(unittest.TestCase):
+    def test_ok(self): self.assertTrue(True)
+    def test_metodo(self): self.skipTest('sin red')
+    def test_opcional(self):
+        with self.subTest(db="externa"): self.skipTest("sin DB")
+PY
+  run_tap() { python3 -I lib/harness/unittest_tap.py discover -s . 2>"$OUTPUT_FILE"; }
+  run_tap || fail 'subcaso omitido con otro método aprobado'
+  assert_contains "$OUTPUT_FILE" 'sin DB'
+  [ "$(bash scripts/validate-test-report tap "$HARNESS_TEST_REPORT")" = 1 ]
+  rm "$HARNESS_TEST_REPORT"
+  cat >>test_demo.py <<'PY'
+    def test_mixto(self):
+        for n in range(3):
+            with self.subTest(n=n):
+                if n == 1: self.skipTest('opcional')
+                self.assertGreaterEqual(n, 0)
+PY
+  run_tap || fail 'método mixto'
+  [ "$(bash scripts/validate-test-report tap "$HARNESS_TEST_REPORT")" = 2 ]
+  rm "$HARNESS_TEST_REPORT"
+  echo '    def test_error(self): self.fail()' >>test_demo.py
+  if run_tap; then fail 'aserción fallida'; fi
+  sed '/def test_ok/d; /def test_mixto/,$d' test_demo.py >"$TMP_DIR/solo"
+  cp "$TMP_DIR/solo" test_demo.py
+  if run_tap; then fail 'solo omisiones'; fi
+  [ ! -e "$HARNESS_TEST_REPORT" ] || fail 'informe inválido' ;;
+*) fail "caso desconocido $1" ;;
+esac

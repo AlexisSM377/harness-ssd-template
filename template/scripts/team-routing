@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Solo la copia principal decide el modelo y admite nuevos turnos.
+adaptive_policy() {
+  TEAM_ADAPTIVE_ROUTING="$(config_value TEAM_ADAPTIVE_ROUTING strict)" || return 1
+  case "$TEAM_ADAPTIVE_ROUTING" in 0|1|"") export TEAM_ADAPTIVE_ROUTING ;; *) return 1 ;; esac
+}
+
 model_choice() {
   local profile critical
+  adaptive_policy || return 1
   profile="$(team_profile "$1")" || return 1
   critical="$(config_value CRITICAL_PATHS strict)" || return 1
   python3 -I lib/harness/routing.py "$1" "$2" "$3" "${4:-nueva}" "$profile" "$critical"
@@ -20,6 +26,7 @@ subscription_preflight() {
 
 # El orden resuelve empates a favor del agente con menos copias activas.
 subscription_choice() {
+  adaptive_policy || return 1
   local f="$1" role="$2" why="$3" pinned="$4" routing="$5" exclude="" pool first profile critical
   if [ "$role" = query ] && [ -n "$pinned" ]; then
     pool="$pinned"

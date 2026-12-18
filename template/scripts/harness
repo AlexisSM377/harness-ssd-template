@@ -4,9 +4,9 @@
 #
 # Uso:
 #   harness                     Igual que "harness status".
-#   harness status              Features por estado, la siguiente, el equipo y
+#   harness status [--json]     Features por estado, la siguiente, el equipo y
 #                               el contexto fijo de las skills.
-#   harness check [--fresh]     ./init.sh con salida compacta. --fresh: sin
+#   harness check [--fresh] [--brief]  ./init.sh con salida compacta. --fresh: sin
 #                               recibos (todo se vuelve a ejecutar).
 #   harness doctor              Herramientas, equipo de agentes y mapas.
 #   harness watch [segundos]    "status" que se refresca solo (Ctrl-C para salir).
@@ -62,13 +62,36 @@ cmd_status() {
 }
 
 cmd_check() {
-  local fresh="${HARNESS_FRESH:-0}"
-  [ "${1:-}" != "--fresh" ] || fresh=1
-  HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh
+  local fresh="${HARNESS_FRESH:-0}" brief=0 option
+  for option in "$@"; do
+    case "$option" in
+      --fresh) fresh=1 ;;
+      --brief) brief=1 ;;
+      *) echo "uso: harness check [--fresh] [--brief]" >&2; return 2 ;;
+    esac
+  done
+  if [ "$brief" = 0 ]; then
+    HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh
+    return
+  fi
+  # El filtro solo reduce la salida de éxito. pipefail preserva el resultado.
+  HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh | awk '
+    /❌|falló \(exit/ { failed=1 }
+    /Todo verde|Resultado parcial|Verde sin/ { finished=1 }
+    failed || /⚠|Pruebas acreditadas|^  Perfil |^  Features:|Todo verde|Resultado parcial|Verde sin/ { print; next }
+    { recent[++n%4]=$0 }
+    END { if (!finished && !failed) for (i=(n>4?n-3:1); i<=n; ++i) print recent[i%4] }
+  '
 }
 
 cmd_doctor() {
-  local code=0
+  local code=0 module
+  for module in artifacts dashboard limits providers reports routing statements subscriptions supervisor unittest_tap; do
+    if [ ! -s "lib/harness/$module.py" ]; then
+      echo "Instalación incompleta. Falta lib/harness/$module.py. Revisa --upgrade --repair-modules --dry-run."
+      code=1
+    fi
+  done
   printf '── Herramientas ──\n'
   bash scripts/setup-tools --summary || code=1
   printf '\n── Equipo de agentes ──\n'
@@ -89,6 +112,9 @@ cmd_watch() {
     if [ -t 1 ]; then printf '\033[H\033[2J'; fi
     printf 'harness watch · cada %s s · %s · Ctrl-C para salir\n\n' "$every" "$(date +%H:%M:%S)"
     cmd_status
+    if command -v python3 >/dev/null; then
+      bash scripts/agent-team dashboard || echo "Diagnóstico incompleto. Revisa team resources y team billing."
+    fi
     [ "${HARNESS_WATCH_ONCE:-0}" != 1 ] || return 0
     sleep "$every"
   done
@@ -125,7 +151,9 @@ cmd_hooks() {
 command="${1:-status}"
 [ $# -eq 0 ] || shift
 case "$command" in
-  status) cmd_status ;;
+  status)
+    if [ "${1:-}" = --json ]; then exec bash scripts/agent-team status --json; fi
+    cmd_status ;;
   check) cmd_check "$@" ;;
   doctor) cmd_doctor ;;
   watch) cmd_watch "$@" ;;

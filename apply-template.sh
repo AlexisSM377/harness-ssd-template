@@ -2,7 +2,7 @@
 # apply-template.sh — instala o actualiza el harness SDD en un proyecto
 #
 # Instalar:    ./apply-template.sh [--preguntar] <dir-proyecto-destino> <nombre-proyecto> [stack]
-# Actualizar:  ./apply-template.sh --upgrade [--dry-run] <dir-proyecto-destino>
+# Actualizar:  ./apply-template.sh --upgrade [--dry-run] [--repair-modules] [--strict] <dir-proyecto-destino>
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,7 +12,7 @@ TAB="$(printf '\t')"
 
 usage() {
   echo "Uso: $0 [--preguntar] <dir-proyecto-destino> <nombre-proyecto> [stack]"
-  echo "     $0 --upgrade [--dry-run] <dir-proyecto-destino>"
+  echo "     $0 --upgrade [--dry-run] [--repair-modules] [--strict] <dir-proyecto-destino>"
   echo ""
   echo "  <dir-proyecto-destino>  Debe existir ya (este script no lo crea)."
   echo "  <nombre-proyecto>       Sustituye {{PROJECT_NAME}} en los archivos copiados."
@@ -27,6 +27,8 @@ usage() {
   echo "              versión nueva queda al lado como <archivo>.harness-new."
   echo "              Nunca toca specs, estado ni configuración del proyecto."
   echo "  --dry-run   Con --upgrade: muestra el plan sin cambiar nada."
+  echo "  --strict    Con --upgrade: falla si quedan módulos ausentes o excluidos de Git."
+  echo "  --repair-modules Con --upgrade: recupera módulos ausentes sin historial en Git."
   echo "  --preguntar Al instalar: pregunta el perfil, las rutas críticas y los controles"
   echo "              obligatorios y los deja en init.config.sh (Enter deja cada uno vacío)."
   exit 1
@@ -34,12 +36,16 @@ usage() {
 
 # ── Argumentos ───────────────────────────────
 upgrade=false
+strict=false
+repair_modules=false
 dry_run=false
 ask=false
 positional=()
 for arg in "$@"; do
   case "$arg" in
     --upgrade) upgrade=true ;;
+    --strict) strict=true ;;
+    --repair-modules) repair_modules=true ;;
     --dry-run) dry_run=true ;;
     --preguntar) ask=true ;;
     -h|--help) usage ;;
@@ -52,6 +58,8 @@ if [ "$upgrade" = true ]; then
   [ "${#positional[@]}" -eq 1 ] || usage
   [ "$ask" = false ] || { echo "--preguntar solo se usa al instalar" >&2; usage; }
 else
+  [ "$strict" = false ] || { echo "--strict requiere --upgrade" >&2; usage; }
+  [ "$repair_modules" = false ] || { echo "--repair-modules requiere --upgrade" >&2; usage; }
   [ "$dry_run" = false ] || { echo "--dry-run solo se usa con --upgrade" >&2; usage; }
   [ "${#positional[@]}" -ge 2 ] && [ "${#positional[@]}" -le 3 ] || usage
 fi
@@ -506,19 +514,29 @@ locked_in_template() { # nombre de una skill de terceros incluida en la plantill
     "$TEMPLATE_DIR/.claude/skills/skills.lock"
 }
 
-# Un manifiesto puede viajar en Git aunque lib/ nunca haya llegado al índice.
-# Solo se recuperan módulos excluidos sin indicios de un borrado versionado.
+# Un manifiesto puede llegar a un clon sin sus módulos. El índice y la
+# historia de la rama tienen prioridad, incluso con --repair-modules.
 recover_ignored_module() {
-  local history
+  local history rule tracked
   case "$1" in lib/harness/*.py) ;; *) return 1 ;; esac
-  git -C "$DEST_DIR" check-ignore -q -- "$1" 2>/dev/null || return 1
   [ "$(git -C "$DEST_DIR" rev-parse --is-shallow-repository 2>/dev/null)" = false ] || return 1
+  tracked="$(git -C "$DEST_DIR" ls-files -- "$1")" || return 1
+  [ -z "$tracked" ] || return 1
   history="$(git -C "$DEST_DIR" log -1 --format=%H -- "$1" 2>/dev/null)" || return 1
-  [ -z "$history" ]
+  [ -z "$history" ] || return 1
+  if [ "$repair_modules" = true ]; then return 0; fi
+  # Compatibilidad con F03 solo cuando la exclusión sigue en el proyecto.
+  if git -C "$DEST_DIR" check-ignore -q -- "$1" &&
+     rule="$(git -C "$DEST_DIR" check-ignore -v -- "$1")" &&
+     [[ "$rule" == .gitignore:* ]] && [ "$(manifest_hash "$1")" != - ]; then
+    return 0
+  fi
+  echo "$1 no tiene historial en esta rama. Revisa la reparación con --upgrade --repair-modules --dry-run."
+  return 1
 }
 
 check_git_exclusions() {
-  local file rel ignore="$DEST_DIR/.gitignore" rules="$WORK_DIR/exceptions" rc=0
+  local file rel rule ignore="$DEST_DIR/.gitignore" rules="$WORK_DIR/exceptions" rc=0
   local -a repo=(git -C "$DEST_DIR")
   command -v git >/dev/null || return 0
   if ! git -C "$DEST_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
@@ -536,7 +554,8 @@ check_git_exclusions() {
   : >"$rules"
   while IFS= read -r rel; do
     echo "AVISO: Git excluye $rel. Regla vigente:"
-    "${repo[@]}" check-ignore -v -- "$rel" || true
+    rule="$("${repo[@]}" check-ignore -v -- "$rel")" || continue
+    printf '%s\n' "$rule"
     case "$rel" in lib/harness/*.py) ;; *) continue ;; esac
     # No abrir una carpeta con reglas internas que puedan exponer otras rutas.
     if [ -e "$DEST_DIR/lib/.gitignore" ] || [ -e "$DEST_DIR/lib/harness/.gitignore" ]; then
@@ -550,6 +569,13 @@ check_git_exclusions() {
     else
       [ "$dry_run" = true ] && ! grep -Fxq "$rel" "$DELETED_PATHS" || continue
     fi
+    # Nunca publicar en .gitignore una regla privada o de otro directorio.
+    case "$rule" in
+      .gitignore:*) ;;
+      *)
+        echo "Exclusión externa al .gitignore del proyecto. Tras revisar el archivo, puedes usar: git add -f -- $rel"
+        continue ;;
+    esac
     if [ ! -s "$rules" ]; then
       printf '\n# Harness SDD: solo los módulos distribuidos\n' >"$rules"
       # En la simulación una carpeta futura necesita la barra final.
@@ -625,8 +651,11 @@ while IFS= read -r entry; do
     if [ "$upgrade" = true ] && [ -n "$(manifest_hash "$rel")" ] && ! recover_ignored_module "$rel"; then
       record "$rel" "-"
       printf '%s\n' "$rel" >>"$DELETED_PATHS"
-      deleted=$((deleted + 1))
-      say_file BORRADO "$rel" "lo quitaste tú; no se restaura (para recuperarlo, borra su línea de $MANIFEST_REL y repite --upgrade)"
+      case "$rel" in
+        lib/harness/*.py)
+          echo "AVISO: instalación incompleta. Se conserva la ausencia de $rel. Comprueba el índice y el historial de Git." ;;
+        *) deleted=$((deleted + 1)); say_file BORRADO "$rel" "lo quitaste tú; no se restaura (para recuperarlo, borra su línea de $MANIFEST_REL y repite --upgrade)" ;;
+      esac
       continue
     fi
     if [ "$dry_run" = false ]; then
@@ -888,6 +917,23 @@ if [ -f "$DEST_DIR/.gitattributes" ] && ! grep -q '^/init\.sh[[:space:]].*eol=lf
 fi
 
 if [ "$upgrade" = true ]; then
+  if [ "$strict" = true ]; then
+    for file in "$TEMPLATE_DIR"/lib/harness/*.py; do
+      rel="lib/harness/${file##*/}"
+      if grep -Fxq "$rel" "$DELETED_PATHS" || { [ "$dry_run" = false ] && [ ! -s "$DEST_DIR/$rel" ]; }; then
+        echo "Instalación incompleta. Falta $rel." >&2
+        exit 1
+      fi
+      if git -C "$DEST_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+        rc=0
+        git -C "$DEST_DIR" check-ignore -q -- "$rel" || rc=$?
+        if [ "$rc" != 1 ]; then
+          echo "No se pudo confirmar la inclusión de $rel en Git. Revisa la regla y el índice." >&2
+          exit 1
+        fi
+      fi
+    done
+  fi
   if [ "$dry_run" = false ] && [ -n "${HARNESS_UPGRADE_VERIFY:-}" ]; then
     (cd "$DEST_DIR" && bash -e -o pipefail -c "$HARNESS_UPGRADE_VERIFY")
   fi

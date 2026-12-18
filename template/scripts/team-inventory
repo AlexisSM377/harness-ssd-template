@@ -96,12 +96,47 @@ cache_paths() {
   printf '%s\n' "$paths"
 }
 
+# Cada tarea ocupa como máximo una plaza. Hasta conciliar el envío hay
+# que contar incluso un arranque pendiente sobre una tarea detenida.
+occupies_slot() {
+  local f="$1" pane status
+  [ ! -f "$WORK/launch-$f" ] || return 0
+  [ -z "$(sget "$f" stopped)" ] || return 1
+  # Solo prestar una plaza a una transición de una tarea ya admitida.
+  # Una copia en espera sigue reservando sus rutas frente a tareas nuevas.
+  [ "${2:-}" = drain ] || return 0
+  pane="$(sget "$f" pane)"
+  [ -n "$pane" ] && same_session "$(sget "$f" generation)" &&
+    workspace_matches "$(sget "$f" workspace)" "$(sget "$f" path)" || return 0
+  status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" || return 0
+  [ "$status" != idle ]
+}
+
+occupied_slots() {
+  local f count=0 mode=""
+  if [ -n "${1:-}" ] && [ -f "$WORK/state/$1" ] && [ -z "$(sget "$1" stopped)" ]; then
+    mode=drain
+    load_session
+  fi
+  for f in $(active_features); do
+    [ "$f" != "${1:-}" ] || continue
+    if occupies_slot "$f" "$mode"; then count=$((count + 1)); fi
+  done
+  printf '%s\n' "$count"
+}
+
 team_capacity() {
-  local f path caches limit
+  local f path caches limit occupied
   disk_room "$ROOT" || return 1
+  disk_room "${TMPDIR:-/tmp}" || { DISK_REASON="temporales: $DISK_REASON"; return 1; }
   limit="${1:-$(admission_limit)}" || { DISK_REASON="no se pudo calcular la concurrencia"; return 1; }
   if [ "$limit" = 0 ]; then
     DISK_REASON="sin memoria para la reserva de un agente (TEAM_RAM_PER_AGENT_MIB y MIN_FREE_RAM_MIB)"
+    return 1
+  fi
+  occupied="${3:-$(occupied_slots "${2:-}")}"
+  if [ "$occupied" -ge "$limit" ]; then
+    DISK_REASON="sin plazas libres por concurrencia ($occupied ocupadas, límite $limit)"
     return 1
   fi
   caches="$(cache_paths)" ||
@@ -126,7 +161,7 @@ resource_path() {
 }
 
 cmd_resources() {
-  local interval=0 f path unit group dir caches ram
+  local interval=0 f path unit group dir caches ram occupied free limit
   if [ "$#" -gt 0 ]; then
     [ "$#" = 2 ] && [ "$1" = --watch ] && [[ "$2" =~ ^[1-9][0-9]{0,3}$ ]] ||
       die "uso: resources [--watch segundos]"
@@ -145,8 +180,13 @@ cmd_resources() {
           "$(awk '$1=="usage_usec"{print $2}' "$dir/cpu.stat")" "$(cat "$dir/memory.current")" "$(cat "$dir/pids.current")"
       fi
     fi
-    printf 'Límite actual de tareas simultáneas %s (máximo %s)\n' "$(admission_limit)" "$(max_parallel)"
+    limit="$(admission_limit)" || die "no se pudo calcular la concurrencia"
+    occupied="$(occupied_slots)"
+    free=$((limit - occupied))
+    [ "$free" -ge 0 ] || free=0
+    printf 'Límite actual de tareas simultáneas %s (máximo %s) · ocupadas %s · libres %s\n' "$limit" "$(max_parallel)" "$occupied" "$free"
     resource_path proyecto "$ROOT"
+    resource_path temporales "${TMPDIR:-/tmp}"
     caches="$(cache_paths)" || caches=""
     while IFS= read -r path; do
       if [ -n "$path" ]; then resource_path caché "$path"; fi
@@ -156,9 +196,53 @@ cmd_resources() {
       if path="$(run_output "$f")" && [ -n "$path" ]; then resource_path "$f salidas" "$path"; fi
     done
     cmd_inventory
-    if team_capacity; then say "Recursos suficientes para otra admisión"
+    if team_capacity "$limit" "" "$occupied"; then say "Recursos suficientes para otra admisión"
     else say "Admisiones en pausa: $DISK_REASON"; fi
     [ "$interval" -gt 0 ] || break
     sleep "$interval"
   done
+}
+
+# La política de la copia principal viaja a los verificadores de los agentes.
+guard_policy() {
+  HARNESS_GUARD_MIN="${AGENT_TEAM_MIN_FREE_MIB:-$(config_value MIN_FREE_DISK_MIB strict)}"
+  HARNESS_GUARD_MIN="${HARNESS_GUARD_MIN:-2048}"
+  HARNESS_GUARD_TREE="$(config_value TEAM_WORKTREE_LIMIT_MIB strict)" || return 1
+  HARNESS_GUARD_OUTPUT="$(config_value TEAM_OUTPUT_LIMIT_MIB strict)" || return 1
+  HARNESS_GUARD_TREE="${HARNESS_GUARD_TREE:-0}"
+  HARNESS_GUARD_OUTPUT="${HARNESS_GUARD_OUTPUT:-0}"
+  HARNESS_GUARD_CACHES="$(cache_paths)" || return 1
+  HARNESS_GUARD_LEARN=0
+  if [ "$(config_value WORKTREE_GROWTH_MIB)" = auto ]; then HARNESS_GUARD_LEARN=1; fi
+  local n
+  for n in "$HARNESS_GUARD_MIN" "$HARNESS_GUARD_TREE" "$HARNESS_GUARD_OUTPUT"; do
+    [[ "$n" =~ ^(0|[1-9][0-9]{0,8})$ ]] || return 1
+  done
+  export HARNESS_GUARD_MIN HARNESS_GUARD_TREE HARNESS_GUARD_OUTPUT HARNESS_GUARD_CACHES HARNESS_GUARD_LEARN
+}
+
+guard_command() {
+  if [ -n "${HARNESS_RUN_DIR:-}" ] && [ "${HARNESS_GUARD_MIN:-0}$HARNESS_GUARD_TREE$HARNESS_GUARD_OUTPUT$HARNESS_GUARD_LEARN" != 0000 ]; then
+    python3 -I "$ROOT/lib/harness/supervisor.py" "$@"
+  else
+    "$@"
+  fi
+}
+
+cmd_dashboard() {
+  local limit occupied cpu ram reason=""
+  limit="$(admission_limit)" || die "no se pudo calcular la concurrencia"
+  occupied="$(occupied_slots)"
+  cpu="$(cpu_count)"
+  ram="$(free_ram_mib)" || ram=""
+  if ! team_capacity "$limit" "" "$occupied"; then
+    # No exponer rutas de caché ni detalles de comandos en la salida JSON.
+    case "$DISK_REASON" in
+      *memoria*) reason=memory ;;
+      *"sin plazas"*) reason=concurrency ;;
+      *"sin espacio"*) reason=disk ;;
+      *) reason=unavailable ;;
+    esac
+  fi
+  python3 -I lib/harness/dashboard.py "$1" "$limit" "$occupied" "$cpu" "$ram" "$reason"
 }

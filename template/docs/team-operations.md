@@ -14,6 +14,12 @@ espera. Ajusta `TEAM_RAM_PER_AGENT_MIB` y `TEAM_LOAD_CEILING_PERCENT` en
 de RAM y disco y se dejan terminar los trabajos activos. Consulta el límite
 actual con `bash scripts/harness team resources`.
 
+El informe distingue el límite total, las plazas ocupadas y las libres.
+Las reanudaciones, los relevos y los reinicios comprueban el mismo límite
+antes de reservar una ronda. Una tarea detenida deja libre su plaza salvo
+que tenga un lanzamiento sin confirmar. El cambio de rol de una tarea
+ocupa una sola plaza.
+
 Si falta memoria para la primera reserva, quedan cero plazas nuevas. Por
 ejemplo, con un mínimo de 1024 MiB y una reserva de 512 MiB hacen falta
 1536 MiB disponibles. `team run` devuelve **3** si queda trabajo aprobado
@@ -57,8 +63,10 @@ original. No se instala ningún servicio de arranque al iniciar el sistema.
   Si el agente sigue trabajando, espera. Si se perdió el servidor y la copia
   conserva su identidad y el commit inicial sin cambios, puede relevar al
   agente usando el mismo límite de rondas. En suscripción puede reiniciar
-  al mismo implementador y reservar al otro cliente para la revisión. Se
-  comprueban de nuevo el equipo autorizado, la cuota y el presupuesto.
+  al mismo implementador y reservar al otro cliente para la revisión.
+  También puede reiniciar al revisor original si sigue siendo independiente
+  de todos los autores. Se vuelven a comprobar el equipo autorizado, las
+  plazas, la cuota y el presupuesto. El reinicio consume una ronda.
   El coordinador repite la consulta de espacios tras un error de conexión.
   Antes de sustituir un servidor propio comprueba el PID registrado en
   `.agent-team/server-pid` y si aún responde el espacio anterior. Solo
@@ -67,6 +75,11 @@ original. No se instala ningún servicio de arranque al iniciar el sistema.
   quedan cambios sin acreditar, se conserva el turno. Comprueba el panel
   y el proceso antes de intervenir. Evita borrar los registros a mano.
   Un trabajo detenido por el usuario queda detenido.
+- Los identificadores de Herdr solo son válidos en la sesión que los emitió.
+  Si `stop` encuentra una tarea de otra sesión, la pausa localmente y avisa
+  de que no pudo confirmar el cierre anterior. Cuando Herdr informa la ruta,
+  debe corresponder a la copia esperada. Si la generación cambió, `cleanup`
+  conserva la copia para revisión incluso si su espacio figuraba como cerrado.
 - Si la integración quedó confirmada en la rama base, el coordinador recupera
   el cierre sin repetir el merge ni duplicar su entrada en el historial.
   Si no puede comprobar el estado, conserva la copia. Revisa el mensaje,
@@ -75,6 +88,32 @@ original. No se instala ningún servicio de arranque al iniciar el sistema.
   `flock`, conserva el PID del titular y evita reclamar un bloqueo ambiguo.
   El bloqueo protege a los coordinadores que usan este mecanismo. Evita
   modificar manualmente las mismas copias durante la integración.
+
+### Panel y recuperación
+
+`bash scripts/harness status --json` proporciona el esquema 1 con los recuentos
+de features, las tareas, las copias retenidas, los recursos, las cuotas locales
+y los recibos ya incorporados. `bash scripts/harness watch` muestra un resumen.
+La consulta no abre clientes ni actualiza las ventanas. La cuota declarada y
+el porcentaje observado son datos separados. Una ventana ausente o caducada
+no confirma saldo. `resources.can_start` solo refleja la capacidad local.
+En una pausa, `resources.pause_reason` distingue `memory`, `disk`,
+`concurrency` y `unavailable`. La autorización, los revisores y el presupuesto se evalúan al lanzar.
+
+Si aparece `unconfirmed`, ejecuta `bash scripts/harness team reconcile <feature>`.
+Comprueba la rama, la identidad de Git, la sesión, el espacio de trabajo y el
+panel. La orden puede confirmar un turno existente. Nunca reenvía el encargo.
+Cuando falta evidencia conserva el estado pendiente y la reserva.
+
+Si se reduce el número de plazas, el coordinador puede terminar una tarea ya
+admitida cuando los otros paneles están confirmados como inactivos. Así se
+pueden integrar dos revisiones aprobadas en serie. Una tarea nueva o reanudada
+sigue teniendo que esperar su plaza. Una sesión dudosa sigue ocupando la suya.
+
+Para automatizar el cierre usa `bash scripts/harness team integrate <feature> --strict`.
+Si se envía una corrección y la tarea sigue abierta, devuelve 3. Una integración
+puede requerir otra ronda de agente. Comprueba la tarea y el historial de Git
+antes de reintentar tras un error de conciliación.
 
 ### Arranques y reservas pendientes
 
@@ -142,9 +181,27 @@ TEAM_CACHE_DIRS="$HOME/.cache
 
 El coordinador comprueba el espacio de las cachés, las copias activas, la
 raíz y las salidas antes de admitir trabajo, incluso con la vista cerrada.
-Una caché declarada que falte bloquea la admisión. Los procesos en curso
-siguen trabajando aunque baje la reserva. La vigilancia no impone un límite
-duro al volumen ni inicia borrados de emergencia.
+Una caché declarada que falte bloquea la admisión. Para ejecuciones con
+`HARNESS_RUN_DIR` el supervisor comprueba el espacio libre al inicio, durante
+el comando y al terminar. Vigila la instalación, las verificaciones de los
+trabajadores y el candidato de integración. Incluye el directorio temporal
+y las cachés configuradas. Si se cruza `MIN_FREE_DISK_MIB` o se supera un
+tope, interrumpe el grupo del comando y devuelve 75. En integración esto
+detiene la entrega sin enviar una ronda correctiva. Revisa el registro de
+la copia y el espacio disponible antes de reintentar.
+
+| Opción en `init.config.sh` | Efecto |
+|---|---|
+| `TEAM_WORKTREE_LIMIT_MIB` | Tope de la copia completa, incluido su contenido inicial. Cero desactiva este tope. |
+| `TEAM_OUTPUT_LIMIT_MIB` | Tope separado de las salidas de la ejecución. Cero lo desactiva. |
+| `WORKTREE_GROWTH_MIB=auto` | Guarda el pico observado de copia y salidas. Reserva por plaza el máximo de las últimas 20 ejecuciones cerradas con medición más un 25 %, redondeado hacia arriba. Sin muestras aporta cero. |
+
+Para una primera compilación grande conviene fijar un margen numérico.
+La medición de tamaños recorre los archivos con `du` y puede tardar. El
+supervisor espera aproximadamente un segundo entre comprobaciones. Se puede
+rebasar un tope entre muestras. Quedan fuera los comandos independientes del
+agente y los procesos que abandonen el grupo. Para límites estrictos usa cuotas
+del sistema. El supervisor conserva los archivos incluso al interrumpir.
 
 ### Salidas desechables
 

@@ -50,7 +50,9 @@ case "$1 ${2:-}" in
   "workspace list")
     if [ -e "$FAKE/corte" ]; then rm "$FAKE/corte"; exit 1; fi
     [ ! -e "$FAKE/sin-lista" ] && [ -f "$FAKE/running" ] ;;
-  "workspace get") [ -f "$FAKE/running" ] && [ -f "$FAKE/ws/$3" ] ;;
+  "workspace get")
+    [ -f "$FAKE/running" ] && [ -f "$FAKE/ws/$3" ] || exit 1
+    printf '{"result":{"worktree":{"path":"%s"}}}\n' "$(cat "$FAKE/ws/$3")" ;;
   "workspace close") rm -f "$FAKE/ws/$3" ;;
   "integration status") echo "opencode: not installed (x)" ;;
   "notification show") printf '%s\n' "$all" >>"$FAKE/notified" ;;
@@ -481,6 +483,9 @@ assert_contains "$OUTPUT_FILE" 'copias integradas sin borrar (k'
 cp .agent-team/history.tsv "$TMP_DIR/entregas"
 cp "$FAKE/turnos" "$TMP_DIR/turnos"
 mv .agent-team/cleanup/k .agent-team/state/k
+# El corte ocurrió antes de detener el servidor. El panel que reactivamos
+# más abajo sigue perteneciendo a la misma sesión.
+touch "$FAKE/running"
 team run || fail "falló la recuperación del cierre"
 assert_contains "$OUTPUT_FILE" "se recuperó la integración"
 cmp .agent-team/history.tsv "$TMP_DIR/entregas" || fail "entrega duplicada"

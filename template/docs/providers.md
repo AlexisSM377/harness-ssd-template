@@ -132,6 +132,16 @@ de los éxitos, su duración, la carga y el orden del equipo. La implementación
 cuenta como éxito al integrar. Un revisor puede cumplir su tarea rechazando
 una entrega. Cada reserva aporta como máximo un resultado.
 
+### Ajustar el nivel con resultados anteriores
+
+Con `TEAM_MODEL_ROUTING=1` y `TEAM_ADAPTIVE_ROUTING=1`, el selector consulta
+las últimas tres rondas cerradas del mismo cliente, rol, modelo solicitado
+y nivel. Si al menos dos fallaron, sube un nivel dentro de los modelos
+permitidos. Con menos de tres muestras conserva la política habitual. Full,
+revisiones, rutas críticas y reintentos conservan el nivel complejo. Activarlo
+puede aumentar el consumo. Comprueba la decisión con `team model` antes
+de iniciar el turno.
+
 ## Consultar y medir
 
 El registro de rondas se activa automáticamente en modo de suscripción.
@@ -230,6 +240,26 @@ pendiente. Un adaptador también puede publicar el resultado estructurado en
 `<round_id>.claude.json` o `<round_id>.codex.jsonl` en la misma carpeta.
 El informe importa automáticamente los contadores. Protege el archivo original,
 que puede contener el texto de la conversación.
+
+### Importación por lotes y cierre contable
+
+El adaptador también puede publicar `$TEAM_RECEIPT_DIR/receipts.jsonl` mediante
+un cambio de nombre atómico. Cada línea contiene un objeto como el anterior.
+Se admiten hasta 16 MiB por lote y 16 KiB por línea. Usa un identificador
+por ronda y un lote exclusivo del proyecto. Los identificadores repetidos,
+ajenos o incompatibles con recibos anteriores bloquean la importación.
+Repetir un lote válido conserva los totales.
+
+El coordinador busca recibos al comprobar el presupuesto y al terminar
+`run` o `integrate`. Si el justificante llega después, ejecuta
+`bash scripts/harness team billing --strict`. Publica en la terminal un JSON
+del historial registrado por proveedor y rol, con importes en microdólares,
+tokens, reservas y rondas pendientes. Devuelve 3 si faltan justificantes o
+no hay rondas. Los registros antiguos que solo tengan `usage.tsv` tampoco
+acreditan el coste por proveedor. Sin `--strict` permite consultar un cierre
+parcial. Un error de lectura o validación falla en ambos modos. En modo
+externo activa `TEAM_TRACK_USAGE=1` para registrar los turnos aunque no
+haya un límite de presupuesto. El informe solo cubre rondas registradas.
 
 ## Contrastar el coste total de una organización
 

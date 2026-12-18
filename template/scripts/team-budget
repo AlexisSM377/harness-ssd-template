@@ -134,3 +134,14 @@ team_budget() (
     printf '%s/usage.tsv\n' "$id"
   fi
 )
+
+# También se revisan los recibos que llegan al terminar la última ronda.
+sync_receipts() {
+  local inbox
+  [ -s "$WORK/usage/rounds.tsv" ] || return 0
+  inbox="$(config_value TEAM_RECEIPT_DIR strict)" || die "no se pudo leer TEAM_RECEIPT_DIR"
+  if [ -n "$inbox" ] || [ -e "$WORK/usage/.providers" ]; then
+    python3 -I "$ROOT/lib/harness/providers.py" sync "$WORK/usage" "$inbox" ||
+      die "no se pudo conciliar el consumo. Revisa team billing antes de lanzar otra ronda"
+  fi
+}

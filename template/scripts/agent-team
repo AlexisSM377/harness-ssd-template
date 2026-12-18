@@ -23,6 +23,9 @@
 #   agent-team start <feature> [agente]    agent-team review <feature> [agente]
 #   agent-team fix <feature> [agente]      agent-team integrate <feature>
 #   agent-team stop [feature]       Cierra su agente; la rama y la copia se quedan.
+#   agent-team reconcile <feature>  Confirma un envío incierto sin reenviarlo.
+#   agent-team integrate <feature> --strict  Sale con 3 si aún falta cerrar.
+#   agent-team billing [--strict]   Concilia los recibos de todas las rondas.
 #   agent-team resources [--watch segundos]   CPU, RAM, copias, cachés y espacio libre.
 #   agent-team artifacts [--older-hours N] [--min-kib N] [--apply]
 #                                   Previsualiza o retira salidas registradas.
@@ -289,6 +292,7 @@ check_session_loss() {
     if kill -0 "$pid" 2>/dev/null; then
       die "$f: el servidor de Herdr sigue activo. Se conserva el turno"
     fi
+    [ "$(sget "$f" generation)" = "$current" ] || continue
     ws="$(sget "$f" workspace)"
     if [ -z "$ws" ] || hd workspace get "$ws" >/dev/null 2>&1; then
       die "$f: no se puede descartar actividad en el espacio anterior. Se conserva el turno"
@@ -299,7 +303,7 @@ check_session_loss() {
 # Dentro de herdr se usa la sesión del humano; fuera, una propia del proyecto:
 # así nunca se toca una sesión suya desde fuera.
 ensure_session() {
-  local i
+  local i generation
   load_session
   if [ -z "$SESSION$SOCKET" ]; then
     if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_SOCKET_PATH:-}" ]; then
@@ -312,6 +316,12 @@ ensure_session() {
   fi
   if hd workspace list >/dev/null 2>&1 ||
      { [ -s "$WORK/session-id" ] && hd workspace list >/dev/null 2>&1; }; then
+    # También las sesiones ya abiertas necesitan una identidad local.
+    if [ ! -s "$WORK/session-id" ]; then
+      generation="$(mktemp "$WORK/session.XXXXXXXX")" || die "sin identificador de sesión"
+      printf '%s\n' "${generation##*/}" >"$generation"
+      mv "$generation" "$WORK/session-id" || die "no se pudo registrar la sesión"
+    fi
     if [ -n "$TEAM_INVOCATION" ] && [ "$(cat "$WORK/scope-id" 2>/dev/null || true)" != "$TEAM_INVOCATION" ]; then
       die "Herdr ya está activo fuera de este arranque. Cierra esa sesión antes de aplicar cuotas"
     fi
@@ -327,7 +337,6 @@ ensure_session() {
   limit="$(config_value LOG_MAX_KIB)"
   limit="${limit:-4096}"
   [[ "$limit" =~ ^[1-9][0-9]{0,5}$ ]] || die "LOG_MAX_KIB inválido"
-  local generation
   generation="$(mktemp "$WORK/session.XXXXXXXX")" || die "sin identificador de sesión"
   (exec 9>&-
    unset HERDR_SOCKET_PATH HERDR_ENV
@@ -362,15 +371,39 @@ where_to_look() {
 
 notify() { hd notification show "$1" --body "$2" --sound request >/dev/null 2>&1 || true; }
 
+# Los números de espacio, panel y pestaña solo valen en su generación.
+same_session() {
+  [ -n "$SESSION$SOCKET" ] && [ -n "$1" ] && [ "$1" = "$(cat "$WORK/session-id" 2>/dev/null || true)" ]
+}
+
+# El formato de Herdr puede omitir la ruta. Si llega, debe ser la de la copia.
+workspace_matches() {
+  local ws="$1" path="$2" out actual
+  [ -n "$ws" ] && [ -n "$path" ] || return 1
+  out="$(hd workspace get "$ws" 2>/dev/null)" || return 1
+  actual="$(json_get result.worktree.path <<<"$out")" || return 2
+  if [ -z "$actual" ]; then actual="$(json_get result.workspace.cwd <<<"$out")" || return 2; fi
+  if [ -z "$actual" ]; then actual="$(json_get result.workspace.path <<<"$out")" || return 2; fi
+  if [ -n "$actual" ]; then
+    [ "$actual" -ef "$path" ] || return 2
+  else
+    [ "$(json_get result.workspace.workspace_id <<<"$out")" = "$ws" ] || return 2
+  fi
+}
+
 # El espacio de la feature, abriéndolo otra vez si se cerró
 ensure_workspace() {
   local out ws
   ws="$(sget "$1" workspace)"
-  if [ -n "$ws" ] && hd workspace get "$ws" >/dev/null 2>&1; then return 0; fi
+  if same_session "$(sget "$1" generation)" && [ -z "$(sget "$1" stopped)" ]; then
+    if workspace_matches "$ws" "$(sget "$1" path)"; then return 0
+    elif [ "$?" = 2 ]; then die "$1: el espacio pertenece a otra copia"; fi
+  fi
   out="$(hd worktree open --cwd "$ROOT" --path "$(sget "$1" path)" --label "$1" --no-focus 2>&1)" ||
     die "herdr no pudo abrir la copia de $1: $out"
   ws="$(printf '%s' "$out" | json_get result.workspace.workspace_id)"
   [ -n "$ws" ] || die "herdr no dijo qué espacio abrió para $1: $out"
+  workspace_matches "$ws" "$(sget "$1" path)" || die "$1: no se pudo confirmar la ruta del espacio"
   sset "$1" workspace "$ws"
   sset "$1" tab ""
 }
@@ -400,7 +433,7 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
         relevo|reinicio)
           printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
       esac
-      printf '3. Al terminar: `bash scripts/harness check --fresh` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
+      printf '3. Al terminar: `bash scripts/harness check --fresh --brief` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
       printf '   `progress/impl_%s.md` escrito. Haz commit de todo, también del informe y la\n' "$f"
       printf '   trazabilidad: lo que no esté en un commit no cuenta como terminado.\n\n'
     elif [ "$role" = spec_author ]; then
@@ -418,7 +451,7 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
     else
       printf '2. Revisa `%s` contra `specs/%s/` y `CHECKPOINTS.md`. La implementó otro\n' "$f" "$f"
       printf '   agente (%s). Sus cambios: `git diff %s...HEAD`.\n' "$(sget "$f" impl_agent)" "$base"
-      printf '3. Verifica independientemente con `bash scripts/harness check --fresh`. No cambies código. Escribe `progress/review_%s.md` con una línea\n' "$f"
+      printf '3. Verifica independientemente con `bash scripts/harness check --fresh --brief`. No cambies código. Escribe `progress/review_%s.md` con una línea\n' "$f"
       printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO` y haz commit solo de ese archivo.\n'
       printf '   En C2, `progress/current.md` lo lleva el leader: N/A.\n\n'
     fi
@@ -446,13 +479,22 @@ confirm_launch() {
 }
 
 recover_launch() {
-  local f="$1" pending="$WORK/launch-$1" pane ws status
+  local f="$1" pending="$WORK/launch-$1" pane ws status path field
   [ -f "$pending" ] || return 1
+  # El panel solo confirma el turno si aún pertenece a la misma copia.
+  for field in path branch gitdir run uid; do
+    [ "$(sget "$f" "$field")" = "$(sed -n "s/^$field=//p" "$pending")" ] ||
+      die "$f: cambió la identidad de la copia. Se conserva el envío pendiente"
+  done
+  path="$(sget "$f" path)"
   pane="$(sed -n 's/^pane=//p' "$pending")"
   ws="$(sed -n 's/^workspace=//p' "$pending")"
   if [ "$SESSION_RESTARTED" = 0 ] &&
-     [ "$(sed -n 's/^generation=//p' "$pending")" = "$(cat "$WORK/session-id" 2>/dev/null || true)" ] &&
-     hd workspace get "$ws" >/dev/null 2>&1 &&
+     same_session "$(sed -n 's/^generation=//p' "$pending")" &&
+     [ -d "$path" ] && [ ! -L "$path" ] &&
+     [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
+     [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ] &&
+     workspace_matches "$ws" "$path" &&
      status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" && [ -n "$status" ]; then
     confirm_launch "$f"
     return 0
@@ -463,12 +505,17 @@ recover_launch() {
 launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
   path="$(sget "$f" path)"
-  require_capacity "$path"
+  require_capacity "$f" "$path"
+  guard_policy || die "revisa los límites de disco"
   feature_profile "$f"
   local output usage request tmp authors start newtab author_key=impl_agent pending="$WORK/launch-$f"
   local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
   [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
   output="$(run_output "$f")" || die "no se pudo verificar el directorio de salidas de $f"
+  if [ -n "$output" ] && [ "$HARNESS_GUARD_TREE$HARNESS_GUARD_OUTPUT" != 00 ]; then
+    (cd "$path" && HARNESS_RUN_DIR="$output" guard_command true) ||
+      die "$f: pausa por recursos antes de reservar"
+  fi
   local routing choice="" model=""
   routing="$(config_value TEAM_MODEL_ROUTING strict)" || die "no se pudo leer TEAM_MODEL_ROUTING"
   case "$routing" in 0|1|"") ;; *) die "TEAM_MODEL_ROUTING debe ser 0 o 1" ;; esac
@@ -526,7 +573,7 @@ launch() { # feature rol agente motivo
 
   # Los identificadores de pestaña pueden repetirse en otra sesión.
   tab=""
-  if [ "$(sget "$f" generation)" = "$(cat "$WORK/session-id" 2>/dev/null || true)" ]; then
+  if same_session "$(sget "$f" generation)"; then
     tab="$(sget "$f" tab)"
   fi
   local -a clean_env=()
@@ -538,7 +585,9 @@ launch() { # feature rol agente motivo
     python3 -I lib/harness/subscriptions.py guard "$kind" || die "Pausa antes de arrancar $kind. Revisa team quota."
   fi
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
-    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_PROFILE=$FEATURE_PROFILE" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" ${clean_env[@]+"${clean_env[@]}"} --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+    --env "HARNESS_GUARD_MIN=$HARNESS_GUARD_MIN" --env "HARNESS_GUARD_TREE=$HARNESS_GUARD_TREE" \
+    --env "HARNESS_GUARD_OUTPUT=$HARNESS_GUARD_OUTPUT" --env "HARNESS_GUARD_LEARN=$HARNESS_GUARD_LEARN" \
+    --env "HARNESS_GUARD_CACHES=$HARNESS_GUARD_CACHES" --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_PROFILE=$FEATURE_PROFILE" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" ${clean_env[@]+"${clean_env[@]}"} --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
   pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
   [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
   [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
@@ -606,9 +655,17 @@ worker_state() {
   local f="$1" path status start report dirty now quiet verdict others screen error
   STATE=trabajando REASON=""
   path="$(sget "$f" path)" start="$(sget "$f" start)" report="$(report_of "$f")"
-  if [ -n "$(sget "$f" attention)" ]; then
-    STATE=problema REASON="$(sget "$f" attention)"
-    return 0
+  local attention
+  attention="$(sget "$f" attention)"
+  if [ -n "$attention" ]; then
+    # Una tarea que esperaba una plaza puede avanzar al terminar la otra.
+    if [ "$command_name" = run ] && [[ "$attention" = "sin plazas libres por concurrencia"* ]] &&
+       team_capacity "" "$f"; then
+      sset "$f" attention ""
+    else
+      STATE=problema REASON="$attention"
+      return 0
+    fi
   fi
   if [ ! -d "$path" ]; then
     STATE=problema REASON="su copia ya no existe ($path)"
@@ -618,7 +675,14 @@ worker_state() {
     STATE=problema REASON="no llegó a arrancar. Repite: bash scripts/agent-team start $f"
     return 0
   fi
-  status="$(hd agent get "$(sget "$f" pane)" 2>/dev/null | json_get result.agent.agent_status || true)"
+  status=""
+  if same_session "$(sget "$f" generation)"; then
+    if ! workspace_matches "$(sget "$f" workspace)" "$path"; then
+      STATE=problema REASON="no se puede confirmar el espacio de $f en esta sesión"
+      return 0
+    fi
+    status="$(hd agent get "$(sget "$f" pane)" 2>/dev/null | json_get result.agent.agent_status || true)"
+  fi
   case "$status" in
     working) [ "$command_name" = status ] || sset "$f" quiet ""; return 0 ;;
     blocked)
@@ -697,7 +761,7 @@ worker_state() {
        [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
        [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ]; then
       STATE=parado REASON="sesión perdida sin cambios, se reanuda desde el último commit"
-      if [ "$SPEND_POLICY" = subscription ] && [ "$(sget "$f" role)" = implementer ]; then
+      if [ "$SPEND_POLICY" = subscription ] && ! is_spec "$f"; then
         STATE=reinicio
       fi
     else
@@ -721,15 +785,17 @@ worker_state() {
 
 # Una línea por feature sin terminar: nombre|ir o espera|motivo
 plan_lines() {
-  local f active="" specs=0 limit
+  local f active="" paused=0 specs=0 limit
   limit="$(admission_limit)" || die "no se pudo calcular la concurrencia"
   # Una spec a medio escribir ocupa un hueco, pero no toca código
   for f in $(active_features); do
+    # Conservar las rutas de las copias detenidas para evitar solapamientos.
+    if ! occupies_slot "$f"; then paused=$((paused + 1)); fi
     if is_spec "$f"; then specs=$((specs + 1)); else active="$active$f|"; fi
   done
   DISK_REASON=""
   team_capacity "$limit" || true
-  query "$ROOT" plan | awk -F '|' -v max="$limit" -v specs="$specs" -v active="$active" -v disk="$DISK_REASON" -v cpus="$(cpu_count)" '
+  query "$ROOT" plan | awk -F '|' -v max="$limit" -v specs="$specs" -v paused="$paused" -v active="$active" -v disk="$DISK_REASON" -v cpus="$(cpu_count)" '
     # "./src/a/" y "src/a/**" son "src/a"; con comodines cuenta la carpeta
     function clean(p) {
       sub(/^\.\//, "", p); sub(/[^\/]*\*.*$/, "", p); sub(/\/+$/, "", p)
@@ -766,7 +832,7 @@ plan_lines() {
           if (path != "") { why = "toca lo mismo que " busy[j] " (" path ")"; break }
         }
         if (!why && disk != "") why = disk
-        if (!why && count + specs >= max) why = "en cola: máximo " max " a la vez" (cpus != "" && cpus + 0 <= max ? " (" cpus " núcleos)" : "")
+        if (!why && count + specs - paused >= max) why = "en cola: máximo " max " a la vez" (cpus != "" && cpus + 0 <= max ? " (" cpus " núcleos)" : "")
         if (why) { print f "|espera|" why; continue }
         busy[++count] = f
         print f "|ir|"
@@ -810,12 +876,13 @@ run_install() { # feature
   mem="$(config_value WORKER_VMEM_MIB)"
   limit="$(config_value LOG_MAX_KIB)"
   output="$(run_output "$1")" || die "salidas sin verificar"
+  guard_policy || die "revisa los límites de disco"
   (HARNESS_SCCACHE="$(config_value HARNESS_SCCACHE)" &&
     HARNESS_SCCACHE_DIR="$(config_value HARNESS_SCCACHE_DIR)" &&
     HARNESS_SCCACHE_SIZE="$(config_value HARNESS_SCCACHE_SIZE)" &&
     export HARNESS_SCCACHE HARNESS_SCCACHE_DIR HARNESS_SCCACHE_SIZE &&
     cd "$path" && export HARNESS_RUN_DIR="$output" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
-    WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits && bash -c "$cmd") </dev/null 2>&1 |
+    WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits && guard_command bash -e -o pipefail -c "$cmd") </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/install.log" || code=$?
   record_output "$1" .agent-team/install.log
   metric "$1" install "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/install.log")"
@@ -893,6 +960,10 @@ disk_room() {
   min="${AGENT_TEAM_MIN_FREE_MIB:-$(config_value MIN_FREE_DISK_MIB)}"
   case "$min" in ''|*[!0-9]*) min=2048 ;; esac
   growth="$(config_value WORKTREE_GROWTH_MIB)"
+  if [ "$growth" = auto ]; then
+    growth="$(python3 -I "$ROOT/lib/harness/supervisor.py" forecast)" ||
+      { DISK_REASON="no se pudo verificar el historial de disco"; return 1; }
+  fi
   case "$growth" in
     ''|0) ;;
     *[!0-9]*) DISK_REASON="WORKTREE_GROWTH_MIB debe ser un entero en MiB"; return 1 ;;
@@ -911,8 +982,8 @@ disk_room() {
 }
 
 require_capacity() {
-  team_capacity || die "$DISK_REASON"
-  if [ -n "${1:-}" ]; then disk_room "$1" || die "$DISK_REASON"; fi
+  team_capacity "" "$1" || die "$DISK_REASON"
+  if [ -n "${2:-}" ]; then disk_room "$2" || die "$DISK_REASON"; fi
 }
 
 free_slot() {
@@ -930,11 +1001,9 @@ check_start_args() { # feature agente
 
 # Copia nueva (worktree) en su propia rama, con su estado anotado
 make_copy() { # feature rol
-  local f="$1" others base branch out path limit
-  limit="$(admission_limit)" || die "no se pudo calcular la concurrencia"
-  [ "$(active_features | wc -l)" -lt "$limit" ] || die "admisión en pausa por concurrencia ($limit)"
+  local f="$1" others base branch out path
   [ ! -e "$WORK/cleanup/$f" ] || die "queda una copia pendiente de $f"
-  require_capacity
+  require_capacity "$f"
   local reason
   reason="$(team_budget check "$f" 2>&1)" || die "$reason"
   others="$(git status --porcelain --untracked-files=no | sed 's/^...//' | tr '\n' ' ')"
@@ -951,6 +1020,7 @@ make_copy() { # feature rol
   {
     printf 'path=%s\nbranch=%s\nbase=%s\n' "$path" "$branch" "$base"
     printf 'workspace=%s\n' "$(printf '%s' "$out" | json_get result.workspace.workspace_id)"
+    printf 'generation=%s\n' "$(cat "$WORK/session-id")"
     printf 'slot=%s\nuid=%s\n' "$(free_slot)" "$(printf '%s' "$f" | cksum | awk '{ printf "%x", $1 }')"
     printf 'role=%s\nround=0\nfixes=0\ncreated=%s\n' "$2" "$(date +%s)"
   } >"$WORK/state.start"
@@ -991,11 +1061,21 @@ retire_copy() {
     { echo "no se pudo confirmar la copia, su rama o la integración"; return 1; }
 
   pane="$(cget "$f" pane)"
+  # Tras detener el equipo no se debe consultar el panel en la sesión
+  # predeterminada del usuario. Mantener el destino del cierre confirmado.
+  local SESSION="$SESSION"
+  if [ -z "$SESSION$SOCKET" ] && [ -f "$WORK/closed-$f" ]; then
+    SESSION="$(cat "$WORK/closed-$f")" || return 1
+  fi
+  same_session "$(cget "$f" generation)" ||
+    { echo "espacio de otra sesión, se conserva la copia"; return 1; }
   if [ ! -f "$WORK/closed-$f" ]; then
+    workspace_matches "$(cget "$f" workspace)" "$path" ||
+      { echo "no se pudo confirmar la sesión y la ruta del espacio"; return 1; }
     status="$(hd agent get "$pane" | json_get result.agent.agent_status)" || { echo "no se pudo comprobar la actividad del agente"; return 1; }
     [ "$status" = idle ] || { echo "agente activo o estado desconocido ($status)"; return 1; }
     hd workspace close "$(cget "$f" workspace)" || { echo "no se pudo cerrar el espacio del agente"; return 1; }
-    touch "$WORK/closed-$f" || return 1
+    printf '%s\n' "$SESSION" >"$WORK/closed-$f" || return 1
   elif status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" && [ "$status" != idle ]; then
     echo "el agente volvió a estar activo o en estado desconocido ($status)"
     return 1
@@ -1068,14 +1148,14 @@ cmd_cleanup() {
 cmd_start() {
   local f="$1" kind="${2:-}" line path
   check_start_args "$f" "$kind"
-  require_capacity
+  require_capacity "$f"
   ensure_session
 
   # Parada con stop, o a medio preparar: sigue donde estaba
   if [ -f "$WORK/state/$f" ]; then
     if [ -n "$(sget "$f" start)" ] && [ -z "$(sget "$f" stopped)" ]; then die "$f ya está en marcha ($(sget "$f" agent))"; fi
     if [ -n "$(sget "$f" start)" ]; then
-      require_capacity "$(sget "$f" path)"
+      require_capacity "$f" "$(sget "$f" path)"
       if [ "$(sget "$f" role)" = reviewer ]; then cmd_review "$f" "$kind"; return 0; fi
       launch "$f" "$(sget "$f" role)" "${kind:-$(pick_agent)}" relevo "" "" "$kind"
       return 0
@@ -1097,7 +1177,7 @@ cmd_start() {
 
   path="$(sget "$f" path)"
   mkdir -p "$path/.agent-team"
-  require_capacity "$path"
+  require_capacity "$f" "$path"
   run_install "$f" || die "falló INSTALL_CMD en la copia de $f. Detalle: $path/.agent-team/install.log"
   # En su copia hay una sola feature en marcha: se cumple C2 en todas
   query "$path" set-status "$f" in_progress || die "no se pudo marcar $f en su copia"
@@ -1153,7 +1233,7 @@ guard_merge() {
 # Solo son documentos en su propia carpeta: se une tal cual y espera al humano
 integrate_spec() { # feature
   local f="$1" tip
-  require_capacity "$(sget "$f" path)"
+  require_capacity "$f" "$(sget "$f" path)"
   worker_state "$f"
   [ "$STATE" = terminado ] || die "la spec de $f no está terminada (está: $STATE${REASON:+, $REASON})"
   [ "$(git symbolic-ref -q --short HEAD)" = "$(sget "$f" base)" ] ||
@@ -1208,7 +1288,7 @@ next_up() {
   local f free
   if [ -z "${SPEC_QUEUE:-}" ]; then plan_lines | awk -F '|' '$2 == "ir" { print $1 }'; return 0; fi
   free="$(admission_limit)" || die "no se pudo calcular la concurrencia"
-  free=$((free - $(active_features | wc -l)))
+  free=$((free - $(occupied_slots)))
   for f in $SPEC_QUEUE; do
     if [ "$free" -le 0 ]; then return 0; fi
     if [ ! -f "$WORK/state/$f" ] && [ ! -e "specs/$f/requirements.md" ]; then printf '%s\n' "$f"; free=$((free - 1)); fi
@@ -1259,7 +1339,15 @@ cmd_fix() { # feature agente motivo
   case "$MAX_FIXES" in ''|*[!0-9]*) MAX_FIXES=3 ;; esac
   [ "$fixes" -le "$MAX_FIXES" ] || die "$f lleva $MAX_FIXES rondas de corrección sin cerrarse: decide tú cómo seguir (progress/review_$f.md en $(sget "$f" path))"
   ensure_session
-  require_capacity "$(sget "$f" path)"
+  require_capacity "$f" "$(sget "$f" path)"
+  if [ "$why" = reinicio ] && [ "$(sget "$f" role)" = reviewer ]; then
+    # Solo worker_state puede confirmar la pérdida de una revisión intacta.
+    kind="$(sget "$f" rev_agent)"
+    [ -n "$kind" ] && [[ " $(implementers "$f") " != *" $kind "* ]] ||
+      die "$f necesita un revisor independiente"
+    launch "$f" reviewer "$kind" reinicio "$fixes" "" "$kind"
+    return 0
+  fi
   if [ "$why" = relevo ] && [ "$(sget "$f" role)" = reviewer ]; then
     kind="${kind:-$(pick_agent "$(sget "$f" agent)" "$(implementers "$f")")}"
     if [ "$kind" = "$(sget "$f" agent)" ] || [[ " $(implementers "$f") " = *" $kind "* ]]; then
@@ -1314,7 +1402,7 @@ cmd_integrate() {
   local reviewed tree candidate merge_rc=0
   require_active "$f"
   ensure_session
-  require_capacity "$(sget "$f" path)"
+  require_capacity "$f" "$(sget "$f" path)"
   local output
   output="$(run_output "$f")" || die "salidas sin verificar"
   if is_spec "$f"; then integrate_spec "$f"; return 0; fi
@@ -1373,7 +1461,8 @@ cmd_integrate() {
   began="$(date +%s)" code=0
   local limit
   limit="$(config_value LOG_MAX_KIB)"
-  (cd "$path" && HARNESS_RUN_DIR="$output" HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" bash init.sh) </dev/null 2>&1 |
+  guard_policy || die "revisa los límites de disco"
+  (cd "$path" && HARNESS_RUN_DIR="$output" HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" guard_command bash init.sh) </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/init.log" || code=$?
   record_output "$f" .agent-team/init.log
   metric "$f" integrate "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/init.log")"
@@ -1385,6 +1474,7 @@ cmd_integrate() {
     die "el candidato cambió durante las pruebas. Se conservan los cambios en $path"
   if [ "$code" -ne 0 ]; then
     git -C "$path" reset -q --merge "$reviewed" || die "revisa la copia en $path"
+    [ "$code" != 75 ] || die "$f: pausa por recursos. Comprueba team resources y el registro antes de reintentar"
     round_outcome "$(sget "$f" implementation_round)" failed
     event "$f: ./init.sh falla unido a $base"
     # El mismo fallo otra vez, sin nada nuevo que lo explique: otra ronda de
@@ -1422,7 +1512,15 @@ cmd_stop() {
   load_session
   if [ -n "${1:-}" ]; then
     require_active "$1"
-    hd workspace close "$(sget "$1" workspace)" >/dev/null 2>&1 || true
+    [ ! -f "$WORK/launch-$1" ] || die "$1: concilia el lanzamiento pendiente antes de detenerlo"
+    [ -z "$(sget "$1" stopped)" ] || return 0
+    if same_session "$(sget "$1" generation)"; then
+      workspace_matches "$(sget "$1" workspace)" "$(sget "$1" path)" &&
+        hd workspace close "$(sget "$1" workspace)" >/dev/null 2>&1 ||
+        die "$1: no se pudo confirmar la ruta o el cierre del espacio"
+    else
+      say "$1: espacio de otra sesión. No se pudo confirmar el cierre, se conserva el espacio actual."
+    fi
     sset "$1" stopped 1
     sset "$1" attention "parada por ti. Para seguir: bash scripts/agent-team start $1"
     say "$1 parada. Su trabajo sigue en $(sget "$1" path) (rama $(sget "$1" branch))"
@@ -1492,8 +1590,8 @@ cmd_run() {
         aprobado) event "$f: aprobada por $(sget "$f" agent)"; if step "$f" cmd_integrate "$f"; then launched=1; fi ;;
         rechazado) event "$f: rechazada por $(sget "$f" agent)"; if step "$f" cmd_fix "$f"; then launched=1; fi ;;
         reinicio)
-          event "$f: $REASON. Se reserva el otro cliente para la revisión independiente"
-          if step "$f" cmd_fix "$f" "$(sget "$f" impl_agent)" reinicio; then launched=1; fi ;;
+          event "$f: $REASON. Se conserva la revisión independiente"
+          if step "$f" cmd_fix "$f" "$(sget "$f" agent)" reinicio; then launched=1; fi ;;
         parado) event "$f: $REASON"; if step "$f" cmd_fix "$f" "" relevo; then launched=1; fi ;;
       esac
       case "$state" in
@@ -1518,6 +1616,7 @@ cmd_run() {
     [ $((working + launched)) -gt 0 ] || break
     sleep "$POLL"
   done
+  sync_receipts
   summary_of_run "$before" "$failed"
 }
 
@@ -1725,7 +1824,7 @@ case "$command_name" in
       team_lock
     fi ;;
   quota) ! in_worker_copy || die "usa la copia principal" ;;
-  query|observe) ! in_worker_copy || die "usa la copia principal"; team_lock ;;
+  query|observe|reconcile|billing) ! in_worker_copy || die "usa la copia principal"; team_lock ;;
   artifacts)
     ! in_worker_copy || die "usa la copia principal"
     for arg in "$@"; do
@@ -1749,6 +1848,18 @@ case "$command_name" in
       subscription_choice "$1" "$2" "${4:-nueva}" "" "$routing"
     else model_choice "$@"; fi ;;
   quota) python3 -I lib/harness/subscriptions.py quota "$@" ;;
+  billing)
+    [ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --strict ]; } || die "uso: billing [--strict]"
+    team_budget report >/dev/null || die "no se pudo verificar la contabilidad"
+    python3 -I lib/harness/dashboard.py billing "$@" ;;
+  dashboard) cmd_dashboard text ;;
+  reconcile)
+    [ "$#" = 1 ] || die "uso: reconcile <feature>"
+    check_start_args "$1" ""
+    require_active "$1"
+    load_session
+    # No iniciar Herdr ni lanzar un turno para averiguar si existe el anterior.
+    if ! recover_launch "$1"; then say "$1: sin envío pendiente de confirmar"; fi ;;
   query) cmd_query "$@" ;;
   observe)
     [ "$#" = 1 ] || die "uso: observe <round.id> < salida"
@@ -1759,14 +1870,27 @@ case "$command_name" in
   doctor) cmd_doctor ;;
   propose) cmd_propose ;;
   plan) cmd_plan ;;
-  status) if [ "${1:-}" = "--summary" ]; then cmd_summary; else cmd_status; fi ;;
+  status)
+    case "${1:-}" in
+      --summary) cmd_summary ;;
+      --json) cmd_dashboard json ;;
+      *) cmd_status ;;
+    esac ;;
   run) require_team; cmd_run ;;
   specs) require_team; cmd_specs "$@" ;;
   start|review|fix|integrate)
     [ -n "${1:-}" ] || die "di qué feature: agent-team $command_name <feature>"
+    if [ "$command_name" = integrate ]; then
+      [ "$#" = 1 ] || { [ "$#" = 2 ] && [ "$2" = --strict ]; } || die "uso: integrate <feature> [--strict]"
+    fi
     require_team
     check_start_args "$1" ""
-    if [ -f "$WORK/launch-$1" ]; then ensure_session; recover_launch "$1"; else "cmd_$command_name" "$1" "${2:-}"; fi ;;
+    if [ -f "$WORK/launch-$1" ]; then ensure_session; recover_launch "$1"; else "cmd_$command_name" "$1" "${2:-}"; fi
+    if [ "$command_name" = integrate ]; then sync_receipts; fi
+    if [ "$command_name" = integrate ] && [ "${2:-}" = --strict ] && [ -f "$WORK/state/$1" ]; then
+      say "$1 sigue pendiente. Consulta team status"
+      exit 3
+    fi ;;
   stop) cmd_stop "${1:-}" ;;
   cleanup)
     ! in_worker_copy || die "esta es la copia de trabajo de un agente"

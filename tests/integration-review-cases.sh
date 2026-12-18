@@ -66,7 +66,7 @@ F03)
   for module in "$ROOT_DIR"/template/lib/harness/*.py; do
     git ls-files --error-unmatch "lib/harness/${module##*/}" >/dev/null || fail 'módulo ignorado'
   done
-  [ "$(git ls-files lib | wc -l)" -eq 8 ] || fail 'se incluyó código ajeno'
+  [ "$(git ls-files lib | wc -l)" -eq "$(find "$ROOT_DIR/template/lib/harness" -name '*.py' | wc -l)" ] || fail 'se incluyó código ajeno'
   git worktree add -qd "$TMP_DIR/nueva"
   (
     cd "$TMP_DIR/nueva" || exit 1
@@ -94,7 +94,7 @@ F03)
   [ -z "$(git status --porcelain)" ] || fail 'la vista previa escribió'
   bash "$ROOT_DIR/apply-template.sh" --upgrade . >"$OUTPUT_FILE"
   git add -A && git commit -qm recuperado
-  [ "$(git ls-files lib | wc -l)" -eq 8 ] || fail 'faltan módulos en la actualización'
+  [ "$(git ls-files lib | wc -l)" -eq "$(find "$ROOT_DIR/template/lib/harness" -name '*.py' | wc -l)" ] || fail 'faltan módulos en la actualización'
   bash "$ROOT_DIR/apply-template.sh" --upgrade . >"$OUTPUT_FILE"
   git diff --exit-code -- .gitignore ;;
 F04)
@@ -137,7 +137,8 @@ JSON
       else [ "$result" = skip ] || fail 'hoja aprobada no acreditada'; fi
     done
   done
-  if command -v go >/dev/null; then
+  if command -v go >/dev/null && version="$(go version </dev/null 2>/dev/null)" &&
+     [[ "$version" == "go version go"[0-9]* || "$version" == "go version devel "* ]]; then
     cat >demo_test.go <<'GO'
 package demo
 import ("testing"; "os")
@@ -151,7 +152,11 @@ GO
     if bash scripts/validate-test-report go-json report; then fail 'Go real sin aprobados'; fi
     OMIT=0 go test -json demo_test.go >report
     [ "$(bash scripts/validate-test-report go-json report)" = 1 ]
-  else echo 'SKIP: Go real no instalado'; fi ;;
+  elif [ "${HARNESS_REQUIRE_GO:-0}" = 1 ]; then
+    fail 'F05 requiere la herramienta Go. Comprueba go version y PATH'
+  else
+    echo 'SKIP: Go ausente o ejecutable homónimo. Se validó el JSON de ejemplo.'
+  fi ;;
 F06)
   export HARNESS_TEST_REPORT="$TMP_DIR/report"
   mkdir -p tests

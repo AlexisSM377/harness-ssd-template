@@ -296,7 +296,26 @@ def equivalent(directory, client, data, rates):
     return model, amount, compute(rates.get('reference'))
 
 
-def reconcile(root, inbox, report=False):
+def receipt_batch(inbox):
+    """Exportación por proyecto. Validar el lote completo antes de guardar."""
+    rows = {}
+    if not inbox:
+        return rows
+    path = inbox/'receipts.jsonl'
+    require(not path.is_symlink())
+    if not path.exists():
+        return rows
+    require(path.is_file() and path.stat().st_size <= 16_777_216)
+    for line in path.read_bytes().splitlines():
+        require(0 < len(line) <= 16384)
+        item = json.loads(line, object_pairs_hook=unique_fields)
+        rid = item['round_id']
+        require(re.fullmatch(r'round\.[A-Za-z0-9]+', rid) and rid not in rows)
+        rows[rid] = item
+    return rows
+
+
+def reconcile(root, inbox, report=False, persist=True):
     if inbox:
         inbox = Path(inbox)
         require(inbox.is_absolute() and inbox.is_dir() and not inbox.is_symlink()
@@ -304,8 +323,12 @@ def reconcile(root, inbox, report=False):
                 and Path.cwd().resolve() not in (inbox.resolve(), *inbox.resolve().parents))
     if report and inbox:
         report_statements(inbox)
-        if not (root/"rounds.tsv").exists():
-            return
+    batch = receipt_batch(inbox)
+    require(not root.is_symlink() and not (root/'rounds.tsv').is_symlink())
+    if not (root/'rounds.tsv').exists():
+        require(not batch)
+        return {}
+    proofs = {}
     seen = set()
     pending = []
     estimates = []
@@ -318,8 +341,10 @@ def reconcile(root, inbox, report=False):
         try:
             receipt = read(directory/'billed.json')
             external = read(inbox/(rid+'.json')) if inbox else None
-            if external is not None:
-                candidate = bill(external, client, rid)
+            for source in (external, batch.pop(rid, None)):
+                if source is None:
+                    continue
+                candidate = bill(source, client, rid)
                 require(receipt is None or receipt == candidate)
                 receipt = candidate
             observed = read(directory/'observed.json')
@@ -343,6 +368,10 @@ def reconcile(root, inbox, report=False):
                     require(observed['model'] in ('unknown', 'multiple', receipt['model']))
                 line = '{}\t{}\t{}\n'.format(*(count(receipt[k]) for k in
                                             ('input_tokens', 'output_tokens', 'cost_micro_usd')))
+                path = directory/'usage.tsv'
+                require(not path.is_symlink() and (not path.exists() or (
+                    path.is_file() and path.stat().st_size <= 64 and path.read_text() == line)))
+                proofs[rid] = receipt
                 pending.append((directory, receipt, line))
             data = receipt if receipt is not None else observed
             if data is None:
@@ -373,6 +402,9 @@ def reconcile(root, inbox, report=False):
                 row[3] += Decimal(usd(Decimal(data['reported_usd'])))
         except (KeyError, TypeError, ValueError, OSError, ArithmeticError):
             sys.exit('Revisa el recibo de ' + rid + ' y su posible duplicación')
+    require(not batch)
+    if not persist:
+        return proofs
     for directory, data in observations:
         save(directory/'observed.json', data)
     for directory, total in estimates:
@@ -392,6 +424,8 @@ def reconcile(root, inbox, report=False):
             print(f'Equivalente estimado · {client} / {model} · {n} muestra(s) · {amount:f} USD')
             if reference is not None:
                 print(f'  Ahorro estimado frente a la tarifa de referencia · {reference - amount:f} USD')
+
+    return proofs
 
 
 def main(action, *args):

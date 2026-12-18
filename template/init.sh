@@ -15,6 +15,12 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# En la terminal de un agente el supervisor recibe la política del coordinador.
+if [ -n "${HARNESS_WORKER:-}" ] && [ -n "${HARNESS_RUN_DIR:-}" ] &&
+   [ -n "${HARNESS_GUARD_MIN:-}" ] && [ "${HARNESS_SUPERVISED:-0}" != 1 ]; then
+  exec python3 -I lib/harness/supervisor.py bash "$SCRIPT_DIR/init.sh" "$@"
+fi
+
 # El perfil puede llegar del entorno (agent-team lo sube a full si un cambio
 # toca CRITICAL_PATHS): se guarda antes de cargar la configuración
 PROFILE_FROM_ENV="${HARNESS_PROFILE:-}"

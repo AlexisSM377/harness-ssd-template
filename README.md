@@ -16,12 +16,42 @@ coordinan y verifican el trabajo de los agentes. El comando `scripts/harness`
 y la vista `watch` siguen incluidos. Una aplicación CLI/TUI independiente
 se desarrollaría en otro repositorio.
 
-### Cambios de la rama en revisión
+### Estado de la plantilla
 
-La rama `feat/harness-2.0` incluye las [ocho correcciones F01–F08](plans/039-revision-integracion.md)
-posteriores a la publicación de v2.1.0. En el [commit `bbe0942`](https://github.com/AlexisSM377/harness-ssd-template/commit/bbe09425b17a8c5040c88643a742da0642299ebc)
-pasaron las **25 suites en Ubuntu y macOS**, incluidos los 13 escenarios de
-esta revisión. [Ver resultados de GitHub Actions](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50355589355).
+La última publicación etiquetada es [v2.1.0](https://github.com/AlexisSM377/harness-ssd-template/releases/tag/v2.1.0).
+La rama `main` incorporó las [correcciones F01–F08](plans/039-revision-integracion.md)
+en [`f4c60ac`](https://github.com/AlexisSM377/harness-ssd-template/commit/f4c60ac38f3495afdb97171820e687d53d6af56e).
+En la [ejecución de GitHub Actions de ese commit](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50362619769)
+pasaron 25 suites en Ubuntu y macOS, incluidos los 13 escenarios de integración.
+Ubuntu ejecutó Go real. macOS validó los informes sintéticos y omitió la prueba
+nativa de Go porque faltaba la herramienta.
+
+La [revisión posterior M01–M05](plans/040-revision-main.md) añade pruebas
+de concurrencia al reanudar tareas, exclusiones privadas de Git, recuperación
+de sesiones y subpruebas de Python. Puedes ejecutarlas desde este repositorio
+con `bash tests/main-review-test.sh`.
+
+### Control del equipo en esta revisión
+
+Desde la copia principal con el Harness instalado, puedes consultar el estado
+sin iniciar agentes y comprobar si todas las rondas tienen justificante.
+
+```bash
+bash scripts/harness status --json
+bash scripts/harness watch
+bash scripts/harness team billing --strict
+```
+
+El [panel](template/docs/team-operations.md#panel-y-recuperación) reúne plazas,
+memoria, espacio, cuota local y recibos. El cierre `check --fresh --brief`
+reduce el texto visible y conserva la ejecución completa. Para limitar las
+salidas de compilación, configura `TEAM_OUTPUT_LIMIT_MIB`. El supervisor
+interrumpe el comando bajo vigilancia cuando detecta que se supera el límite
+y conserva sus archivos. La [conciliación](template/docs/providers.md#conciliar-por-proveedor)
+necesita recibos verificables. Consulta los [escenarios de prueba](plans/041-control-operativo.md)
+para distinguir las comprobaciones locales de las que dependen del proveedor.
+
+### Cambios integrados en `f4c60ac`
 
 | Caso | Qué cambia |
 |---|---|
@@ -119,13 +149,23 @@ La ausencia del aviso no garantiza que el informe sea válido.
 ```
 
 Si Git excluye archivos necesarios, revisa la regla que muestra el instalador.
-Para los módulos de `lib/harness/` que coinciden con la plantilla, la vista
-previa propone excepciones individuales en `.gitignore` y la instalación o
-actualización las añade. Conserva las exclusiones del resto de `lib/`.
-Las reglas anidadas o los módulos personalizados pueden requerir intervención.
+Si la regla está en el `.gitignore` de la raíz, el instalador propone y aplica
+excepciones para los módulos distribuidos de `lib/harness/`. Las exclusiones
+privadas de `.git/info/exclude` o de la configuración global se mantienen
+locales. El instalador muestra cómo añadir a Git cada módulo exacto tras
+revisarlo. Las reglas anidadas y los módulos personalizados requieren revisión.
+
+Si un clon recibió el manifiesto sin los módulos, revisa la propuesta con
+`bash apply-template.sh --upgrade --repair-modules --dry-run <dir-proyecto>`.
+Para aplicarla, repite la orden sin `--dry-run`. La reparación requiere
+historial completo y respeta las eliminaciones registradas en la rama.
 Comprueba `git diff -- .gitignore` y, después del commit,
 `git ls-tree -r --name-only HEAD -- lib/harness/`. Valida una copia nueva
 con `bash scripts/harness check --fresh` antes de repartir trabajo.
+Para bloquear una actualización si faltan módulos Python o Git los ignora,
+usa `--upgrade --strict`. Si falla, el instalador revierte sus escrituras.
+La vista previa estricta consulta las exclusiones vigentes antes de aplicar
+las excepciones propuestas. Revisa el índice antes de crear el commit.
 
 Durante una actualización real, el instalador guarda los archivos que va a
 cambiar en un diario privado en `.harness-upgrade/`. Ante un fallo o una señal
@@ -489,14 +529,20 @@ recibos. Puedes comprobar el Harness sin conectar cuentas ni instalarlo
 en una aplicación propia.
 
 ```bash
-bash tests/run.sh                                  # todas las suites
+bash tests/run.sh                                  # las 28 suites de esta revisión
+bash tests/control-test.sh                         # sesiones, concurrencia e integración
+bash tests/operations-test.sh                      # panel, recibos, modelos y disco
+bash tests/main-review-test.sh                      # solo M01–M05
 bash tests/integration-review-test.sh               # solo los 13 escenarios F01–F08
 bash tests/integration-review-test.sh F01-sub F07   # solo Full y recuperación en suscripción
 ```
 
 El caso F05 siempre comprueba informes JSON de ejemplo y ejecuta también
-`go test -json` cuando Go está instalado. En la ejecución de CI de `bbe0942`,
-Ubuntu ejecutó ambas comprobaciones y macOS omitió la segunda por falta de Go.
+`go test -json` cuando `go version` identifica la herramienta. Una instalación
+ausente o un ejecutable homónimo se indican como omisión local. La CI de esta
+revisión exige Go tanto en Ubuntu como en macOS. Para exigirlo también en local, ejecuta
+`HARNESS_REQUIRE_GO=1 bash tests/integration-review-test.sh F05`.
+Un error de `go test` siempre hace fallar la prueba.
 
 El [flujo de CI](.github/workflows/ci.yml) ejecuta `bash tests/run.sh`,
 comprueba la sintaxis de Bash y aplica ShellCheck en Ubuntu y macOS.

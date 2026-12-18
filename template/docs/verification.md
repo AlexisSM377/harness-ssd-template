@@ -15,6 +15,12 @@
 | Revisión | Reviewer | Ejecuta personalmente `bash scripts/harness check --fresh` y registra su propio resultado antes de aprobar. |
 | Cierre administrativo | Leader | Tras actualizar `feature_list.json` y `STATUS.md`, ejecuta `./init.sh --harness-only`. |
 
+Para acortar el resultado de una entrega usa `bash scripts/harness check --fresh --brief`.
+El filtro conserva el perfil, los avisos, el recuento de pruebas y el diagnóstico
+del fallo. El código de salida del verificador se propaga. Los registros en
+`.harness-logs/` siguen sujetos a `LOG_MAX_KIB`. Consulta solo el fragmento
+que necesites. Esta opción no cambia las pruebas elegidas ni el perfil.
+
 Configura en `init.config.sh` el build y la suite completa del proyecto. El
 init completo mide instalación, build y tests por separado.
 
@@ -114,7 +120,10 @@ proporciona la ruta temporal. Configura el comando de acuerdo con esa política.
 
 El adaptador ejecuta el descubrimiento de pruebas y registra los casos que
 observa. Las omisiones de clase o módulo quedan en el diagnóstico del
-ejecutor. Solo un caso individual aprobado acredita una prueba.
+ejecutor. Cada método cuenta una vez. Si se omite el método o se omiten
+todos sus subcasos, TAP lo marca con `# SKIP`. Si hay subcasos aprobados
+y omitidos, acredita un método y conserva el diagnóstico de las omisiones.
+Una aserción fallida o la ausencia de métodos aprobados bloquea el informe.
 
 Si `tests/` contiene `__init__.py` y tus pruebas importan módulos de la raíz,
 declara el directorio superior del proyecto.

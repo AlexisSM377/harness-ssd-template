@@ -3,10 +3,23 @@
 **Última actualización**: 2026-12-18
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 25 suites en `bash tests/run.sh`
+**Pruebas**: 28 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Control operativo
+
+La [revisión local](plans/041-control-operativo.md) incluye recuperación de
+sesiones, previsión y supervisión del disco, estado JSON, conciliación por
+lotes y selección adaptativa de modelos. La matriz de CI exige Go en ambos
+sistemas. El resultado histórico de main corresponde al código anterior.
+
+## Auditoría de main sobre `f4c60ac`
+
+Las [regresiones M01–M05](plans/040-revision-main.md) se ejecutan con
+`bash tests/main-review-test.sh`. La última etiqueta publicada sigue siendo
+`v2.1.0`.
 
 ## Revisión de integración sobre `7353eec`
 
@@ -14,7 +27,7 @@ Las [regresiones F01–F08](plans/039-revision-integracion.md) se ejecutan con
 `bash tests/integration-review-test.sh`. Puedes indicar casos concretos como
 `F01-sub F02-cost F03`. El caso F05 también usa Go cuando está instalado.
 
-## Suscripciones y consumo en la rama de revisión
+## Suscripciones y consumo
 
 El equipo usa de inicio Claude Code y Codex con una declaración temporal
 de cuota incluida. Comprueba la [guía de proveedores](template/docs/providers.md)

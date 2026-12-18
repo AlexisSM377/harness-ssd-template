@@ -121,7 +121,7 @@ implementar. Ningún agente se auto-aprueba la spec.
 - **No se implementa sin spec aprobada.** Si la feature está `pending`, primero
   se escribe y aprueba la spec (ver §3).
 - **No declares una tarea `done` sin build verde y tests sin regresión.**
-  El implementer ejecuta `bash scripts/harness check --fresh` al entregar. El reviewer lo ejecuta
+  El implementer ejecuta `bash scripts/harness check --fresh` al entregar. Se puede añadir `--brief` para resumir la salida. El reviewer lo ejecuta
   independientemente sobre esa versión y registra su veredicto.
 - **Documenta lo que haces** en `progress/current.md` mientras trabajas, no al final.
 - **Deja el repositorio limpio** antes de cerrar la sesión (ver §6).

@@ -20,6 +20,12 @@ REQUIRED_TOOLS=()
 # MIN_FREE_DISK_MIB=10240
 # Margen adicional por plaza del equipo en cada volumen comprobado.
 # WORKTREE_GROWTH_MIB=512
+# También admite auto para aprender de los picos de las últimas copias cerradas.
+
+# Límites de ocupación total por trabajo. Cero desactiva el límite concreto.
+# El supervisor comprueba el espacio y estos tamaños durante install e init.sh.
+# TEAM_WORKTREE_LIMIT_MIB=8192
+# TEAM_OUTPUT_LIMIT_MIB=4096
 # Lo mismo con la memoria disponible para lanzar otro agente, en MiB (por
 # defecto 1024; 0 lo desactiva). Además, nunca va más de un agente por núcleo.
 # MIN_FREE_RAM_MIB=4096
@@ -155,6 +161,10 @@ AUDIT_CMD=""
 
 # Integraciones opcionales. Ver docs/providers.md. Guarda las claves fuera del proyecto.
 # TEAM_MODEL_ROUTING=1
+
+# Permite subir un nivel de modelo tras dos fallos en las tres rondas
+# comparables más recientes. Puede consumir más cuota.
+# TEAM_ADAPTIVE_ROUTING=1
 # TEAM_RECEIPT_DIR="$HOME/.local/share/mi-proyecto/recibos"
 # HARNESS_SCCACHE=1
 # HARNESS_SCCACHE_DIR="$HOME/.cache/mi-proyecto-sccache"

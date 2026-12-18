@@ -48,6 +48,12 @@ def select(feature, role, client, reason, profile, critical, routing=True):
         tier, cause = 'light', 'acotada'
     else:
         tier, cause = 'standard', 'normal'
+    # Solo escalar con permiso explícito. Nunca bajar Full, revisión o reintento.
+    if routing and tier != 'complex' and os.environ.get('TEAM_ADAPTIVE_ROUTING') == '1':
+        recent = history(role, client, (allowed[tier], tier))[:3]
+        if len(recent) == 3 and sum(not ok for ok, _, _ in recent) >= 2:
+            tier = 'standard' if tier == 'light' else 'complex'
+            cause = 'fallos-recientes'
     return allowed[tier] if routing else '-', tier, cause
 
 
