@@ -195,6 +195,9 @@ de forma permanente. Para la entrega usa `HARNESS_FRESH=1 bash init.sh`.
 
 ## Tokens y coste
 
+La [guía de proveedores](providers.md) explica cómo elegir modelos, medir
+consultas, conciliar cargos y habilitar OmniRoute o sccache.
+
 Para medir sin presupuesto, activa `TEAM_TRACK_USAGE=1`. Para controlar la
 admisión de nuevas rondas, configura uno o ambos límites con su reserva.
 
@@ -217,7 +220,7 @@ Los valores son ilustrativos. Elige un período:
 | `day` | Rondas iniciadas durante el día UTC |
 | `month` | Rondas iniciadas durante el mes UTC |
 
-Cada lanzamiento registrado recibe la ruta `HARNESS_USAGE_FILE` en su entorno.
+Para el adaptador TSV tradicional, cada lanzamiento registrado recibe la ruta `HARNESS_USAGE_FILE` en su entorno.
 El adaptador de confianza del cliente debe escribir allí, al terminar la ronda,
 una sola línea con tres enteros no negativos separados por tabuladores.
 Los campos son tokens de entrada, tokens de salida y coste total en micro-USD

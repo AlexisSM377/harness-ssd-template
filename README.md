@@ -379,6 +379,10 @@ bash scripts/agent-team cleanup  # copias integradas que no se pudieron borrar
 
 Qué conviene saber:
 
+- **Modelos y costes.** Puedes elegir el modelo según la tarea y el rol,
+  registrar el consumo de Claude Code y Codex, conciliar cargos por proveedor
+  y activar OmniRoute o sccache. Consulta la [guía de integraciones](template/docs/providers.md).
+  Las opciones están desactivadas de inicio.
 - **Gasta más, aunque tarde menos.** Cada feature usa al menos dos sesiones de agente,
   y cada agente recibe el código y gasta la cuota de su cuenta.
 - **No se quitan protecciones.** Claude trabaja en modo `auto`, con los permisos y el
