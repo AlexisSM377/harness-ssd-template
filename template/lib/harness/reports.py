@@ -108,7 +108,9 @@ def go_json(raw):
         elif action in ('pass', 'skip'):
             packages[package] = action
     require('start' not in packages.values() and 'run' not in cases.values())
-    parents = {(pkg, name.rsplit('/', 1)[0]) for pkg, name in cases if '/' in name}
+    # Un único t.Run puede incluir varias barras sin eventos intermedios.
+    parents = {(pkg, name[:pos]) for pkg, name in cases
+               for pos, char in enumerate(name) if char == '/' and (pkg, name[:pos]) in cases}
     count = 0
     for key, result in cases.items():
         if result == 'pass':

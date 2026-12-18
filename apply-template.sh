@@ -506,6 +506,77 @@ locked_in_template() { # nombre de una skill de terceros incluida en la plantill
     "$TEMPLATE_DIR/.claude/skills/skills.lock"
 }
 
+# Un manifiesto puede viajar en Git aunque lib/ nunca haya llegado al índice.
+# Solo se recuperan módulos excluidos sin indicios de un borrado versionado.
+recover_ignored_module() {
+  local history
+  case "$1" in lib/harness/*.py) ;; *) return 1 ;; esac
+  git -C "$DEST_DIR" check-ignore -q -- "$1" 2>/dev/null || return 1
+  [ "$(git -C "$DEST_DIR" rev-parse --is-shallow-repository 2>/dev/null)" = false ] || return 1
+  history="$(git -C "$DEST_DIR" log -1 --format=%H -- "$1" 2>/dev/null)" || return 1
+  [ -z "$history" ]
+}
+
+check_git_exclusions() {
+  local file rel ignore="$DEST_DIR/.gitignore" rules="$WORK_DIR/exceptions" rc=0
+  local -a repo=(git -C "$DEST_DIR")
+  command -v git >/dev/null || return 0
+  if ! git -C "$DEST_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+    # Un proyecto puede tener .gitignore antes de su primer git init.
+    [ -f "$ignore" ] || return 0
+    git init -q --bare "$WORK_DIR/probe"
+    repo+=(--git-dir="$WORK_DIR/probe" --work-tree="$DEST_DIR")
+  fi
+  (
+    cd "$TEMPLATE_DIR"
+    printf '%s\n' init.sh init.config.sh scripts/* lib/harness/*.py
+  ) | "${repo[@]}" check-ignore --stdin >"$WORK_DIR/ignored" || rc=$?
+  [ "$rc" != 1 ] || return 0
+  [ "$rc" = 0 ] || { echo "AVISO: no se pudieron comprobar las exclusiones de Git"; return 0; }
+  : >"$rules"
+  while IFS= read -r rel; do
+    echo "AVISO: Git excluye $rel. Regla vigente:"
+    "${repo[@]}" check-ignore -v -- "$rel" || true
+    case "$rel" in lib/harness/*.py) ;; *) continue ;; esac
+    # No abrir una carpeta con reglas internas que puedan exponer otras rutas.
+    if [ -e "$DEST_DIR/lib/.gitignore" ] || [ -e "$DEST_DIR/lib/harness/.gitignore" ]; then
+      echo "Revisa las reglas internas antes de añadir una excepción para /$rel."
+      continue
+    fi
+    safe_path "$rel" || continue
+    file="$DEST_DIR/$rel"
+    if [ -e "$file" ]; then
+      cmp -s "$file" "$TEMPLATE_DIR/$rel" || continue
+    else
+      [ "$dry_run" = true ] && ! grep -Fxq "$rel" "$DELETED_PATHS" || continue
+    fi
+    if [ ! -s "$rules" ]; then
+      printf '\n# Harness SDD: solo los módulos distribuidos\n' >"$rules"
+      # En la simulación una carpeta futura necesita la barra final.
+      if "${repo[@]}" check-ignore -q -- lib ||
+         { [ ! -d "$DEST_DIR/lib" ] && "${repo[@]}" check-ignore -q -- lib/; }; then
+        printf '!/lib/\n/lib/*\n!/lib/harness/\n/lib/harness/*\n' >>"$rules"
+      elif "${repo[@]}" check-ignore -q -- lib/harness ||
+           { [ ! -d "$DEST_DIR/lib/harness" ] && "${repo[@]}" check-ignore -q -- lib/harness/; }; then
+        printf '!/lib/harness/\n/lib/harness/*\n' >>"$rules"
+      fi
+    fi
+    printf '!/%s\n' "$rel" >>"$rules"
+  done <"$WORK_DIR/ignored"
+  if [ -s "$rules" ] && safe_path .gitignore && [ -f "$ignore" ]; then
+    echo "Excepciones para .gitignore (revisa el diff antes del commit):"
+    cat "$rules"
+    [ "$dry_run" = false ] || return 0
+    cat "$ignore" "$rules" >"$WORK_DIR/with-exceptions"
+    write_file "$WORK_DIR/with-exceptions" "$ignore"
+  fi
+  while IFS= read -r rel; do
+    if "${repo[@]}" check-ignore -q -- "$rel"; then
+      echo "AVISO: $rel seguirá ausente de otras copias. Revisa la exclusión antes de repartir trabajo."
+    fi
+  done <"$WORK_DIR/ignored"
+}
+
 copied=0
 merged_count=0
 marked=0
@@ -551,7 +622,7 @@ while IFS= read -r entry; do
     # Instalado antes según el manifiesto y ya no está: lo borró el proyecto a
     # propósito (p. ej. harness.yml o una skill quitada con skills-lock remove).
     # Se respeta y se recuerda con hash "-" para las siguientes actualizaciones.
-    if [ "$upgrade" = true ] && [ -n "$(manifest_hash "$rel")" ]; then
+    if [ "$upgrade" = true ] && [ -n "$(manifest_hash "$rel")" ] && ! recover_ignored_module "$rel"; then
       record "$rel" "-"
       printf '%s\n' "$rel" >>"$DELETED_PATHS"
       deleted=$((deleted + 1))
@@ -646,6 +717,7 @@ while IFS= read -r entry; do
     fi
   fi
 done <"$WORK_DIR/hashes"
+check_git_exclusions
 
 # ── Registro de skills: fusionar entradas de las skills incluidas ──
 DEST_LOCK="$DEST_DIR/.claude/skills/skills.lock"
