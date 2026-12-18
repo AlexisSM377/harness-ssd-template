@@ -184,7 +184,7 @@ def main(action, *args):
     if action == 'quota':
         quota(args)
     elif action == 'overrides':
-        print(*OVERRIDES)
+        print(*OVERRIDES, sep='\n')
     elif action == 'guard':
         require_ready(*args)
     elif action == 'eligible':

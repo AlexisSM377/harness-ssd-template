@@ -10,7 +10,10 @@ unset HARNESS_SPEND_POLICY
 bash "$repo/apply-template.sh" "$tmp/app" demo >/dev/null
 cd "$tmp/app"
 git init -q
+# También en Bash 3.2, cada unset debe recibir un único nombre de variable.
+export OPENAI_API_KEY=simulada ANTHROPIC_BASE_URL=simulada
 while read -r key; do unset "$key"; done < <(python3 -I lib/harness/subscriptions.py overrides)
+[ -z "${OPENAI_API_KEY+x}${ANTHROPIC_BASE_URL+x}" ] || exit 1
 team() { bash scripts/harness team "$@"; }
 deny() { if "$@" >"$tmp/output" 2>&1; then echo "Se permitió una lectura inválida"; exit 1; fi; }
 cat >"$tmp/bin/codex" <<'PY'
