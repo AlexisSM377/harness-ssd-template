@@ -130,12 +130,23 @@ manifiesto, la tuya y la nueva de la plantilla):
 | Es nuevo en la plantilla | Se copia |
 | Ya no está en la plantilla | Se avisa (`OBSOLETO`), no se borra |
 
+En una propuesta de texto con historial, cada bloque muestra los cambios
+locales tras `<<<<<<< tu versión`, el texto que sirvió de base tras
+`||||||| plantilla anterior` y el nuevo tras `=======`. Al integrar un
+`AGENTS.md`, conserva las decisiones del proyecto sobre permisos, concurrencia
+y acceso a servicios. Incorpora los controles compatibles de la plantilla.
+Revisa el diff, quita las marcas y retira la propuesta resuelta. Ejecuta
+`bash init.sh --harness-only` y repite la vista previa antes del cierre fresco.
+
 Conserva el contenido del proyecto (`feature_list.json`, `STATUS.md`,
 `progress/`, `specs/`, `init.config.sh`, `docs/conventions.md`,
 `docs/architecture.md`, `docs/security.md`, `docs/stack.md`, `docs/product.md`,
 `docs/visual-direction.md`, `.editorconfig`, `.oxfmtrc.json`), y fusiona `skills.lock`
 conservando tus skills. Las nuevas opciones de `init.config.sh` se añaden
 comentadas y se muestran en la vista previa. No se ejecuta tu configuración.
+
+Para [Cargo y Vitest juntos](template/docs/verification.md#cargo-y-vitest-en-un-mismo-proyecto)
+hay un adaptador que acredita ambos paquetes en un único informe JUnit.
 
 **Antes de actualizar**, adapta `TEST_CMD` si utilizas perfiles, rutas críticas
 o exiges `test`. El comando debe generar un informe TAP, Jest, JUnit XML, TRX o Go JSON

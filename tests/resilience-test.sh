@@ -24,6 +24,17 @@ cmp init.config.sh "$tmp/preflight"
 grep -q "propuesta de fusión pendiente en AGENTS.md.harness-new" "$tmp/log"
 grep -qx local AGENTS.md.harness-new
 [ ! -e .harness-upgrade ] || fail "la vista previa creó el diario"
+cat >init.config.sh <<'CONFIG'
+TEST_CMD="cargo test --locked --manifest-path api/Cargo.toml && pnpm --dir web test"
+CONFIG
+bash "$tmp/apply-template.sh" --upgrade --dry-run "$app" >"$tmp/log"
+grep -Fq 'scripts/test-cargo-vitest' "$tmp/log" || fail "faltó aviso del adaptador mixto"
+echo 'TEST_CMD="bash scripts/test-cargo-vitest api/Cargo.toml web"' >>init.config.sh
+bash "$tmp/apply-template.sh" --upgrade --dry-run "$app" >"$tmp/log"
+grep -Fq 'requiere TEST_REPORT_FORMAT=junit' "$tmp/log" || fail "faltó aviso del formato"
+echo 'TEST_REPORT_FORMAT=junit' >>init.config.sh
+bash "$tmp/apply-template.sh" --upgrade --dry-run "$app" >"$tmp/log"
+if grep -Fq 'AVISO de pruebas' "$tmp/log"; then fail "aviso incorrecto del adaptador"; fi
 cp "$tmp/config" init.config.sh
 cp .claude/harness-manifest.tsv "$tmp/before"
 cp -p init.sh "$tmp/original"

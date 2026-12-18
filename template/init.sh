@@ -430,6 +430,11 @@ if [ -n "$PENDING_UPGRADES" ]; then
   warn "Conflictos de actualización del harness sin resolver: $(echo "$PENDING_UPGRADES" | tr '\n' ' ')"
 fi
 
+# Copiar una propuesta sin quitar las marcas deja instrucciones contradictorias.
+if [ -f AGENTS.md ] && grep -q '^<<<<<<< ' AGENTS.md && grep -q '^>>>>>>> ' AGENTS.md; then
+  fail "AGENTS.md contiene marcas de conflicto. Integra las reglas locales y las de la plantilla."
+fi
+
 # Riesgos de seguridad aceptados con fecha de revisión vencida
 TODAY=$(date +%Y-%m-%d)
 EXPIRED_RISKS=$(grep -oE 'revisar:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}' docs/security.md |

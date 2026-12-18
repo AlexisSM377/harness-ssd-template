@@ -275,7 +275,7 @@ merge_changes() { # ruta versión-nueva
   case "$rel" in
     *.json) merge_json "$BASE_FILE" "$mine" "$new" >"$out" 2>/dev/null ;;
     *)
-      git merge-file -p -L "tu versión" -L "plantilla anterior" -L "plantilla nueva" \
+      git merge-file -p --diff3 -L "tu versión" -L "plantilla anterior" -L "plantilla nueva" \
         "$mine" "$BASE_FILE" "$new" >"$out" 2>/dev/null || {
         CLASHES="$(grep -c '^<<<<<<< tu versión' "$out" || true)"
         return 1
@@ -330,8 +330,13 @@ check_report_config() {
         msg="TEST_CMD usa el contador antiguo HARNESS_TEST_COUNT_FILE"
       else if (format!="" && format !~ /^(tap|jest|junit|trx|go-json)$/)
         msg="revisa TEST_REPORT_FORMAT (tap, jest, junit, trx o go-json)"
-      else if (cmd !~ /HARNESS_TEST_REPORT/)
+      else if (cmd ~ /^bash (\.\/)?scripts\/test-cargo-vitest [^ ]+ [^ ]+$/) {
+        if (format!="junit") msg="test-cargo-vitest requiere TEST_REPORT_FORMAT=junit"
+      } else if (cmd !~ /HARNESS_TEST_REPORT/) {
         msg="no se detecta HARNESS_TEST_REPORT en TEST_CMD"
+        if (cmd ~ /cargo test/ && cmd ~ /(vitest|pnpm .*test)/)
+          msg=msg ". Si usas Vitest, revisa scripts/test-cargo-vitest y TEST_REPORT_FORMAT=junit"
+      }
       if (msg!="") {
         print "AVISO de pruebas: " msg "."
         print "  Si test es obligatorio, comprueba que el adaptador genere un informe compatible (ver docs/verification.md)."
@@ -821,7 +826,7 @@ if [ "$upgrade" = true ]; then
     echo "  diff -u <archivo> <archivo>.harness-new"
     echo "Integra lo que quieras conservar y borra el .harness-new."
     [ "$marked" -eq 0 ] ||
-      echo "En los que dicen \"partes marcadas\", elige entre <<<<<<< y >>>>>>> en el .harness-new y pon ese archivo en lugar del tuyo."
+      echo "Cada parte marcada muestra tu versión, la base anterior y la plantilla nueva. Integra las dos ediciones y quita las marcas antes de sustituir el archivo."
   fi
   echo ""
   echo "Después ejecuta ./init.sh dentro de $DEST_DIR"

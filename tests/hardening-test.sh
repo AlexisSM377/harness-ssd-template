@@ -365,6 +365,12 @@ mv "$TMP_DIR/st" "$UP/STATUS.md"
 init_ok "$UP" --harness-only
 assert_contains "$OUTPUT_FILE" 'Conflictos de actualización del harness sin resolver: AGENTS.md.harness-new'
 
+# Mover la propuesta tal cual no resuelve las reglas contradictorias.
+cp "$UP/AGENTS.md" "$TMP_DIR/agents-original"
+printf '\n<<<<<<< tu versión\nA\n=======\nB\n>>>>>>> plantilla nueva\n' >>"$UP/AGENTS.md"
+init_fails "$UP" 'AGENTS.md contiene marcas de conflicto' --harness-only
+cp "$TMP_DIR/agents-original" "$UP/AGENTS.md"
+
 # Resuelto el conflicto, una segunda actualización no vuelve a molestar.
 rm "$UP/AGENTS.md.harness-new"
 bash "$NEWTPL/apply-template.sh" --upgrade "$UP" >"$OUTPUT_FILE" 2>&1 || fail "segunda --upgrade falló"
@@ -460,6 +466,8 @@ assert_contains "$MERGE/AGENTS.md" 'Proyecto: **Mi & Proyecto**'
 assert_contains "$OUTPUT_FILE" 'CONFLICTO: CHECKPOINTS.md: 1 parte(s)'
 if grep -Fq 'V2' "$MERGE/CHECKPOINTS.md"; then fail "un conflicto no debía cambiar tu archivo"; fi
 assert_contains "$MERGE/CHECKPOINTS.md.harness-new" '# Nuestro título'
+assert_contains "$MERGE/CHECKPOINTS.md.harness-new" '||||||| plantilla anterior'
+assert_contains "$MERGE/CHECKPOINTS.md.harness-new" "$(head -1 "$ROOT_DIR/template/CHECKPOINTS.md")"
 assert_contains "$MERGE/CHECKPOINTS.md.harness-new" '# Título de la plantilla v2'
 assert_contains "$MERGE/CHECKPOINTS.md.harness-new" 'FINAL V2'
 # Sin commit no hay vuelta atrás: no se fusiona
