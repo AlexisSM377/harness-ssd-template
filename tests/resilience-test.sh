@@ -9,6 +9,19 @@ mkdir "$app"
 cp -R "$ROOT_DIR"/{template,apply-template.sh} "$tmp/"
 bash "$tmp/apply-template.sh" "$app" demo >"$tmp/install"
 cd "$app"
+cp init.config.sh "$tmp/config"
+cat >>init.config.sh <<'CONFIG'
+export REQUIRED_CHECKS="test"
+TEST_CMD='private-command HARNESS_TEST_COUNT_FILE'
+touch unexpected-execution
+CONFIG
+cp init.config.sh "$tmp/preflight"
+bash "$tmp/apply-template.sh" --upgrade --dry-run "$app" >"$tmp/log"
+grep -Fq 'contador antiguo' "$tmp/log" || fail "faltó aviso de informe antiguo"
+if grep -Fq private-command "$tmp/log" || [ -e unexpected-execution ]; then fail "se expuso o ejecutó la configuración"; fi
+cmp init.config.sh "$tmp/preflight"
+[ ! -e .harness-upgrade ] || fail "la vista previa creó el diario"
+cp "$tmp/config" init.config.sh
 cp .claude/harness-manifest.tsv "$tmp/before"
 cp -p init.sh "$tmp/original"
 echo '# cambio' >>"$tmp/template/init.sh"

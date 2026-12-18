@@ -88,6 +88,12 @@ variaciones en los proyectos propios `Sistema-Reservas` y `Tracker-Sales-OS`.
 
 ### Actualizar un proyecto que ya tiene el harness
 
+Antes de escribir, tanto la simulación como la actualización revisan las
+asignaciones simples de `init.config.sh` sin ejecutarlas. Si aparece un aviso
+de pruebas, comprueba que el adaptador genere el [informe obligatorio](template/docs/verification.md).
+Una configuración dinámica o un script externo requieren comprobación directa.
+La ausencia del aviso no garantiza que el informe sea válido.
+
 ```bash
 ./apply-template.sh --upgrade --dry-run <dir-proyecto>   # ver el plan
 ./apply-template.sh --upgrade <dir-proyecto>

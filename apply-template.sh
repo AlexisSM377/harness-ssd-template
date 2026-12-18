@@ -305,6 +305,43 @@ is_project_owned() {
   esac
 }
 
+# Inspección orientativa antes de crear el diario. Nunca ejecutar el código
+# de un proyecto al simular una actualización ni mostrar sus comandos.
+check_report_config() {
+  local config="$DEST_DIR/init.config.sh"
+  [ -f "$config" ] && [ ! -L "$config" ] || return 0
+  awk '
+    /^[[:space:]]*(export[[:space:]]+)?(HARNESS_PROFILE|REQUIRED_CHECKS|CRITICAL_PATHS|TEST_CMD|TEST_REPORT_FORMAT)=/ {
+      sub(/^[[:space:]]*(export[[:space:]]+)?/, "")
+      name=substr($0,1,index($0,"=")-1)
+      sub(/^[^=]*=/, "")
+      sub(/[[:space:]]+#.*/, "")
+      gsub(/["\047\r]/, "")
+      sub(/[[:space:]]+$/, "")
+      value[name]=$0
+    }
+    END {
+      cmd=value["TEST_CMD"]; format=value["TEST_REPORT_FORMAT"]
+      required=(value["HARNESS_PROFILE"] ~ /^(lite|standard|full)$/ ||
+        value["REQUIRED_CHECKS"] ~ /(^|[[:space:]])test([[:space:]]|$)/)
+      if (!required && value["CRITICAL_PATHS"]=="" && cmd=="") exit
+      if (cmd=="") msg="TEST_CMD está vacío"
+      else if (cmd ~ /HARNESS_TEST_COUNT_FILE/ && cmd !~ /HARNESS_TEST_REPORT/)
+        msg="TEST_CMD usa el contador antiguo HARNESS_TEST_COUNT_FILE"
+      else if (format!="" && format!="tap" && format!="jest")
+        msg="revisa TEST_REPORT_FORMAT (tap o jest)"
+      else if (cmd !~ /HARNESS_TEST_REPORT/)
+        msg="no se detecta HARNESS_TEST_REPORT en TEST_CMD"
+      if (msg!="") {
+        print "AVISO de pruebas: " msg "."
+        print "  Si test es obligatorio, comprueba que el adaptador genere TAP plano o JSON de Jest."
+        print "  Revisión estática. Verifica el proyecto de confianza con bash scripts/harness check --fresh."
+      }
+    }
+  ' "$config"
+}
+if [ "$upgrade" = true ]; then check_report_config; fi
+
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/apply-template.XXXXXX")"
 # Solo --upgrade escribe un diario. Se prepara cada reemplazo al lado
 # del destino y se publica con rename después de guardar su versión anterior.
