@@ -30,7 +30,9 @@ def export_tree(ref, destination):
 
 
 def size_kib(directory):
-    return int(run('du', '-skx', directory).split()[0])
+    output = subprocess.check_output(['du', '-skx', directory], stderr=subprocess.PIPE,
+                                     env=dict(os.environ, LC_ALL='C'))
+    return int(output.split()[0])
 
 
 def concurrent_checks(source, tmp):
@@ -55,8 +57,11 @@ def concurrent_checks(source, tmp):
             for suite in SUITES:
                 try:
                     sizes.append(size_kib(tmp / suite))
-                except subprocess.CalledProcessError:
+                except subprocess.CalledProcessError as exc:
                     # Un archivo temporal puede desaparecer durante du.
+                    if not exc.stderr or any(b'No such file or directory' not in line
+                                             for line in exc.stderr.splitlines()):
+                        raise RuntimeError(exc.stderr.decode(errors='replace')) from exc
                     discarded += 1
                     break
             if len(sizes) == len(jobs):

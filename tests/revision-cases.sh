@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Se carga con el proyecto temporal y los dobles de agent-team-test.sh.
 features '[{"id":1,"name":"a","status":"spec_ready","files_affected":["src/a"]}]'
 state=.agent-team/state/a
@@ -194,7 +195,7 @@ CONFIG
   if team review b claude; then fail 'aceptó enlace'; fi ;;
 R07)
   budget 50
-  ROOT="$APP" WORK="$APP/.agent-team"
+  export ROOT="$APP" WORK="$APP/.agent-team"
   source scripts/team-budget
   echo TEAM_BUDGET_PERIOD=day >>init.config.sh
   team_budget reserve a reviewer codex >/dev/null
