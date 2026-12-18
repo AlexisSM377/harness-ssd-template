@@ -53,7 +53,11 @@ C04)
   if team integrate a; then fail 'se ignoró el límite de escritura'; fi
   assert_contains "$OUTPUT_FILE" 'recursos'
   counts 2 0
-  assert_contains "$TMP_COPIES/a/.agent-team/init.log" TEAM_OUTPUT_LIMIT_MIB
+  log="$TMP_COPIES/a/.agent-team/init.log"
+  if ! LC_ALL=C grep -Fq TEAM_OUTPUT_LIMIT_MIB "$log"; then
+    LC_ALL=C grep -F 'Pausa por recursos' "$log" >&2 || true
+    fail 'falta el diagnóstico de TEAM_OUTPUT_LIMIT_MIB en el registro'
+  fi
   [ -s ".agent-team/runs/$(sed -n 's/^run=//p' .agent-team/state/a)/output/out" ] || fail 'se borraron datos'
   [ ! -f src-a.txt ] || fail 'integración bajo presión' ;;
 esac

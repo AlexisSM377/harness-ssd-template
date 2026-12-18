@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from artifacts import inspect_run, owned
 
 MIB = 1024 * 1024
+RESOURCE_ERRORS = (ValueError, OSError, KeyError, subprocess.SubprocessError)
 
 
 def amount(name):
@@ -101,7 +102,12 @@ def supervise(command):
                 monitor.sample()
                 continue
             monitor.sample()
-            return code if code >= 0 else 128 - code
+            break
+        return code if code >= 0 else 128 - code
+    except RESOURCE_ERRORS as exc:
+        # Conservar la causa original aunque falle la señal al grupo de procesos.
+        print('Pausa por recursos:', exc, file=sys.stderr, flush=True)
+        return 75
     finally:
         if child.returncode is None:
             # El PID del hijo sigue reservado hasta wait(). Solo su grupo.
@@ -121,6 +127,6 @@ if __name__ == '__main__':
             print(forecast())
         else:
             sys.exit(supervise(sys.argv[1:]))
-    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
+    except RESOURCE_ERRORS as exc:
         print('Pausa por recursos:', exc, file=sys.stderr)
         sys.exit(75)
