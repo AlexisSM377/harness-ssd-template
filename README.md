@@ -18,40 +18,35 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
-La última publicación etiquetada es [v2.1.0](https://github.com/AlexisSM377/harness-ssd-template/releases/tag/v2.1.0).
-La rama `main` incorporó las [correcciones F01–F08](plans/039-revision-integracion.md)
-en [`f4c60ac`](https://github.com/AlexisSM377/harness-ssd-template/commit/f4c60ac38f3495afdb97171820e687d53d6af56e).
-En la [ejecución de GitHub Actions de ese commit](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50362619769)
-pasaron 25 suites en Ubuntu y macOS, incluidos los 13 escenarios de integración.
-Ubuntu ejecutó Go real. macOS validó los informes sintéticos y omitió la prueba
-nativa de Go porque faltaba la herramienta.
+**El commit [`c8dcd84`](https://github.com/AlexisSM377/harness-ssd-template/commit/c8dcd8486bbaabf8e808b300f4bcb24fb370f333)
+de `main` pasó las 28 suites en [Ubuntu](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332/job/155404682717)
+y [macOS](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332/job/155404683198).**
+En ambos sistemas se ejecutó `go test -json`, se comprobó la sintaxis de Bash
+y se pasó ShellCheck. Las pruebas de coordinación simulan Herdr, los clientes de IA,
+las cuotas y los recibos.
 
-La [revisión posterior M01–M05](plans/040-revision-main.md) añade pruebas
-de concurrencia al reanudar tareas, exclusiones privadas de Git, recuperación
-de sesiones y subpruebas de Python. Puedes ejecutarlas desde este repositorio
-con `bash tests/main-review-test.sh`.
+La última publicación etiquetada sigue siendo [v2.1.0](https://github.com/AlexisSM377/harness-ssd-template/releases/tag/v2.1.0).
+Desde esa publicación, `main` incorporó las [correcciones F01–F08](plans/039-revision-integracion.md),
+la [revisión M01–M05](plans/040-revision-main.md) y los
+[controles de operación del equipo](plans/041-control-operativo.md).
 
-### Control del equipo en esta revisión
+### Control del equipo en un proyecto con el Harness instalado
 
-Desde la copia principal con el Harness instalado, puedes consultar el estado
-sin iniciar agentes y comprobar si todas las rondas tienen justificante.
+| Para qué | Comando desde la copia principal |
+|---|---|
+| Consultar tareas, plazas, memoria, disco y cuota local | `bash scripts/harness watch` |
+| Obtener el estado en JSON para automatizaciones | `bash scripts/harness status --json` |
+| Confirmar un envío incierto sin repetirlo | `bash scripts/harness team reconcile <feature>` |
+| Ejecutar la verificación completa del perfil con salida breve | `bash scripts/harness check --fresh --brief` |
+| Conciliar recibos y detectar rondas sin justificar | `bash scripts/harness team billing --strict` |
 
-```bash
-bash scripts/harness status --json
-bash scripts/harness watch
-bash scripts/harness team billing --strict
-```
+Sustituye `<feature>` por el nombre de la tarea. Si `billing --strict` devuelve `3`, faltan justificantes o aún no hay rondas
+registradas. La [conciliación por proveedor](template/docs/providers.md#conciliar-por-proveedor)
+distingue cargos acreditados, cobertura de suscripción y reservas pendientes.
+La salida breve reduce el texto visible. El ahorro de tokens o dinero depende
+del uso real del cliente.
 
-El [panel](template/docs/team-operations.md#panel-y-recuperación) reúne plazas,
-memoria, espacio, cuota local y recibos. El cierre `check --fresh --brief`
-reduce el texto visible y conserva la ejecución completa. Para limitar las
-salidas de compilación, configura `TEAM_OUTPUT_LIMIT_MIB`. El supervisor
-interrumpe el comando bajo vigilancia cuando detecta que se supera el límite
-y conserva sus archivos. La [conciliación](template/docs/providers.md#conciliar-por-proveedor)
-necesita recibos verificables. Consulta los [escenarios de prueba](plans/041-control-operativo.md)
-para distinguir las comprobaciones locales de las que dependen del proveedor.
-
-### Cambios integrados en `f4c60ac`
+### Correcciones anteriores F01–F08 en [`f4c60ac`](https://github.com/AlexisSM377/harness-ssd-template/commit/f4c60ac38f3495afdb97171820e687d53d6af56e)
 
 | Caso | Qué cambia |
 |---|---|
@@ -448,7 +443,7 @@ por ti        └─ «avisos» espera: depende de «reservas»  ─────
 
 ```bash
 bash scripts/harness             # resumen: features, siguiente, equipo, coste de las skills
-bash scripts/harness watch       # el mismo resumen, refrescándose cada 5 s
+bash scripts/harness watch       # resumen, recursos, cuotas y recibos cada 5 s
 bash scripts/harness hooks       # protecciones en git para cualquier agente
 bash scripts/agent-team doctor   # qué hay instalado y qué falta
 bash scripts/agent-team specs    # qué features no tienen spec; con nombres o --all, las escribe
@@ -465,7 +460,11 @@ Si `run` devuelve `3`, revisa el motivo de la pausa. Para comprobar los recursos
 usa `bash scripts/harness team resources`. Tras un corte, sigue la
 [guía de recuperación](template/docs/team-operations.md#continuar-tras-un-corte).
 Un `0` indica que terminó la cola ejecutable. Puede haber especificaciones
-pendientes de aprobación.
+pendientes de aprobación. Para integrar una tarea concreta, usa
+`bash scripts/harness team integrate <feature> --strict`. Puede iniciar una
+ronda correctiva y devuelve `3` si la tarea sigue abierta. Consulta el
+[estado de la tarea](template/docs/team-operations.md#panel-y-recuperación)
+antes de repetir la orden.
 
 ### Cuota y operación del equipo
 
@@ -481,6 +480,11 @@ pendientes de aprobación.
   La selección usa la disponibilidad y el historial por rol. El registro de
   rondas se activa en modo de suscripción. Las tarifas y las rutas externas
   son opcionales.
+- **Selección adaptativa.** Con `TEAM_MODEL_ROUTING=1` y
+  `TEAM_ADAPTIVE_ROUTING=1`, el selector puede subir un nivel si fallaron al
+  menos dos de las tres últimas rondas comparables. Solo usa modelos permitidos.
+  Full y la revisión conservan el nivel complejo. Esta opción puede aumentar
+  el consumo. Consulta la [política de selección](template/docs/providers.md#ajustar-el-nivel-con-resultados-anteriores).
 - **Gasta más, aunque tarde menos.** Cada feature usa al menos dos sesiones de agente,
   y cada agente recibe el código y gasta la cuota de su cuenta.
 - **No se quitan protecciones.** Claude trabaja en modo `auto`, con los permisos y el
@@ -501,14 +505,23 @@ pendientes de aprobación.
   colisiona con una ruta local o si el contenido probado cambia durante los
   controles. Conserva los cambios antes de reintentar. Las copias antiguas sin identidad registrada necesitan
   revisión manual. El margen `WORKTREE_GROWTH_MIB` se multiplica por las plazas
-  del equipo en cada volumen comprobado. Es una previsión de espacio libre.
+  del equipo en cada volumen comprobado. Con `WORKTREE_GROWTH_MIB=auto` usa el
+  pico de las últimas 20 ejecuciones cerradas con medición más un 25 %.
+  Sin historial, el margen adicional es cero.
+- **Límites de disco.** `TEAM_WORKTREE_LIMIT_MIB` limita el tamaño de la copia
+  y `TEAM_OUTPUT_LIMIT_MIB` el de sus salidas administradas. El
+  [supervisor](template/docs/team-operations.md#supervisar-recursos) comprueba
+  el uso por muestreo. Puede haber excesos entre mediciones. Al detectar uno
+  detiene el comando supervisado y conserva los archivos.
+- **Admisión y reintentos.**
   La ruta real de trabajo se comprueba al conocerla, antes de instalar o lanzar
   el agente. `agent-team report`
   resume tiempos, fallos y disco por fase. Si `./init.sh` falla igual dos veces
   seguidas al integrar, para y te avisa en vez de gastar otra ronda de agente.
   No lanza más agentes que núcleos tiene la máquina ni con poca memoria
   (`MIN_FREE_RAM_MIB`), y `MAX_FIX_ROUNDS` fija cuántas rondas de corrección
-  se permiten por feature. Si en el equipo hay Codex o Antigravity,
+  se permiten por feature.
+- **Sincronización de skills.** Si en el equipo hay Codex o Antigravity,
   `bash scripts/skills-lock sync-clients` les copia las skills a `.agents/skills/`.
   El registro `.harness-copias` guarda una huella por copia. Si hay cambios
   locales, el comando conserva la carpeta y señala el conflicto. Revisa el diff

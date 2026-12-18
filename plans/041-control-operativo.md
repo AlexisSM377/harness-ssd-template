@@ -30,5 +30,8 @@ HARNESS_REQUIRE_GO=1 bash tests/run.sh
 Git y los procesos de prueba son locales. Herdr, los agentes, los justificantes
 y la cuota se simulan. Una medición de bytes de terminal no acredita ahorro
 facturado. El supervisor trabaja por muestreo y no garantiza una cuota rígida.
-La validación nativa de cada sistema requiere ejecutar la matriz de CI sobre
-el mismo parche. Las mediciones históricas de main no cubren estos cambios.
+
+La [ejecución de CI de `c8dcd84`](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332)
+pasó las 28 suites en Ubuntu y macOS, incluidos C04 y F05 con Go nativo.
+En C04, el supervisor registra el motivo de la pausa antes de detener
+el grupo de procesos.

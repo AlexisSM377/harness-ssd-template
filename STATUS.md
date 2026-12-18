@@ -10,10 +10,10 @@
 
 ## Control operativo
 
-La [revisión local](plans/041-control-operativo.md) incluye recuperación de
+El [control operativo](plans/041-control-operativo.md) incluye recuperación de
 sesiones, previsión y supervisión del disco, estado JSON, conciliación por
-lotes y selección adaptativa de modelos. La matriz de CI exige Go en ambos
-sistemas. El resultado histórico de main corresponde al código anterior.
+lotes y selección adaptativa de modelos. La [ejecución de CI de `c8dcd84`](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332)
+confirmó las 28 suites en Ubuntu y macOS, con Go nativo en ambos sistemas.
 
 ## Auditoría de main sobre `f4c60ac`
 

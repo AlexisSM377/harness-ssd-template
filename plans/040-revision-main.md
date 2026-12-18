@@ -14,7 +14,7 @@ bash tests/run.sh
 | Caso | Antes | Resultado esperado con la corrección |
 |---|---|---|
 | M01 | A reanudaba el trabajo aunque B ocupaba la única plaza. | Con una plaza se conservan los dos turnos anteriores. Al recuperar capacidad hay un tercer turno de A. Una admisión incierta ocupa una sola plaza hasta la conciliación. |
-| M02 | Una regla privada para `lib/` se publicaba en `.gitignore`. | Las exclusiones privadas y globales dan lugar a avisos por archivo. El clon conserva los ocho módulos añadidos expresamente y admite `lib/app/nuevo.py`. |
+| M02 | Una regla privada para `lib/` se publicaba en `.gitignore`. | Las exclusiones privadas y globales dan lugar a avisos por archivo. El clon conserva los módulos de la plantilla añadidos expresamente y admite `lib/app/nuevo.py`. |
 | M02-clone | Un clon con manifiesto, sin módulos y sin la exclusión original se consideraba una eliminación voluntaria. | La actualización avisa de la instalación incompleta. La reparación explícita respeta la vista previa y una eliminación versionada. JUnit funciona desde otro worktree. |
 | M03 | Al reutilizar `w1/p1` en una sesión distinta, parar A cerraba B. | B sigue abierta. A se reabre por ruta. Una ruta ajena bloquea el cierre y una generación anterior impide retirar la copia. |
 | M04 | Tras perder al revisor, el único candidato independiente quedaba excluido. | En Full se conserva al mismo revisor. Sin cuota o presupuesto quedan dos turnos. Con ambos disponibles se completa la entrega en tres turnos. |
@@ -23,8 +23,8 @@ bash tests/run.sh
 ## Alcance
 
 - Git, los clones locales independientes, los worktrees, Python y Go se ejecutan
-  con sus herramientas nativas en Linux. F05 distingue el compilador de un
-  ejecutable homónimo. La matriz actual exige Go en Ubuntu y macOS.
+  con sus herramientas nativas en [Ubuntu y macOS](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332).
+  F05 distingue el compilador de un ejecutable homónimo.
 - Herdr y los clientes de IA son dobles de prueba. M03 fuerza la reutilización
   de identificadores. Su frecuencia en Herdr real queda sin medir.
 - M01 simula las lecturas de memoria y el límite de procesadores. M04 usa

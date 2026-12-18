@@ -32,8 +32,8 @@ subagents — repo is small enough for a direct pass).
 | 037  | [Modelos, proveedores y caché](037-proveedores-y-cache.md) | P1 | M | 036 | Pruebas locales de clientes y compilación |
 | 038  | [Piloto de suscripciones](038-piloto-suscripciones.md) | P1 | M | 037 | Lecturas reales de cuota y ciclo de ejemplo |
 | 039  | [Revisión de integración F01–F08](039-revision-integracion.md) | P1 | M | 038 | Integrado en `f4c60ac` |
-| 040 | [Auditoría de main M01–M05](040-revision-main.md) | P1 | M | 039 | Revisión local |
-| 041 | [Control operativo del equipo](041-control-operativo.md) | P1 | M | 040 | Revisión local |
+| 040 | [Auditoría de main M01–M05](040-revision-main.md) | P1 | M | 039 | Integrado en `main` |
+| 041 | [Control operativo del equipo](041-control-operativo.md) | P1 | M | 040 | Integrado en `main` |
 | 033  | [Integración y recursos V11–V18](033-integracion-y-recursos.md) | P1 | M | 032 | Implementado en `main` |
 | 032  | [Regresiones V01–V10 de Harness SDD 2.0](032-auditoria-v01-v10.md) | P1 | M | 031 | Implementado en `main` |
 | 031  | `scripts/harness` CLI (`status`, `check`, `doctor`, `watch`, `team`, `skills`, `report`, `hooks`), git hooks for any agent (secrets, skills, force push), guard blocks `--no-verify`/`core.hooksPath`, shellcheck clean | P1 | M | 030 | DONE (branch `feat/harness-2.0`) — see `plans/031-cli-hooks-shellcheck.md` |
