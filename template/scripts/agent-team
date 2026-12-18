@@ -340,7 +340,7 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
         relevo)
           printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
       esac
-      printf '3. Al terminar: `HARNESS_COMPACT=1 ./init.sh` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
+      printf '3. Al terminar: `bash scripts/harness check --fresh` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
       printf '   `progress/impl_%s.md` escrito. Haz commit de todo, también del informe y la\n' "$f"
       printf '   trazabilidad: lo que no esté en un commit no cuenta como terminado.\n\n'
     elif [ "$role" = spec_author ]; then
@@ -358,7 +358,7 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
     else
       printf '2. Revisa `%s` contra `specs/%s/` y `CHECKPOINTS.md`. La implementó otro\n' "$f" "$f"
       printf '   agente (%s). Sus cambios: `git diff %s...HEAD`.\n' "$(sget "$f" impl_agent)" "$base"
-      printf '3. No cambies código. Escribe `progress/review_%s.md` con una línea\n' "$f"
+      printf '3. Verifica independientemente con `bash scripts/harness check --fresh`. No cambies código. Escribe `progress/review_%s.md` con una línea\n' "$f"
       printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO` y haz commit solo de ese archivo.\n'
       printf '   En C2, `progress/current.md` lo lleva el leader: N/A.\n\n'
     fi
@@ -377,13 +377,44 @@ coordination_list() {
   printf '%s' "$out"
 }
 
+# El estado visible cambia de una vez, después de acreditar el arranque.
+confirm_launch() {
+  local f="$1"
+  mv "$WORK/launch-$f" "$WORK/state/$f" || die "no se pudo confirmar la ronda de $f"
+  metric "$f" "agente:$(sget "$f" role)" 0 0 0
+  event "$f: $(sget "$f" agent) empieza como $(sget "$f" role)"
+}
+
+recover_launch() {
+  local f="$1" pending="$WORK/launch-$1" pane ws status
+  [ -f "$pending" ] || return 1
+  pane="$(sed -n 's/^pane=//p' "$pending")"
+  ws="$(sed -n 's/^workspace=//p' "$pending")"
+  if [ "$SESSION_RESTARTED" = 0 ] && hd workspace get "$ws" >/dev/null 2>&1 &&
+     status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" && [ -n "$status" ]; then
+    confirm_launch "$f"
+    return 0
+  fi
+  die "$f: lanzamiento incierto en $pane. Concilia $pending con Herdr y rounds.tsv antes de repetirlo"
+}
+
 launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
   path="$(sget "$f" path)"
   require_capacity "$path"
   if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
-  local usage
-  usage="$(team_budget reserve "$f" "$role" "$kind" 2>&1)" || die "$usage"
+  local usage request tmp authors start newtab author_key=impl_agent pending="$WORK/launch-$f"
+  local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
+  [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
+  request="$(sget "$f" reservation)"
+  if [ -z "$request" ]; then
+    usage="$(team_budget check "$f" 2>&1)" || die "$usage"
+    tmp="$(mktemp "$WORK/round.XXXXXXXX")" || die "no se pudo identificar la ronda"
+    request="${tmp##*/}"
+    sset "$f" reservation "$request" || die "no se pudo guardar la reserva"
+    rm -f "$tmp"
+  fi
+  usage="$(team_budget reserve "$f" "$role" "$kind" "$request" 2>&1)" || die "$usage"
   # El revisor ignora recibos sin eliminar carpetas de la copia.
   local fresh="${HARNESS_FRESH:-0}"
   [ "$role" != reviewer ] || fresh=1
@@ -402,39 +433,40 @@ launch() { # feature rol agente motivo
   [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
   [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
 
-  sset "$f" role "$role"
-  sset "$f" agent "$kind"
-  sset "$f" round "$round"
-  metric "$f" "agente:$role" 0 0 0
-  sset "$f" pane "$pane"
-  sset "$f" tab "$(printf '%s' "$out" | json_get result.root_pane.tab_id)"
-  sset "$f" start "$(git -C "$path" rev-parse HEAD)"
-  sset "$f" quiet ""
-  sset "$f" notified ""
-  sset "$f" attention ""
+  start="$(git -C "$path" rev-parse HEAD)" || die "sin commit inicial para $f"
+  newtab="$(printf '%s' "$out" | json_get result.root_pane.tab_id)" || die "pestaña desconocida"
+  authors="$(implementers "$f")"
   if [ "$role" = reviewer ]; then
-    sset "$f" rev_agent "$kind"
+    author_key=rev_agent
   else
-    local authors
-    authors="$(implementers "$f")"
-    case " $authors " in
-      *" $kind "*) ;;
-      *) sset "$f" implementers "${authors:+$authors }$kind" ;;
-    esac
-    sset "$f" impl_agent "$kind"
+    case " $authors " in *" $kind "*) ;; *) authors="${authors:+$authors }$kind" ;; esac
   fi
+  # Antes de este rename se puede reutilizar la reserva. Después, solo
+  # confirmar el panel existente, nunca enviar otro start a ciegas.
+  {
+    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|implementers)=' "$WORK/state/$f" |
+      grep -v "^$author_key=" &&
+    printf 'role=%s\nagent=%s\nround=%s\npane=%s\ntab=%s\nstart=%s\n' "$role" "$kind" "$round" "$pane" "$newtab" "$start" &&
+    printf 'fixes=%s\nfail_signature=%s\nlaunch_id=%s\nimplementers=%s\n' "$fixes" "$signature" "$request" "$authors" &&
+    printf '%s=%s\n' "$author_key" "$kind"
+  } >"$pending.new" && mv "$pending.new" "$pending" || die "no se pudo guardar el lanzamiento de $f"
 
   for try in 1 2 3 4 5; do
     # Con el encargo puesto, el agente se pone a trabajar y herdr puede no verlo
     # nunca "listo": aunque start dé error, lo que cuenta es si está en su panel
     if out="$(hd agent start "$name" --kind "$kind" --pane "$pane" --timeout 10000 -- "${ARGS[@]}" 2>&1)" ||
       [ -n "$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status || true)" ]; then
-      event "$f: $kind empieza como $role"
+      confirm_launch "$f"
       return 0
     fi
+    case "$out" in
+      *'"pane_busy"'*) ;;
+      *) die "$f: arranque incierto, comprueba el panel $pane antes de repetir" ;;
+    esac
     # El panel recién creado puede tardar en tener la terminal lista
     [ "$try" = 5 ] || sleep 1
   done
+  rm -f "$pending"
   die "$kind no arrancó para $f: $out"
 }
 
@@ -878,7 +910,6 @@ cmd_start() {
     if [ -n "$(sget "$f" start)" ] && [ -z "$(sget "$f" stopped)" ]; then die "$f ya está en marcha ($(sget "$f" agent))"; fi
     if [ -n "$(sget "$f" start)" ]; then
       require_capacity "$(sget "$f" path)"
-      sset "$f" stopped ""
       if [ "$(sget "$f" role)" = reviewer ]; then cmd_review "$f" "$kind"; return 0; fi
       launch "$f" "$(sget "$f" role)" "${kind:-$(pick_agent)}" relevo
       return 0
@@ -910,11 +941,11 @@ cmd_start() {
   launch "$f" implementer "${kind:-$(pick_agent)}" nueva
 }
 
-# pending sin spec escrita y sin nadie escribiéndola
+# Incluye los autores interrumpidos, activos y detenidos.
 specs_to_write() {
   local f status
   query "$ROOT" plan | while IFS='|' read -r f _ status _; do
-    if [ "$status" = pending ] && [ ! -e "specs/$f/requirements.md" ] && [ ! -f "$WORK/state/$f" ]; then printf '%s\n' "$f"; fi
+    if [ "$status" = pending ] && [ ! -f "specs/$f/requirements.md" ]; then printf '%s\n' "$f"; fi
   done
 }
 
@@ -986,12 +1017,19 @@ cmd_specs() {
     queue="$(printf '%s' "$todo" | tr '\n' ' ')"
   else
     for f in "$@"; do
-      grep -qx -- "$f" <<<"$todo" || [ -f "$WORK/state/$f" ] || die "'$f' no es una feature pending sin spec en feature_list.json"
+      check_start_args "$f" ""
+      grep -Fxq -- "$f" <<<"$todo" || [ -f "$WORK/state/$f" ] || die "'$f' no es una feature pending sin spec en feature_list.json"
       queue="$queue$f "
     done
   fi
   [ -z "$(git status --porcelain -- feature_list.json)" ] || die "haz commit de feature_list.json: el agente trabaja sobre el último commit"
   if [ -z "$queue" ]; then say "Todas las features pending tienen ya su spec."; return 0; fi
+  for f in $queue; do
+    if [ -f "$WORK/state/$f" ]; then
+      is_spec "$f" || die "$f: bloqueada por otro rol"
+      say "$f: recuperando el estado del autor"
+    fi
+  done
   SPEC_QUEUE="$queue" cmd_run
 }
 
@@ -1057,19 +1095,17 @@ cmd_fix() { # feature agente motivo
     if [ "$kind" = "$(sget "$f" agent)" ] || [[ " $(implementers "$f") " = *" $kind "* ]]; then
       die "$f necesita otro revisor independiente para el relevo. Añade otro agente o revísala tú"
     fi
-    launch "$f" reviewer "$kind" nueva
-    sset "$f" fixes "$fixes"
+    launch "$f" reviewer "$kind" nueva "$fixes"
     return 0
   fi
-  sset "$f" fixes "$fixes"
   if [ "$why" = relevo ]; then
     if is_spec "$f"; then
-      launch "$f" spec_author "${kind:-$(pick_agent "$(sget "$f" agent)")}" relevo
+      launch "$f" spec_author "${kind:-$(pick_agent "$(sget "$f" agent)")}" relevo "$fixes"
       return 0
     fi
     [ -n "$kind" ] || kind="$(pick_agent "$(sget "$f" agent)")"
   fi
-  launch "$f" implementer "${kind:-$(sget "$f" impl_agent)}" "$why"
+  launch "$f" implementer "${kind:-$(sget "$f" impl_agent)}" "$why" "$fixes" "${4:-}"
 }
 
 sync_status_count() { # copia
@@ -1078,6 +1114,27 @@ sync_status_count() { # copia
   sed "s|\(Features completadas\*\*:[[:space:]]*\)[0-9][0-9]*/[0-9][0-9]*|\1$counts|" "$1/STATUS.md" >"$WORK/status.new"
   cat "$WORK/status.new" >"$1/STATUS.md"
   rm -f "$WORK/status.new"
+}
+
+# El resumen compacto ya está depurado. Solo se comparte la huella.
+failure_signature() {
+  awk -v code="$1" '
+    BEGIN {print code}
+    /falló \(exit/ {print $1; detail=1; next}
+    /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; next}
+    /Registro local:/ {detail=0}
+    detail && /^    / {
+      sub(/^ +([0-9]+:)?[[:space:]]*/, "")
+      gsub(/[0-9]+([.][0-9]+)? *(ms|s)([ )]|$)/, "", $0)
+      gsub(/[[:space:]]+/, " ")
+      sub(/ $/, "")
+      if ($0=="") next
+      if (!first) first=$0
+      if (tolower($0) ~ /fail|not ok|✗|❌/ && !seen[$0]++) {print; found=1}
+      if (!assertion && tolower($0) ~ /assert|error/) assertion=$0
+    }
+    END {if (!found) print (assertion ? assertion : first)}
+  ' "$2" | git hash-object --stdin
 }
 
 # Une la rama con la base en la copia del agente, prueba ahí el resultado y,
@@ -1158,12 +1215,11 @@ cmd_integrate() {
     event "$f: ./init.sh falla unido a $base"
     # El mismo fallo otra vez, sin nada nuevo que lo explique: otra ronda de
     # agente gastaría cuota para nada. Lo mira el humano
-    signature="$(awk '/❌|falló \(exit/' "$path/.agent-team/init.log" | sed 's/([0-9]* s)//g' | cksum | awk '{ print $1 }')"
+    signature="$(failure_signature "$code" "$path/.agent-team/init.log")" || die "no se pudo identificar el fallo"
     if [ "$signature" = "$(sget "$f" fail_signature)" ]; then
-      die "$f: ./init.sh falla igual que en la ronda anterior ($(grep -m 1 -E '❌|falló \(exit' "$path/.agent-team/init.log" | cut -c1-200)). No se relanza: mira $path/.agent-team/init.log"
+      die "$f: ./init.sh falla igual que en la ronda anterior (exit $code). No se relanza: mira $path/.agent-team/init.log"
     fi
-    sset "$f" fail_signature "$signature"
-    cmd_fix "$f" "" pruebas
+    cmd_fix "$f" "" pruebas "$signature"
     return 0
   fi
   if [ "$merged" = true ] || [ "$tree" != "$(git -C "$path" rev-parse 'HEAD^{tree}')" ]; then
@@ -1226,7 +1282,9 @@ cmd_run() {
   [ ! -f "$WORK/history.tsv" ] || before="$(wc -l <"$WORK/history.tsv")"
   # Se vuelve a intentar lo que quedó esperando al humano, salvo lo que él paró
   for f in $(active_features); do
-    if [ -n "$(sget "$f" stopped)" ]; then continue; fi
+    if [ -n "${SPEC_QUEUE:-}" ] && [[ " $SPEC_QUEUE " != *" $f "* ]]; then continue; fi
+    if recover_launch "$f"; then continue; fi
+    if [ -n "$(sget "$f" stopped)" ]; then event "$f: detenida por ti"; continue; fi
     if recover_delivery "$f"; then continue; fi
     sset "$f" attention ""
     sset "$f" notified ""
@@ -1236,8 +1294,14 @@ cmd_run() {
   while :; do
     working=0 launched=0
     for f in $(active_features); do
+      if [ -n "${SPEC_QUEUE:-}" ] && [[ " $SPEC_QUEUE " != *" $f "* ]]; then continue; fi
+      [ -z "$(sget "$f" stopped)" ] || continue
       worker_state "$f"
       state="$STATE"
+      if [ -n "${SPEC_QUEUE:-}" ] && [ "$state" = trabajando ] && [ "$(sget "$f" notified)" != activo ]; then
+        event "$f: autor activo"
+        sset "$f" notified activo
+      fi
       case "$state" in
         trabajando) working=$((working + 1)) ;;
         terminado)
@@ -1256,7 +1320,7 @@ cmd_run() {
             notify "$f te necesita" "$REASON"
             sset "$f" notified "$state"
           fi ;;
-        *) [ ! -f "$WORK/state/$f" ] || [ "$state" != trabajando ] || sset "$f" notified "" ;;
+        *) [ ! -f "$WORK/state/$f" ] || [ "$state" != trabajando ] || [ -n "${SPEC_QUEUE:-}" ] || sset "$f" notified "" ;;
       esac
     done
     # Huecos libres: lo siguiente que pueda empezar
@@ -1283,14 +1347,19 @@ summary_of_run() { # líneas antiguas del historial, features que no empezaron
   }' "$WORK/history.tsv"
   if [ -n "$2" ]; then need=1; printf '%s' "$2"; fi
   for f in $(active_features); do
+    if [ -n "${SPEC_QUEUE:-}" ] && [[ " $SPEC_QUEUE " != *" $f "* ]]; then continue; fi
     worker_state "$f"
     need=1
     say "✋ $f te necesita: $REASON"
   done
   if [ -n "${SPEC_QUEUE:-}" ]; then
     for f in $SPEC_QUEUE; do
-      [ ! -f "specs/$f/requirements.md" ] ||
+      if [ ! -f "specs/$f/requirements.md" ]; then
+        need=1
+        say "$f: falta el borrador"
+      else
         say "✍ $f espera tu aprobación: specs/$f/requirements.md (resumen: progress/spec_$f.md)"
+      fi
     done
   else
     plan_lines | while IFS='|' read -r f line; do
@@ -1473,7 +1542,8 @@ case "$command_name" in
   start|review|fix|integrate)
     [ -n "${1:-}" ] || die "di qué feature: agent-team $command_name <feature>"
     require_team
-    "cmd_$command_name" "$1" "${2:-}" ;;
+    check_start_args "$1" ""
+    if [ -f "$WORK/launch-$1" ]; then ensure_session; recover_launch "$1"; else "cmd_$command_name" "$1" "${2:-}"; fi ;;
   stop) cmd_stop "${1:-}" ;;
   cleanup) ! in_worker_copy || die "esta es la copia de trabajo de un agente"; cmd_cleanup ;;
   report) cmd_report ;;

@@ -61,18 +61,20 @@ case "$1 ${2:-}" in
     echo "$path" >"$FAKE/ws/$ws"
     printf '{"result":{"workspace":{"workspace_id":"%s"},"worktree":{"path":"%s"}}}\n' "$ws" "$path" ;;
   "tab create")
+    [ ! -f "$FAKE/deny-tab" ] || exit 1
     pane="p$(next pane-count)"
     value --cwd "$@" >"$FAKE/pane/$pane.cwd"
     value --env "$@" >"$FAKE/pane/$pane.env"
     printf '{"result":{"root_pane":{"pane_id":"%s","tab_id":"t-%s"}}}\n' "$pane" "$pane" ;;
   "tab close") ;;
   "agent read") cat "$FAKE/pane/$3.screen" 2>/dev/null || true ;;
-  "agent get") [ -f "$FAKE/pane/$3" ] || exit 1; printf '{"result":{"agent":{"agent_status":"%s"}}}\n' "$(cat "$FAKE/pane/$3")" ;;
+  "agent get") [ ! -f "$FAKE/no-reply" ] || exit 1; [ -f "$FAKE/pane/$3" ] || exit 1; printf '{"result":{"agent":{"agent_status":"%s"}}}\n' "$(cat "$FAKE/pane/$3")" ;;
   "agent start")
     pane="$(value --pane "$@")"
     if [ ! -f "$FAKE/lento" ]; then touch "$FAKE/lento"; echo '{"error":{"code":"pane_busy"}}' >&2; exit 1; fi
     [ ! -f "$FAKE/pane/$pane" ] || { echo '{"error":{"code":"agent_pane_busy"}}' >&2; exit 1; }
     (cd "$(cat "$FAKE/pane/$pane.cwd")" && bash "$FAKE/agent" "$(value --kind "$@")" "$pane")
+    [ ! -f "$FAKE/no-reply" ] || exit 1
     # Como el herdr real: si el agente ya está ocupado, start agota el tiempo
     if [ "$(value --kind "$@")" = codex ]; then echo '{"error":{"code":"timeout"}}' >&2; exit 1; fi ;;
   # Escribir dentro de un agente está prohibido: el encargo va al arrancarlo
@@ -124,6 +126,7 @@ elif [ "$role" = implementer ]; then
   # Tocar el estado del leader no debe llegar a la rama principal
   echo "trampa de $f" >>STATUS.md
   printf '| R1 | src-%s.txt::R1 | abc123 feat: %s (R1) |\n' "$f" "$f" >"specs/$f/traceability.md"
+  [ ! -f "$FAKE/case" ] || echo "$pane" >>"src-$f.txt"
   save "feat: $f (R1)"
   echo "informe $(date +%s) $RANDOM" >"progress/impl_$f.md" # sin commit: se perdona
 else
@@ -190,6 +193,8 @@ sed -e 's/| \[ \] | codex |/| [x] | codex |/' -e 's/| \[ \] | claude |/| [x] | c
 team doctor
 assert_contains "$OUTPUT_FILE" 'equipo aprobado: claude codex · hasta 3 a la vez'
 assert_contains "$OUTPUT_FILE" 'codex y agy no ven las skills del proyecto'
+
+if [ "${1:-}" = revision ]; then source "$ROOT_DIR/tests/revision-cases.sh" "$2"; exit 0; fi
 
 # ── Reparto: qué puede ir a la vez ────────────────────────────
 features '[
@@ -292,7 +297,7 @@ assert_contains "$OUTPUT_FILE" 'no son tokens'
 refute_contains "$OUTPUT_FILE" 'instaló'
 # La integración usa la salida compacta: el resumen, no todo el log
 assert_contains .agent-team/metrics.tsv $'\tintegrate\t'
-assert_contains "$FAKE/encargo-a-implementer" 'HARNESS_COMPACT=1 ./init.sh'
+assert_contains "$FAKE/encargo-a-implementer" 'bash scripts/harness check --fresh'
 assert_contains "$FAKE/encargo-a-implementer" 'a'
 assert_contains "$FAKE/encargo-b-reviewer" '.claude/agents/reviewer.md'
 assert_contains "$FAKE/log" '--agent implementer --permission-mode auto'

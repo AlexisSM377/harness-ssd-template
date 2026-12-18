@@ -42,7 +42,7 @@ el R-id correspondiente (ej: describe('R1: ...'))
 
 ### 4. Ejecutar verificación independiente
 ```bash
-./init.sh
+bash scripts/harness check --fresh
 ```
 Ejecuta el comando completo sobre la versión entregada y guarda tu propia
 salida. La comprobación de arranque con `--harness-only` cubre únicamente el

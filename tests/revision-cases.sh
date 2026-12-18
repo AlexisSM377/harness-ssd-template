@@ -1,0 +1,154 @@
+# Se carga con el proyecto temporal y los dobles de agent-team-test.sh.
+features '[{"id":1,"name":"a","status":"spec_ready","files_affected":["src/a"]}]'
+state=.agent-team/state/a
+ledger=.agent-team/usage/rounds.tsv
+budget() {
+  printf '\nTEAM_TOKEN_BUDGET=%s\nROUND_TOKEN_RESERVE=50\nMAX_FIX_ROUNDS=1\n' "$1" >>init.config.sh
+  git add -A && git commit -qm presupuesto
+}
+settle() { for dir in .agent-team/usage/round.*; do printf '5\t5\t1\n' >"$dir/usage.tsv"; done; }
+counts() {
+  [ "$(wc -l <"$FAKE/turnos")" -eq "$1" ] && [ "$(wc -l <"$ledger")" -eq "$1" ] || fail "se esperaban $1 turnos y reservas"
+  grep -qx "fixes=$2" "$state" || fail "se esperaba fixes=$2"
+}
+case "$1" in
+R01)
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=full
+INSTALL_CMD=true
+BUILD_CMD=true
+TEST_CMD='printf "1..1\nok 1 - demo\n" >"$HARNESS_TEST_REPORT"'
+LINT_CMD=true
+TYPECHECK_CMD=true
+FORMAT_CMD=true
+AUDIT_CMD=true
+CONFIG
+  for key in FORMAT_CMD AUDIT_CMD; do
+    for command in 'false; echo fin' 'echo inicio; false' 'true; echo fin'; do
+      echo "$key='$command'" >>init.config.sh
+      for mode in 'bash init.sh' 'bash scripts/harness check --fresh' 'env CI=true bash init.sh'; do
+        rc=0
+        $mode >"$OUTPUT_FILE" 2>&1 || rc=$?
+        case "$command" in
+          true*) [ "$rc" = 0 ] || fail "$key $mode válido" ;;
+          *) [ "$rc" = 1 ] || fail "$key $mode ocultó $command"
+             case "$key" in
+               FORMAT_CMD) assert_contains "$OUTPUT_FILE" 'bash scripts/format' ;;
+               AUDIT_CMD) assert_contains "$OUTPUT_FILE" 'security-vuln-patch' ;;
+             esac ;;
+        esac
+      done
+    done
+  done ;;
+R02)
+  budget 100
+  echo rechaza >"$FAKE/plan/a-reviewer"
+  if team run; then fail 'faltaba saldo'; fi
+  assert_contains "$OUTPUT_FILE" 'Presupuesto de tokens'
+  counts 2 0
+  settle
+  touch "$FAKE/deny-tab"
+  if team fix a; then fail 'pestaña denegada'; fi
+  [ "$(wc -l <"$ledger")" -eq 3 ] && grep -qx fixes=0 "$state" || fail 'reserva interrumpida'
+  rm "$FAKE/deny-tab"
+  touch "$FAKE/no-reply"
+  if team fix a; then fail 'arranque incierto'; fi
+  counts 3 0
+  if team fix a; then fail 'se repitió el lanzamiento incierto'; fi
+  counts 3 0
+  rm "$FAKE/no-reply"
+  if team run; then fail 'faltaba saldo para revisar'; fi
+  counts 3 1 ;;
+R03)
+  budget 50
+  echo trabaja >"$FAKE/plan/a-implementer"
+  team start a claude
+  team stop a
+  if team start a; then fail 'faltaba saldo'; fi
+  assert_contains "$state" stopped=1
+  counts 1 0
+  zero_usage() { for dir in .agent-team/usage/round.*; do printf '0\t0\t0\n' >"$dir/usage.tsv"; done; }
+  zero_usage
+  team start a claude || fail 'no reanudó'
+  counts 2 0
+  zero_usage
+  echo trabaja >"$FAKE/plan/a-reviewer"
+  team review a codex || fail 'primer revisor'
+  team stop a
+  if team start a codex; then fail 'faltaba saldo para revisar'; fi
+  assert_contains "$state" stopped=1
+  counts 3 0
+  zero_usage
+  if AGENT_TEAM_MIN_FREE_RAM_MIB=999999999 team start a codex; then fail 'faltaba RAM'; fi
+  assert_contains "$state" stopped=1
+  team start a codex || fail 'no reanudó el revisor'
+  counts 4 0
+  assert_contains "$state" role=reviewer ;;
+R04)
+  features '[{"id":1,"name":"s1","status":"pending"}]'
+  git add -A && git commit -qm spec
+  echo trabaja >"$FAKE/plan/s1-spec_author"
+  AGENT_TEAM_POLL=1 bash scripts/agent-team specs --all >"$OUTPUT_FILE" 2>&1 &
+  pid=$!
+  for _ in {1..150}; do grep -q 'empieza como' "$OUTPUT_FILE" && break; sleep 0.1; done
+  assert_contains "$OUTPUT_FILE" 'empieza como'
+  kill -KILL "$pid"
+  wait "$pid" 2>/dev/null || true
+  sleep 2
+  rm "$FAKE/running" "$FAKE/pane/p1"
+  features '[{"id":1,"name":"s1","status":"pending"},{"id":2,"name":"s2","status":"pending"}]'
+  git add -A && git commit -qm otra
+  echo pregunta >"$FAKE/plan/s2-spec_author"
+  if team specs --all; then fail 'autor bloqueado'; fi
+  assert_contains "$OUTPUT_FILE" 'espera tu respuesta'
+  team stop s2
+  if team specs --all; then fail 'autor detenido'; fi
+  assert_contains "$OUTPUT_FILE" 'detenida por ti'
+  [ "$(grep -c '^s2 ' "$FAKE/turnos")" = 1 ] || fail 'duplicó s2'
+  team start s2 || fail 'reanudar autor'
+  team specs --all || fail 'no recuperó s1'
+  [ -f specs/s1/requirements.md ] || fail 'falso éxito sin borrador' ;;
+R05)
+  printf '1..1\nok 1 - demo\n# tests 2\n# pass 1\n# fail 0\n' >"$TMP_DIR/report"
+  if bash scripts/validate-test-report tap "$TMP_DIR/report"; then fail 'TAP incoherente'; fi
+  if command -v node >/dev/null; then
+    cat >"$TMP_DIR/report" <<'JSON'
+{"success":true,"wasInterrupted":false,"numFailedTests":0,"numFailedTestSuites":0,"numTotalTests":2,"numTotalTestSuites":2,"numPassedTests":1,"numPendingTests":0,"numTodoTests":0,"testResults":[{"status":"passed","assertionResults":[{"status":"passed","title":"demo"}]}]}
+JSON
+    if bash scripts/validate-test-report jest "$TMP_DIR/report"; then fail 'Jest incoherente'; fi
+  fi ;;
+R06)
+  touch comun.txt
+  echo "TEST_CMD='echo FAIL test \$(cat \"\$FAKE/case\"); exit 1'" >>init.config.sh
+  git add -A && git commit -qm fallo
+  team start a claude
+  for name in A B B; do
+    echo "$name" >"$FAKE/case"
+    team review a || { cat "$FAKE/turnos" "$state"; tail -20 "$TMP_COPIES/a/.agent-team/init.log"; fail revisión; }
+    if [ "$(wc -l <"$FAKE/turnos")" -eq 6 ]; then
+      if team integrate a; then fail 'repitió B'; fi
+      assert_contains "$OUTPUT_FILE" 'falla igual'
+    else
+      team integrate a || fail "no distinguió $name"
+    fi
+  done ;;
+R07)
+  budget 50
+  ROOT="$APP" WORK="$APP/.agent-team"
+  source scripts/team-budget
+  echo TEAM_BUDGET_PERIOD=day >>init.config.sh
+  team_budget reserve a reviewer codex >/dev/null
+  sed 's/[0-9]*-[0-9]*-[0-9]*/BAD_DATE/' "$ledger" >"$TMP_DIR/bad"
+  cp "$TMP_DIR/bad" "$ledger"
+  for period in day month; do
+    echo "TEAM_BUDGET_PERIOD=$period" >>init.config.sh
+    for date in BAD_DATE 2026-02-29 1900-02-29 2024-04-31 2024-13-01 2000-02-29 2001-12-31 2002-01-01; do
+      sed "s/BAD_DATE/$date/" "$TMP_DIR/bad" >"$ledger"
+      case "$date" in
+        200*) team_budget check a || fail "histórico válido $date" ;;
+        *) if team_budget check a 2>"$OUTPUT_FILE"; then fail "fecha dañada aceptada $date"; fi
+           assert_contains "$OUTPUT_FILE" 'fila 1' ;;
+      esac
+    done
+  done ;;
+esac

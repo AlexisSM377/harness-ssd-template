@@ -84,7 +84,7 @@ para investigar la causa. El rojo esperado de un test nuevo es parte del TDD.
 Para un defecto localizado o un cambio pequeño, sigue
 `.claude/skills/harness-cambio-minimo/SKILL.md`. Toca solo lo imprescindible,
 sin lanzar agentes extra ni `/simplify` para pulirlo. Al entregar, usa
-`HARNESS_COMPACT=1 ./init.sh` y da la ruta de los archivos que cambiaste en vez
+`bash scripts/harness check --fresh` y da la ruta de los archivos que cambiaste en vez
 de copiarlos en el informe.
 
 ---
@@ -94,7 +94,7 @@ de copiarlos en el informe.
 Compruébalo de verdad: cada rechazo del reviewer cuesta otra vuelta completa de
 corrección y revisión, y la mayoría son de esta lista.
 
-- [ ] En la entrega integrada, ejecuté `./init.sh` una vez y confirmé en su salida
+- [ ] En la entrega integrada, ejecuté `bash scripts/harness check --fresh` una vez y confirmé en su salida
       que pasaron el build y la suite configurados (ver `docs/verification.md`).
       Si colaboran varios implementers, este paso corresponde al encargado de integrar.
 - [ ] Cada requisito de la spec tiene al menos un test que lo nombra

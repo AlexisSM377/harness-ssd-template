@@ -2,6 +2,7 @@
 # Contabilidad local de rondas. El adaptador de confianza publica el consumo
 # al cerrar una ronda. Mientras se desconoce se retiene toda la reserva.
 team_budget() (
+  local request="${5:-}" replay
   local action="$1" feature="${2:-}" role="${3:-}" agent="${4:-}" dir="$WORK/usage" today id item
   set +u
   source "$ROOT/init.config.sh" >/dev/null || { echo "Configuración de presupuesto ilegible" >&2; exit 1; }
@@ -24,14 +25,27 @@ team_budget() (
   [ ! -L "$dir" ] && [ ! -L "$dir/rounds.tsv" ] || exit 1
   mkdir -p "$dir" || exit 1
   if [ ! -e "$dir/rounds.tsv" ]; then : >"$dir/rounds.tsv" || exit 1; fi
-  today="$(date -u +%Y-%m-%d)"
-  awk -F '\t' -v dir="$dir" -v action="$action" -v feature="$feature" -v today="$today" \
-    -v period="$period" -v tokens="$tokens" -v cost="$cost" -v rt="$rt" -v rc="$rc" '
+  today="$(date -u +%Y-%m-%d)" || exit 1
+  [ -z "$request" ] || [[ "$request" =~ ^round\.[a-zA-Z0-9]+$ ]] || exit 1
+  replay="$(awk -F '\t' -v dir="$dir" -v action="$action" -v feature="$feature" -v today="$today" \
+    -v request="$request" -v role="$role" -v agent="$agent" -v period="$period" -v tokens="$tokens" -v cost="$cost" -v rt="$rt" -v rc="$rc" '
     function valid(x) {return x ~ /^(0|[1-9][0-9]*)$/ && length(x)<=12}
+    function calendar(x, y,m,d,last) {
+      if (x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 0
+      y=substr(x,1,4)+0; m=substr(x,6,2)+0; d=substr(x,9,2)+0
+      last=(m==2 ? 28+(y%4==0 && (y%100!=0 || y%400==0)) : (m==4 || m==6 || m==9 || m==11 ? 30 : 31))
+      return y>0 && m>=1 && m<=12 && d>=1 && d<=last
+    }
     function error(msg) { print msg > "/dev/stderr"; failed=1; exit 1 }
     {
       if (NF!=7 || $1 !~ /^round\.[a-zA-Z0-9]+$/ || seen[$1]++ || !valid($6) || !valid($7))
         error("Registro de rondas inválido")
+      if (!calendar($2)) error("Fecha UTC inválida en rounds.tsv, concilia la fila " NR)
+      if ($1==request) {
+        if ($3!=feature || $4!=role || $5!=agent || $2!=today || $6!=rt || $7!=rc)
+          error("Conciliar la reserva pendiente " request " antes de continuar")
+        replay=1
+      }
       key=$3
       if (action!="report" && ((period=="feature" && key!=feature) ||
         (period=="day" && $2!=today) || (period=="month" && substr($2,1,7)!=substr(today,1,7)))) next
@@ -49,6 +63,7 @@ team_budget() (
     }
     END {
       if (failed) exit 1
+      if (replay) { print "existing"; exit 0 }
       if (action=="report") {
         for (k in rounds) printf "%s: %d rondas, %.0f tokens y %.0f micro-USD registrados, %d pendientes\n", k, rounds[k], used[k], billed[k], missing[k]
         printf "Medido (%d rondas): %.0f tokens de entrada, %.0f de salida, %.0f micro-USD. Pendientes: %d (reserva %.0f tokens y %.0f micro-USD)\n",actual,input,output,paid,pending,reserved,held
@@ -56,9 +71,20 @@ team_budget() (
         if (tokens && input+output+reserved+rt>tokens) error("Presupuesto de tokens insuficiente para otra ronda")
         if (cost && paid+held+rc>cost) error("Presupuesto de coste insuficiente para otra ronda")
       }
-    }' "$dir/rounds.tsv" || exit 1
+    }' "$dir/rounds.tsv")" || exit 1
+  if [ "$action" = report ]; then printf '%s\n' "$replay"; return; fi
   if [ "$action" = reserve ]; then
-    id="$(mktemp -d "$dir/round.XXXXXXXX")" || exit 1
+    if [ -n "$request" ]; then
+      id="$dir/$request"
+      [ ! -L "$id" ] && [ ! -e "$id/usage.tsv" ] || exit 1
+      mkdir -p "$id" || exit 1
+      if [ "$replay" = existing ]; then
+        printf '%s/usage.tsv\n' "$id"
+        return
+      fi
+    else
+      id="$(mktemp -d "$dir/round.XXXXXXXX")" || exit 1
+    fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${id##*/}" "$today" "$feature" "$role" "$agent" "$rt" "$rc" >>"$dir/rounds.tsv" || exit 1
     printf '%s/usage.tsv\n' "$id"
   fi
