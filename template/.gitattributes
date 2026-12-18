@@ -38,3 +38,4 @@
 /.graphifyignore       text eol=lf
 /.editorconfig         text eol=lf
 /.oxfmtrc.json         text eol=lf
+/lib/harness/*.py       text eol=lf

@@ -81,3 +81,66 @@ cmd_inventory() {
     printf '%s %s %s KiB · %s h · %s · uid:dispositivo:inode=%s · %q\n' "$run" "$f" "$size" "$age" "$reason" "$identity" "$path"
   done
 }
+
+# Las nuevas admisiones consideran también los volúmenes de las demás
+# copias y las cachés declaradas, aunque estén en otro dispositivo.
+team_capacity() {
+  local f path caches
+  disk_room "$ROOT" || return 1
+  caches="$(config_value TEAM_CACHE_DIRS strict)" ||
+    { DISK_REASON="no se pudo leer TEAM_CACHE_DIRS"; return 1; }
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if [ ! -d "$path" ]; then DISK_REASON="caché no disponible: $path"; return 1; fi
+    disk_room "$path" || { DISK_REASON="$path: $DISK_REASON"; return 1; }
+  done <<<"$caches"
+  for f in $(active_features); do
+    path="$(sget "$f" path)"
+    if [ -d "$path" ]; then disk_room "$path" || { DISK_REASON="$f: $DISK_REASON"; return 1; }; fi
+    path="$(run_output "$f")" || { DISK_REASON="$f: salidas sin verificar"; return 1; }
+    if [ -n "$path" ]; then disk_room "$path" || { DISK_REASON="$f: $DISK_REASON"; return 1; }; fi
+  done
+}
+
+resource_path() {
+  local free
+  free="$(free_disk_mib "$2")" || free=""
+  printf '%s · libre %s MiB · %s\n' "$1" "${free:-?}" "$2"
+}
+
+cmd_resources() {
+  local interval=0 f path unit group dir caches ram
+  if [ "$#" -gt 0 ]; then
+    [ "$#" = 2 ] && [ "$1" = --watch ] && [[ "$2" =~ ^[1-9][0-9]{0,3}$ ]] ||
+      die "uso: resources [--watch segundos]"
+    interval="$2"
+  fi
+  unit="harness-$(printf '%s' "$ROOT" | git hash-object --stdin).scope"
+  while :; do
+    ram="$(free_ram_mib)" || ram=""
+    printf '%s · RAM disponible %s MiB · %s CPU\n' "$(date -u +%FT%TZ)" "${ram:-?}" "$(cpu_count)"
+    if [ -r /proc/loadavg ]; then awk '{print "Carga del sistema (1 min): " $1}' /proc/loadavg; fi
+    if has systemctl && group="$(systemctl --user show "$unit" -p ControlGroup --value 2>/dev/null)" &&
+       [ "${group##*/}" = "$unit" ]; then
+      dir="/sys/fs/cgroup$group"
+      if [ -r "$dir/cpu.stat" ] && [ -r "$dir/memory.current" ]; then
+        printf 'Equipo · CPU acumulada %s µs · memoria %s bytes · tareas %s\n' \
+          "$(awk '$1=="usage_usec"{print $2}' "$dir/cpu.stat")" "$(cat "$dir/memory.current")" "$(cat "$dir/pids.current")"
+      fi
+    fi
+    resource_path proyecto "$ROOT"
+    caches="$(config_value TEAM_CACHE_DIRS)"
+    while IFS= read -r path; do
+      if [ -n "$path" ]; then resource_path caché "$path"; fi
+    done <<<"$caches"
+    for f in $(active_features); do
+      resource_path "$f copia" "$(sget "$f" path)"
+      if path="$(run_output "$f")" && [ -n "$path" ]; then resource_path "$f salidas" "$path"; fi
+    done
+    cmd_inventory
+    if team_capacity; then say "Recursos suficientes para otra admisión"
+    else say "Admisiones en pausa: $DISK_REASON"; fi
+    [ "$interval" -gt 0 ] || break
+    sleep "$interval"
+  done
+}

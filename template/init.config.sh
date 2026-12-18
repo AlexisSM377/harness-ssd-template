@@ -54,7 +54,7 @@ INSTALL_CMD=""
 BUILD_CMD=""
 # Si test es obligatorio, el adaptador TEST_CMD debe propagar los fallos
 # y escribir un informe nuevo en "$HARNESS_TEST_REPORT". Formatos tap
-# (predeterminado) y jest. Ejemplos en docs/verification.md.
+# (predeterminado), jest, junit, trx o go-json. Ejemplos en docs/verification.md.
 # TEST_REPORT_FORMAT="tap"
 TEST_CMD=""
 LINT_CMD=""
@@ -144,3 +144,11 @@ AUDIT_CMD=""
 # ROUND_TOKEN_RESERVE=10000
 # TEAM_COST_BUDGET_MICRO_USD=5000000
 # ROUND_COST_RESERVE_MICRO_USD=500000
+
+# Una carpeta de caché existente por línea. El equipo verifica el espacio
+# libre de cada una antes de lanzar trabajo. No las limpia.
+# TEAM_CACHE_DIRS="$HOME/.cache"
+
+# Opcional. Al ejecutar team cleanup, retirar solo salidas registradas de
+# ejecuciones cerradas desde hace estas horas. Cero desactiva esta opción.
+# ARTIFACT_RETENTION_HOURS=0

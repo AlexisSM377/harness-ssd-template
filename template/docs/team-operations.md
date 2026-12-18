@@ -86,10 +86,77 @@ Un adaptador puede dirigir allí resultados propios si la variable tiene
 valor y el cliente tiene permiso para escribir. Las copias antiguas y los
 comandos fuera del equipo pueden carecer de esta variable.
 
-La vista indica si se cerró la copia y cuánto ocupan sus salidas. El equipo
-conserva esas salidas incluso tras `cleanup`. Revisa su contenido y los
-procesos que puedan estar usándolas antes de intervenir. Los directorios
+La vista indica si se cerró la copia y cuánto ocupan sus salidas. Los archivos
 ignorados dentro de la copia siguen protegidos, cualquiera que sea su nombre.
+
+### Supervisar recursos
+
+Desde la copia principal, abre otra terminal y ejecuta
+`bash scripts/harness team resources --watch 10`. Sin `--watch 10` se toma
+una sola muestra. Ctrl+C cierra la vista. El comando lee la configuración
+del proyecto, así que úsalo en proyectos de confianza.
+
+La vista muestra memoria disponible, núcleos, tamaños de las copias y salidas,
+y espacio libre por ruta. En Linux añade la carga del sistema. Si está activo
+el grupo de systemd del equipo, también muestra su tiempo de CPU acumulado,
+memoria actual y número de tareas. El muestreo con `du` puede ser costoso en
+árboles grandes. Ajusta el intervalo en segundos.
+
+En `init.config.sh`, define `TEAM_CACHE_DIRS` con una ruta existente por línea.
+Por ejemplo, en una máquina que ya tiene ambas cachés:
+
+```bash
+TEAM_CACHE_DIRS="$HOME/.cache
+/volumen/compilador"
+```
+
+El coordinador comprueba el espacio de las cachés, las copias activas, la
+raíz y las salidas antes de admitir trabajo, incluso con la vista cerrada.
+Una caché declarada que falte bloquea la admisión. Los procesos en curso
+siguen trabajando aunque baje la reserva. La vigilancia no impone un límite
+duro al volumen ni inicia borrados de emergencia.
+
+### Salidas desechables
+
+Por defecto el equipo conserva los resultados. Para marcar una salida propia
+como desechable, el adaptador puede enviarla directamente por entrada estándar.
+Este ejemplo registra una lista de archivos versionados en una copia de trabajo.
+
+```bash
+if [ -n "${HARNESS_RUN_DIR:-}" ]; then
+  set -o pipefail
+  git ls-files | python3 -I lib/harness/artifacts.py --store lista
+fi
+```
+
+Cada ejecución de `--store` crea un fichero exclusivo con sufijo aleatorio
+y registra su identidad, tamaño y SHA-256. Úsalo solo para ficheros
+reproducibles. Si se escriben directamente otras salidas en el directorio,
+se conserva el conjunto entero. Se pueden comparar la vista previa y la
+retirada con los mismos umbrales.
+
+```bash
+bash scripts/harness team artifacts --older-hours 168 --min-kib 1024
+bash scripts/harness team artifacts --older-hours 168 --min-kib 1024 --apply
+```
+
+La edad se cuenta desde el cierre confirmado y el tamaño se aplica al
+conjunto de ficheros de cada ejecución. Los totales muestran bloques
+asignados. El espacio que devuelve el sistema puede variar por compresión,
+instantáneas o bloques compartidos. Mide el volumen de nuevo con `resources`.
+Quedan intactos la carpeta y sus metadatos de inventario.
+
+Para incluir esta revisión en cada `team cleanup`, configura
+`ARTIFACT_RETENTION_HOURS=168`. Con cero o sin definir está desactivada.
+`cleanup --dry-run` sigue mostrando el inventario general. Usa `artifacts`
+sin `--apply` para examinar la elegibilidad de los ficheros.
+
+Se requiere Python 3 para registrar y consultar las salidas desechables.
+La retirada requiere Linux, `lsof` y un volumen compatible con bloqueos
+exclusivos de archivo mediante `F_SETLEASE`. Si no se puede verificar la
+actividad, la identidad, los enlaces o el contenido, se conservan los
+archivos. No se adoptan directorios por su nombre ni se limpian cachés.
+No modifiques manualmente las salidas durante la operación.
 
 ## Pruebas por impacto solo durante el desarrollo
 

@@ -23,6 +23,9 @@
 #   agent-team start <feature> [agente]    agent-team review <feature> [agente]
 #   agent-team fix <feature> [agente]      agent-team integrate <feature>
 #   agent-team stop [feature]       Cierra su agente; la rama y la copia se quedan.
+#   agent-team resources [--watch segundos]   CPU, RAM, copias, cachés y espacio libre.
+#   agent-team artifacts [--older-hours N] [--min-kib N] [--apply]
+#                                   Previsualiza o retira salidas registradas.
 #   agent-team inventory            Vista previa de copias y salidas, sin borrar.
 #   agent-team cleanup --dry-run    Equivale a inventory.
 #   agent-team cleanup              Reintenta borrar las copias ya integradas que
@@ -418,7 +421,6 @@ launch() { # feature rol agente motivo
   local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
   [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
   output="$(run_output "$f")" || die "no se pudo verificar el directorio de salidas de $f"
-  [ -z "$output" ] || require_capacity "$output"
   request="$(sget "$f" reservation)"
   if [ -z "$request" ]; then
     usage="$(team_budget check "$f" 2>&1)" || die "$usage"
@@ -607,7 +609,7 @@ plan_lines() {
     if is_spec "$f"; then specs=$((specs + 1)); else active="$active$f|"; fi
   done
   DISK_REASON=""
-  disk_room || true
+  team_capacity || true
   query "$ROOT" plan | awk -F '|' -v max="$(max_parallel)" -v specs="$specs" -v active="$active" -v disk="$DISK_REASON" -v cpus="$(cpu_count)" '
     # "./src/a/" y "src/a/**" son "src/a"; con comodines cuenta la carpeta
     function clean(p) {
@@ -771,7 +773,7 @@ disk_room() {
 }
 
 require_capacity() {
-  disk_room "$ROOT" || die "$DISK_REASON"
+  team_capacity || die "$DISK_REASON"
   if [ -n "${1:-}" ]; then disk_room "$1" || die "$DISK_REASON"; fi
 }
 
@@ -1170,7 +1172,6 @@ cmd_integrate() {
   require_capacity "$(sget "$f" path)"
   local output
   output="$(run_output "$f")" || die "salidas sin verificar"
-  [ -z "$output" ] || require_capacity "$output"
   if is_spec "$f"; then integrate_spec "$f"; return 0; fi
   worker_state "$f"
   [ "$STATE" = aprobado ] || die "$f no está aprobada por el reviewer (está: $STATE${REASON:+, $REASON})"
@@ -1556,6 +1557,14 @@ case "$command_name" in
       team_scope "$command_name" "$@"
       team_lock
     fi ;;
+  artifacts)
+    ! in_worker_copy || die "usa la copia principal"
+    for arg in "$@"; do
+      case "$arg" in
+        --apply) team_lock; break ;;
+        --store*) die "el adaptador registra sus propias salidas" ;;
+      esac
+    done ;;
   cleanup)
     if [ "$#" = 0 ]; then team_lock
     elif [ "$#" = 1 ] && [ "$1" = --dry-run ]; then command_name=inventory
@@ -1574,8 +1583,17 @@ case "$command_name" in
     check_start_args "$1" ""
     if [ -f "$WORK/launch-$1" ]; then ensure_session; recover_launch "$1"; else "cmd_$command_name" "$1" "${2:-}"; fi ;;
   stop) cmd_stop "${1:-}" ;;
-  cleanup) ! in_worker_copy || die "esta es la copia de trabajo de un agente"; cmd_cleanup ;;
+  cleanup)
+    ! in_worker_copy || die "esta es la copia de trabajo de un agente"
+    retention="$(config_value ARTIFACT_RETENTION_HOURS strict)" || die "revisa ARTIFACT_RETENTION_HOURS"
+    if [ -n "$retention" ] && [ "$retention" != 0 ]; then
+      [[ "$retention" =~ ^[1-9][0-9]{0,5}$ ]] || die "ARTIFACT_RETENTION_HOURS inválido"
+      python3 -I lib/harness/artifacts.py --older-hours "$retention" --apply
+    fi
+    cmd_cleanup ;;
+  artifacts) python3 -I lib/harness/artifacts.py "$@" ;;
   inventory) cmd_inventory ;;
+  resources) cmd_resources "$@" ;;
   report) cmd_report ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;

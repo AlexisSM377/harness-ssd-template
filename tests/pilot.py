@@ -130,7 +130,11 @@ TEST_CMD='set -o pipefail; node --test --test-reporter=tap pilot.test.cjs | tee 
     env = dict(os.environ, HARNESS_UPGRADE_VERIFY=verify)
     result = run(*upgrade, env=env)
     again = run(*upgrade)
-    if (config.read_bytes() != before or '0 en conflicto' not in result or
+    # El instalador puede añadir opciones comentadas sin cambiar la política.
+    after = config.read_bytes()
+    appended = after[len(before):].splitlines()
+    if (not after.startswith(before) or
+            any(line.strip() and not line.lstrip().startswith(b'#') for line in appended) or '0 en conflicto' not in result or
             'Resumen: 0 nuevos, 0 actualizados, 0 fusionados, 0 en conflicto' not in again):
         raise RuntimeError('Revisar la configuración o la actualización repetida')
     print(json.dumps(dict(base=BASE, candidate=head, migration='ok',
