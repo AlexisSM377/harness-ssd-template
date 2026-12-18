@@ -42,7 +42,10 @@ def concurrent_checks(source, tmp):
         for suite in SUITES:
             work = tmp / suite
             work.mkdir()
-            env = dict(os.environ, TMPDIR=str(work), HARNESS_JSON_RUNTIME='python3')
+            # Los casos que empiezan sin Git deben estar aislados también
+            # cuando TMPDIR se encuentra dentro de otro repositorio.
+            env = dict(os.environ, TMPDIR=str(work), GIT_CEILING_DIRECTORIES=str(tmp),
+                       HARNESS_JSON_RUNTIME='python3')
             with (work / 'run.log').open('w') as log:
                 jobs[suite] = subprocess.Popen(
                     ['bash', f'tests/{suite}-test.sh'], cwd=source,
