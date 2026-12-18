@@ -3,7 +3,7 @@
 **Última actualización**: 2026-12-18
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 23 suites en `bash tests/run.sh`
+**Pruebas**: 24 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
@@ -14,8 +14,11 @@ El equipo usa de inicio Claude Code y Codex con una declaración temporal
 de cuota incluida. Comprueba la [guía de proveedores](template/docs/providers.md)
 antes de actualizar. La selección tiene en cuenta la carga y los resultados
 por rol. Los importes estimados quedan separados de los recibos confirmados.
-Las pruebas de esta política usan clientes simulados. Las [consultas autenticadas
-anteriores](plans/037-proveedores-y-cache.md) se hicieron antes de este cambio.
+El [piloto de suscripciones](plans/038-piloto-suscripciones.md) documenta
+el ciclo autenticado en un ejemplo, la lectura de cuotas, la prueba local
+con OmniRoute y los máximos observados en dos cargas simultáneas. Los
+[ensayos anteriores](plans/037-proveedores-y-cache.md) incluyen la caché
+de compilación de Rust y CMake.
 
 ## Recursos y adaptadores en la rama de revisión
 
@@ -197,10 +200,11 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 
 ## Pendiente
 
-- Probar la 2.0 en un proyecto real: `--upgrade`, `bash scripts/harness hooks`
-  y un ciclo completo con `agent-team`.
+- Validar el ciclo interactivo de Herdr con clientes reales en un
+  proyecto autorizado. El ciclo autenticado del piloto usó las interfaces
+  de línea de comandos y un ejemplo desechable.
 
-- Verificar una entrega con recibos reales de consumo y cobertura por rol.
+- Conciliar importes con justificantes reales de cargo o cobertura por rol.
   El [presupuesto por ronda](template/docs/team-operations.md) conserva la
   reserva mientras falte el recibo. Una ronda en curso puede superar su reserva.
 
