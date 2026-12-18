@@ -2,7 +2,7 @@
 # Solo la copia principal decide el modelo y admite nuevos turnos.
 model_choice() {
   local profile critical
-  profile="$(config_value HARNESS_PROFILE strict)" || return 1
+  profile="$(team_profile "$1")" || return 1
   critical="$(config_value CRITICAL_PATHS strict)" || return 1
   python3 -I lib/harness/routing.py "$1" "$2" "$3" "${4:-nueva}" "$profile" "$critical"
 }
@@ -39,7 +39,7 @@ subscription_choice() {
     first="$(pick_agent "$exclude")" || return 1
     pool="$first $(team_agents | grep -vxF -- "$first" || true)"
   fi
-  profile="$(config_value HARNESS_PROFILE strict)" || return 1
+  profile="$(team_profile "$1")" || return 1
   critical="$(config_value CRITICAL_PATHS strict)" || return 1
   python3 -I lib/harness/routing.py --choose "$f" "$role" "$why" "$profile" "$critical" "$routing" "$pinned" "$exclude" "$pool"
 }

@@ -121,14 +121,15 @@ admission_limit() {
   cpus="$(cpu_count)"
   if [ -r /proc/loadavg ]; then read -r load _ </proc/loadavg || load=0
   elif has sysctl; then load="$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')" || load=0; fi
-  # Con presión se vuelve a una plaza para que la tarea en curso pueda terminar.
+  # La carga puede reducir el límite, nunca crear una plaza sin memoria.
   LC_ALL=C awk -v n="$limit" -v free="$ram_free" -v floor_mib="$ram_min" -v per="$per_agent" \
     -v pressure="$load" -v cores="$cpus" -v threshold="$threshold" 'BEGIN {
-      if (per && free!="") {
+      if (per && free=="") n=0
+      else if (per) {
         cap=int((free-floor_mib)/per)
         if (cap<n) n=cap
       }
-      if (threshold && cores && pressure*100>=threshold*cores) n=1
-      print n<1 ? 1 : n
+      if (n>1 && threshold && cores && pressure*100>=threshold*cores) n=1
+      print n<0 ? 0 : n
     }'
 }

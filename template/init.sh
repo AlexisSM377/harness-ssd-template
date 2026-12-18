@@ -45,17 +45,7 @@ SKIPPED_CHECKS=""
 # Perfil (HARNESS_PROFILE en init.config.sh): lite, standard o full. Cada uno
 # exige un mínimo de controles, que se suma a REQUIRED_CHECKS. Entre el del
 # proyecto y el del entorno gana el más exigente. Vacío = como siempre.
-profile_rank() { case "$1" in lite) echo 1 ;; standard) echo 2 ;; full) echo 3 ;; *) echo 0 ;; esac; }
-for value in "${HARNESS_PROFILE:-}" "$PROFILE_FROM_ENV"; do
-  case "$value" in
-    ""|lite|standard|full) ;;
-    *) fail "HARNESS_PROFILE='${value}' no existe (usa lite, standard o full)" ;;
-  esac
-done
-EFFECTIVE_PROFILE="${HARNESS_PROFILE:-}"
-if [ "$(profile_rank "$PROFILE_FROM_ENV")" -gt "$(profile_rank "$EFFECTIVE_PROFILE")" ]; then
-  EFFECTIVE_PROFILE="$PROFILE_FROM_ENV"
-fi
+EFFECTIVE_PROFILE="$(strictest_profile "${HARNESS_PROFILE:-}" "$PROFILE_FROM_ENV")" || exit 1
 case "$EFFECTIVE_PROFILE" in
   lite) PROFILE_CHECKS="test" ;;
   standard) PROFILE_CHECKS="build test" ;;

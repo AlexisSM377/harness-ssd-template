@@ -95,7 +95,6 @@ team_budget() (
     }
     END {
       if (failed) exit 1
-      if (replay) { print "existing"; exit 0 }
       if (action=="report") {
         for (k in rounds) printf "%s: %d rondas, %.0f tokens y %.0f micro-USD registrados, %d pendientes\n", k, rounds[k], used[k], billed[k], missing[k]
         for (i=1;i<=groups;i++) {
@@ -108,8 +107,10 @@ team_budget() (
         if (observedPending) printf "Sin importe conciliado: %.0f tokens observados en %d rondas.\n",observedTotal,observedPending
         printf "Medido (%d rondas): %.0f tokens de entrada, %.0f de salida, %.0f micro-USD. Pendientes: %d (reserva %.0f tokens y %.0f micro-USD)\n",actual,input,output,paid,pending,reserved,held
       } else {
-        if (tokens && input+output+reserved+rt>tokens) error("Presupuesto de tokens insuficiente para otra ronda")
-        if (cost && paid+held+rc>cost) error("Presupuesto de coste insuficiente para otra ronda")
+        # La reserva pendiente ya está incluida en reserved y held.
+        if (tokens && input+output+reserved+(replay ? 0 : rt)>tokens) error("Presupuesto de tokens insuficiente para otra ronda")
+        if (cost && paid+held+(replay ? 0 : rc)>cost) error("Presupuesto de coste insuficiente para otra ronda")
+        if (replay) print "existing"
       }
     }' "$dir/rounds.tsv")" || exit 1
   if [ "$action" = report ]; then

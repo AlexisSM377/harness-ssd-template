@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
 # Funciones compartidas por init.sh y agent-team. Aplicar en el subproceso.
+strictest_profile() {
+  local value result=""
+  for value in "$@"; do
+    case "$value" in
+      full) result=full ;;
+      standard) [ "$result" = full ] || result=standard ;;
+      lite) [ -n "$result" ] || result=lite ;;
+      "") ;;
+      *) echo "HARNESS_PROFILE='$value' no existe (usa lite, standard o full)" >&2; return 1 ;;
+    esac
+  done
+  printf '%s\n' "$result"
+}
+
 configure_sccache() {
   case "${HARNESS_SCCACHE:-0}" in
     0) return 0 ;;

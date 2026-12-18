@@ -47,8 +47,10 @@ case "$1 ${2:-}" in
   "server ") touch "$FAKE/running" ;;
   "session stop") rm -f "$FAKE/running" ;;
   "session delete") [ ! -f "$FAKE/running" ] && touch "$FAKE/borrada" ;;
-  "workspace list") [ -f "$FAKE/running" ] ;;
-  "workspace get") [ -f "$FAKE/ws/$3" ] ;;
+  "workspace list")
+    if [ -e "$FAKE/corte" ]; then rm "$FAKE/corte"; exit 1; fi
+    [ ! -e "$FAKE/sin-lista" ] && [ -f "$FAKE/running" ] ;;
+  "workspace get") [ -f "$FAKE/running" ] && [ -f "$FAKE/ws/$3" ] ;;
   "workspace close") rm -f "$FAKE/ws/$3" ;;
   "integration status") echo "opencode: not installed (x)" ;;
   "notification show") printf '%s\n' "$all" >>"$FAKE/notified" ;;

@@ -97,8 +97,13 @@ cache_paths() {
 }
 
 team_capacity() {
-  local f path caches
+  local f path caches limit
   disk_room "$ROOT" || return 1
+  limit="${1:-$(admission_limit)}" || { DISK_REASON="no se pudo calcular la concurrencia"; return 1; }
+  if [ "$limit" = 0 ]; then
+    DISK_REASON="sin memoria para la reserva de un agente (TEAM_RAM_PER_AGENT_MIB y MIN_FREE_RAM_MIB)"
+    return 1
+  fi
   caches="$(cache_paths)" ||
     { DISK_REASON="revisa TEAM_CACHE_DIRS y HARNESS_SCCACHE_DIR"; return 1; }
   while IFS= read -r path; do

@@ -12,8 +12,7 @@ counts() {
   [ "$(wc -l <"$FAKE/turnos")" -eq "$1" ] && [ "$(wc -l <"$ledger")" -eq "$1" ] || fail "se esperaban $1 turnos y reservas"
   grep -qx "fixes=$2" "$state" || fail "se esperaba fixes=$2"
 }
-case "$1" in
-subscription)
+fake_subscriptions() {
   unset HARNESS_SPEND_POLICY
   export HOME="$TMP_DIR/home"
   mkdir -p "$HOME"
@@ -23,6 +22,11 @@ subscription)
 echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}'
 MOCK
   printf '#!/bin/sh\necho "Logged in using ChatGPT" >&2\n' >"$TMP_DIR/bin/codex"
+}
+case "$1" in
+F0*) source "$ROOT_DIR/tests/integration-review-cases.sh" "$1" ;;
+subscription)
+  fake_subscriptions
   git add -A && git commit -qm equipo
   team quota claude exhausted
   team quota codex included 15

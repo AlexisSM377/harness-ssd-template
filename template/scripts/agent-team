@@ -274,6 +274,28 @@ load_session() {
   SOCKET="$(sed -n 's/^socket=//p' "$WORK/herdr" 2>/dev/null || true)"
 }
 
+# Un fallo de RPC no acredita el cierre del servidor. Solo se puede sustituir
+# una sesión propia con trabajo activo si su proceso terminó y ningún espacio
+# anterior responde. Un PID reutilizado conserva la pausa.
+check_session_loss() {
+  local f ws id pid current
+  current="$(cat "$WORK/session-id" 2>/dev/null || true)"
+  for f in $(active_features); do
+    [ -z "$(sget "$f" stopped)" ] || continue
+    [ -n "$SESSION" ] && [ -n "$current" ] &&
+      read -r id pid <"$WORK/server-pid" && [ "$id" = "$current" ] &&
+      [[ "$pid" =~ ^[1-9][0-9]{0,8}$ ]] ||
+      die "$f: no se puede confirmar el cierre de Herdr. Comprueba la sesión antes de reanudar"
+    if kill -0 "$pid" 2>/dev/null; then
+      die "$f: el servidor de Herdr sigue activo. Se conserva el turno"
+    fi
+    ws="$(sget "$f" workspace)"
+    if [ -z "$ws" ] || hd workspace get "$ws" >/dev/null 2>&1; then
+      die "$f: no se puede descartar actividad en el espacio anterior. Se conserva el turno"
+    fi
+  done
+}
+
 # Dentro de herdr se usa la sesión del humano; fuera, una propia del proyecto:
 # así nunca se toca una sesión suya desde fuera.
 ensure_session() {
@@ -288,20 +310,14 @@ ensure_session() {
       printf 'session=%s\n' "$SESSION" >"$WORK/herdr"
     fi
   fi
-  if hd workspace list >/dev/null 2>&1; then
+  if hd workspace list >/dev/null 2>&1 ||
+     { [ -s "$WORK/session-id" ] && hd workspace list >/dev/null 2>&1; }; then
     if [ -n "$TEAM_INVOCATION" ] && [ "$(cat "$WORK/scope-id" 2>/dev/null || true)" != "$TEAM_INVOCATION" ]; then
       die "Herdr ya está activo fuera de este arranque. Cierra esa sesión antes de aplicar cuotas"
     fi
     return 0
   fi
-  SESSION_RESTARTED=1
-  # Los identificadores de panel se pueden reutilizar tras reiniciar Herdr.
-  local generation
-  generation="$(mktemp "$WORK/session.XXXXXXXX")" || die "sin identificador de sesión"
-  mv "$generation" "$WORK/session-id.new" || die "no se pudo registrar la sesión"
-  printf '%s\n' "${generation##*/}" >"$WORK/session-id.new"
-  mv "$WORK/session-id.new" "$WORK/session-id" || die "no se pudo registrar la sesión"
-  if [ -n "$TEAM_INVOCATION" ]; then printf '%s\n' "$TEAM_INVOCATION" >"$WORK/scope-id"; else rm -f "$WORK/scope-id"; fi
+  check_session_loss
   if [ -z "$SESSION" ]; then
     rm -f "$WORK/herdr"
     die "la sesión de herdr donde trabajaba el equipo ya no responde. Repite la orden para usar otra"
@@ -311,14 +327,27 @@ ensure_session() {
   limit="$(config_value LOG_MAX_KIB)"
   limit="${limit:-4096}"
   [[ "$limit" =~ ^[1-9][0-9]{0,5}$ ]] || die "LOG_MAX_KIB inválido"
+  local generation
+  generation="$(mktemp "$WORK/session.XXXXXXXX")" || die "sin identificador de sesión"
   (exec 9>&-
    unset HERDR_SOCKET_PATH HERDR_ENV
-   nohup "$HERDR" --session "$SESSION" server 2>&1 </dev/null |
-     { head -c "$((limit * 1024))" >"$WORK/herdr.log"; cat >/dev/null; } &)
+   nohup "$HERDR" --session "$SESSION" server </dev/null > >(
+     head -c "$((limit * 1024))" >"$WORK/herdr.log"; cat >/dev/null
+   ) 2>&1 &
+   printf '%s %s\n' "${generation##*/}" "$!" >"$generation") || die "no se pudo registrar el servidor"
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    if hd workspace list >/dev/null 2>&1; then return 0; fi
+    if hd workspace list >/dev/null 2>&1; then
+      # Publicar la identidad solo después de obtener una respuesta.
+      mv "$generation" "$WORK/server-pid" &&
+        printf '%s\n' "${generation##*/}" >"$WORK/session-id.new" &&
+        mv "$WORK/session-id.new" "$WORK/session-id" || die "no se pudo registrar la sesión"
+      SESSION_RESTARTED=1
+      if [ -n "$TEAM_INVOCATION" ]; then printf '%s\n' "$TEAM_INVOCATION" >"$WORK/scope-id"; else rm -f "$WORK/scope-id"; fi
+      return 0
+    fi
     [ "$i" = 20 ] || sleep 0.5
   done
+  rm -f "$generation"
   die "no se pudo arrancar herdr. Detalle: .agent-team/herdr.log"
 }
 
@@ -368,7 +397,7 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
           printf '   **Ya está aprobada, pero choca con lo que otros integraron.** Haz\n   `git merge %s`, resuelve los conflictos conservando lo que hacen las dos partes\n   y anótalo en tu informe. En %s quédate\n   con la versión de `%s`.\n' "$base" "$(coordination_list)" "$base" ;;
         pruebas)
           printf '   **Ya está aprobada, pero unida a `%s` no pasa `./init.sh`** (resumen en\n   `.agent-team/init.log`; final de cada paso en `.harness-logs/`). Haz `git merge %s`, corrige la causa y anótalo en tu informe.\n' "$base" "$base" ;;
-        relevo)
+        relevo|reinicio)
           printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
       esac
       printf '3. Al terminar: `bash scripts/harness check --fresh` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
@@ -435,6 +464,7 @@ launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
   path="$(sget "$f" path)"
   require_capacity "$path"
+  feature_profile "$f"
   local output usage request tmp authors start newtab author_key=impl_agent pending="$WORK/launch-$f"
   local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
   [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
@@ -494,7 +524,11 @@ launch() { # feature rol agente motivo
   # Nombre único en herdr: proyecto, feature y ronda
   name="t$(short_hash)-$(sget "$f" slot)-$(sget "$f" uid)-$round"
 
-  tab="$(sget "$f" tab)"
+  # Los identificadores de pestaña pueden repetirse en otra sesión.
+  tab=""
+  if [ "$(sget "$f" generation)" = "$(cat "$WORK/session-id" 2>/dev/null || true)" ]; then
+    tab="$(sget "$f" tab)"
+  fi
   local -a clean_env=()
   if [ "$SPEND_POLICY" = subscription ]; then
     local key overrides
@@ -504,7 +538,7 @@ launch() { # feature rol agente motivo
     python3 -I lib/harness/subscriptions.py guard "$kind" || die "Pausa antes de arrancar $kind. Revisa team quota."
   fi
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
-    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" ${clean_env[@]+"${clean_env[@]}"} --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+    --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_PROFILE=$FEATURE_PROFILE" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" ${clean_env[@]+"${clean_env[@]}"} --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
   pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
   [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
   [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
@@ -653,13 +687,24 @@ worker_state() {
   fi
 
   if [ -z "$status" ]; then
-    if [ "$SESSION_RESTARTED" = 1 ] && [ -z "$dirty" ] &&
+    local previous current
+    previous="$(sget "$f" generation)"
+    current="$(cat "$WORK/session-id" 2>/dev/null || true)"
+    if [ -n "$previous" ] && [ -n "$current" ] && [ "$previous" != "$current" ] &&
+       [ -n "$SESSION" ] && hd workspace list >/dev/null 2>&1 &&
+       [ -z "$dirty" ] &&
        [ "$(head_of "$f")" = "$start" ] &&
        [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
        [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ]; then
       STATE=parado REASON="sesión perdida sin cambios, se reanuda desde el último commit"
+      if [ "$SPEND_POLICY" = subscription ] && [ "$(sget "$f" role)" = implementer ]; then
+        STATE=reinicio
+      fi
     else
       STATE=problema REASON="no se puede confirmar la actividad. Se conservan los cambios en $path"
+      if [ "$SPEND_POLICY" = subscription ] && [ "$(sget "$f" role)" = implementer ]; then
+        REASON="$REASON. Se reserva el otro cliente para la revisión independiente"
+      fi
     fi
     return 0
   fi
@@ -683,7 +728,7 @@ plan_lines() {
     if is_spec "$f"; then specs=$((specs + 1)); else active="$active$f|"; fi
   done
   DISK_REASON=""
-  team_capacity || true
+  team_capacity "$limit" || true
   query "$ROOT" plan | awk -F '|' -v max="$limit" -v specs="$specs" -v active="$active" -v disk="$DISK_REASON" -v cpus="$(cpu_count)" '
     # "./src/a/" y "src/a/**" son "src/a"; con comodines cuenta la carpeta
     function clean(p) {
@@ -720,8 +765,8 @@ plan_lines() {
           path = shared(files[f], files[busy[j]])
           if (path != "") { why = "toca lo mismo que " busy[j] " (" path ")"; break }
         }
-        if (!why && count + specs >= max) why = "en cola: máximo " max " a la vez" (cpus != "" && cpus + 0 <= max ? " (" cpus " núcleos)" : "")
         if (!why && disk != "") why = disk
+        if (!why && count + specs >= max) why = "en cola: máximo " max " a la vez" (cpus != "" && cpus + 0 <= max ? " (" cpus " núcleos)" : "")
         if (why) { print f "|espera|" why; continue }
         busy[++count] = f
         print f "|ir|"
@@ -777,18 +822,30 @@ run_install() { # feature
   return "$code"
 }
 
-# Perfil de la feature: el del proyecto (HARNESS_PROFILE), o full si su rama
-# toca alguna ruta de CRITICAL_PATHS (init.config.sh). Lo deja en
-# FEATURE_PROFILE, con el motivo en PROFILE_REASON.
-feature_profile() { # feature
-  local f="$1" profile critical file pattern diff
+# La política solo puede subir mientras viva la tarea, incluso al cambiar de terminal.
+team_profile() {
+  local project
+  project="$(config_value HARNESS_PROFILE strict)" || return 1
+  strictest_profile "$project" "${HARNESS_PROFILE:-}" "$(sget "$1" profile)"
+}
+
+feature_profile() {
+  local f="$1" profile critical file pattern diff declared
   local -a patterns
-  profile="$(config_value HARNESS_PROFILE)" critical="$(config_value CRITICAL_PATHS)" PROFILE_REASON=""
-  if [ -n "$critical" ] && [ "$profile" != full ]; then
+  profile="$(team_profile "$f")" || die "perfil inválido para $f"
+  critical="$(config_value CRITICAL_PATHS strict)" || die "no se pudo leer CRITICAL_PATHS"
+  PROFILE_REASON=""
+  if [ -n "$critical" ]; then
     read -r -a patterns <<<"$critical"
     diff="$WORK/paths-$f"
     git -C "$(sget "$f" path)" diff --no-renames --name-only -z "$(sget "$f" base)...HEAD" >"$diff" ||
       die "no se pudo leer el diff de $f para comprobar CRITICAL_PATHS"
+    # Las rutas previstas permiten elevar el perfil antes del primer turno.
+    declared="$(query "$ROOT" plan | awk -F '|' -v f="$f" '$1==f {print $5}')" ||
+      die "no se pudieron leer las rutas previstas de $f"
+    while IFS= read -r file; do
+      [ -z "$file" ] || printf '%s\0' "${file#./}" >>"$diff" || die "no se pudieron comprobar las rutas"
+    done <<<"${declared//$'\t'/$'\n'}"
     while IFS= read -r -d '' file; do
       for pattern in "${patterns[@]}"; do
         # shellcheck disable=SC2254 # el patrón es un glob a propósito
@@ -796,6 +853,9 @@ feature_profile() { # feature
       done
     done <"$diff"
     rm -f "$diff"
+  fi
+  if [ "$profile" != "$(sget "$f" profile)" ]; then
+    sset "$f" profile "$profile" || die "no se pudo conservar el perfil de $f"
   fi
   FEATURE_PROFILE="$profile"
 }
@@ -896,6 +956,7 @@ make_copy() { # feature rol
   } >"$WORK/state.start"
   mv "$WORK/state.start" "$WORK/state/$f"
   sset "$f" gitdir "$(git -C "$path" rev-parse --absolute-git-dir)"
+  feature_profile "$f"
   local run
   run="$(new_inventory "$f")" || die "no se pudo crear el inventario de $f"
   sset "$f" run "$run"
@@ -1166,7 +1227,6 @@ check_reviewer() {
   local f="$1" kind="$2" author
   author="$(sget "$f" impl_agent)"
   [ -n "$author" ] && grep -Fxq -- "$kind" <<<"$(team_agents)" || die "$f necesita un revisor del equipo aprobado"
-  feature_profile "$f"
   if [[ " $(implementers "$f") " = *" $kind "* ]]; then
     [ "$FEATURE_PROFILE" != full ] ||
       die "$f va con perfil full${PROFILE_REASON:+ ($PROFILE_REASON)}: no la puede revisar $kind, que la implementó. Añade otro agente al equipo o revísala tú"
@@ -1266,6 +1326,7 @@ cmd_integrate() {
   dirty="$(git status --porcelain --untracked-files=no -- feature_list.json STATUS.md)" || die "no se pudo leer el estado de $base"
   [ -z "$dirty" ] ||
     die "haz commit de feature_list.json y STATUS.md en la copia principal antes de integrar $f"
+  feature_profile "$f"
   check_reviewer "$f" "$(sget "$f" rev_agent)"
   if git -C "$path" rev-parse -q --verify MERGE_HEAD >/dev/null; then die "hay una integración pendiente en $path"; fi
   target="$(git rev-parse HEAD)" || die "no se pudo leer HEAD"
@@ -1430,6 +1491,9 @@ cmd_run() {
           elif step "$f" cmd_review "$f"; then launched=1; fi ;;
         aprobado) event "$f: aprobada por $(sget "$f" agent)"; if step "$f" cmd_integrate "$f"; then launched=1; fi ;;
         rechazado) event "$f: rechazada por $(sget "$f" agent)"; if step "$f" cmd_fix "$f"; then launched=1; fi ;;
+        reinicio)
+          event "$f: $REASON. Se reserva el otro cliente para la revisión independiente"
+          if step "$f" cmd_fix "$f" "$(sget "$f" impl_agent)" reinicio; then launched=1; fi ;;
         parado) event "$f: $REASON"; if step "$f" cmd_fix "$f" "" relevo; then launched=1; fi ;;
       esac
       case "$state" in
@@ -1481,9 +1545,15 @@ summary_of_run() { # líneas antiguas del historial, features que no empezaron
       fi
     done
   else
-    plan_lines | while IFS='|' read -r f line; do
-      case "$line" in espera*) say "… $f espera: ${line#*|}" ;; esac
-    done
+    local plan
+    plan="$(plan_lines)" || die "no se pudo comprobar la cola pendiente"
+    while IFS='|' read -r f line; do
+      case "$line" in
+        "espera|sin spec aprobada") say "… $f espera: sin spec aprobada" ;;
+        espera*) need=1; say "… $f espera: ${line#*|}" ;;
+        ir*) need=1; say "… $f pendiente de iniciar" ;;
+      esac
+    done <<<"$plan"
   fi
   if [ "$need" = 1 ]; then
     if [ -n "${SPEC_QUEUE:-}" ]; then say "Cuando lo resuelvas: bash scripts/agent-team specs $SPEC_QUEUE"; else say "Cuando lo resuelvas: bash scripts/agent-team run"; fi
