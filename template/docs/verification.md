@@ -108,6 +108,56 @@ sea honesto. Revisa el adaptador y conserva la verificación independiente.
 Si el control es opcional, solo se comprueba el código de salida y no se
 proporciona la ruta temporal. Configura el comando de acuerdo con esa política.
 
+### unittest de Python
+
+El adaptador ejecuta el descubrimiento de pruebas y registra los casos que
+observa, incluidos los omitidos y los fallos esperados. Necesita Python 3.
+
+```bash
+TEST_REPORT_FORMAT=tap
+TEST_CMD='python3 -I lib/harness/unittest_tap.py discover -s tests'
+```
+
+### JUnit XML, Go JSON y TRX
+
+Los siguientes lectores utilizan la biblioteca estándar de Python 3.
+Conserva el código de salida del ejecutor y genera un informe nuevo en la
+ruta exacta. Ajusta las rutas de los tests al proyecto.
+
+| Formato | Ejemplo de `TEST_CMD` |
+|---|---|
+| `junit` con pytest | `python3 -m pytest --junitxml="$HARNESS_TEST_REPORT"` |
+| `junit` con PHPUnit | `vendor/bin/phpunit --log-junit "$HARNESS_TEST_REPORT"` |
+| `junit` con Vitest | `pnpm exec vitest run --reporter=junit --outputFile="$HARNESS_TEST_REPORT"` |
+| `go-json` | `go test -json ./... >"$HARNESS_TEST_REPORT"` |
+| `trx` | Ejecuta `dotnet test` con un logger TRX y copia el único informe recién creado a `"$HARNESS_TEST_REPORT"`. |
+
+JUnit admite `testsuite` y `testsuites` anidados con `testcase` identificados,
+incluidas salidas compatibles de Java y Rust con un reportero JUnit.
+Rechaza XML con DTD, fallos, errores y recuentos contradictorios. TRX admite
+resultados planos identificados como `Passed` o `NotExecuted`. Go requiere
+eventos de apertura y cierre de paquetes y casos. Cuenta las hojas para
+evitar acreditar dos veces un caso con subpruebas. Se rechazan los formatos
+no reconocidos o interrumpidos. Comprueba el dialecto de tu ejecutor antes de
+activar el perfil obligatorio.
+
+### Un solo informe para varios paquetes
+
+Si tienes dos ejecutores con salida JUnit, configura `TEST_REPORT_FORMAT=junit`.
+En un script de pruebas con `set -euo pipefail`, genera los informes en un
+directorio temporal exclusivo y termina con:
+
+```bash
+python3 -I lib/harness/reports.py merge-junit "$tmp/api.xml" "$tmp/web.xml"
+```
+
+Enumera todas las suites obligatorias. El adaptador escribe en
+`HARNESS_TEST_REPORT` una vez validados los documentos. Cada entrada debe
+tener algún caso aprobado. Una entrada fallida, omitida por completo, ausente
+o repetida por identidad bloquea el conjunto. El adaptador requiere archivos
+nuevos por ejecución. Una salida de consola sin detalle estructurado sigue
+sin acreditar pruebas.
+
 ## Tamaño de registros y consumo de los trabajadores
 
 `LOG_MAX_KIB` limita cada registro compacto y los de instalación e integración

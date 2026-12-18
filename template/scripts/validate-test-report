@@ -4,6 +4,8 @@ set -euo pipefail
 file="$2"
 [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || exit 1
 case "$1" in
+  junit|trx|go-json)
+    python3 -I "$(dirname "$0")/../lib/harness/reports.py" "$1" "$file" ;;
   tap)
     # TAP plano, con plan y resultados numerados. Se rechazan subplanes
     # para no contar suites contenedoras como pruebas individuales.
@@ -67,5 +69,5 @@ for (const [key, count] of Object.entries(totals)) {
 console.log(passed)
 JS
     ;;
-  *) echo "TEST_REPORT_FORMAT debe ser tap o jest" >&2; exit 1 ;;
+  *) echo "TEST_REPORT_FORMAT debe ser tap, jest, junit, trx o go-json" >&2; exit 1 ;;
 esac

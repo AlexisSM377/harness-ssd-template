@@ -16,10 +16,13 @@ TEST_CMD='private-command HARNESS_TEST_COUNT_FILE'
 touch unexpected-execution
 CONFIG
 cp init.config.sh "$tmp/preflight"
+echo local >AGENTS.md.harness-new
 bash "$tmp/apply-template.sh" --upgrade --dry-run "$app" >"$tmp/log"
 grep -Fq 'contador antiguo' "$tmp/log" || fail "faltó aviso de informe antiguo"
 if grep -Fq private-command "$tmp/log" || [ -e unexpected-execution ]; then fail "se expuso o ejecutó la configuración"; fi
 cmp init.config.sh "$tmp/preflight"
+grep -q "propuesta de fusión pendiente en AGENTS.md.harness-new" "$tmp/log"
+grep -qx local AGENTS.md.harness-new
 [ ! -e .harness-upgrade ] || fail "la vista previa creó el diario"
 cp "$tmp/config" init.config.sh
 cp .claude/harness-manifest.tsv "$tmp/before"

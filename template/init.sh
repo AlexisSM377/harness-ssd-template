@@ -106,7 +106,7 @@ receipt_key() ( # paso comando
   set -o pipefail
   local file hash
   {
-    printf 'v3:%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" "${TEST_REPORT_FORMAT:-tap}"
+    printf 'v4:%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" "${TEST_REPORT_FORMAT:-tap}"
     git rev-parse --verify 'HEAD^{tree}' || exit 1
     git diff --no-ext-diff --no-textconv HEAD --binary -- || exit 1
     git ls-files -o --exclude-standard -z |

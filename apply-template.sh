@@ -328,13 +328,13 @@ check_report_config() {
       if (cmd=="") msg="TEST_CMD está vacío"
       else if (cmd ~ /HARNESS_TEST_COUNT_FILE/ && cmd !~ /HARNESS_TEST_REPORT/)
         msg="TEST_CMD usa el contador antiguo HARNESS_TEST_COUNT_FILE"
-      else if (format!="" && format!="tap" && format!="jest")
-        msg="revisa TEST_REPORT_FORMAT (tap o jest)"
+      else if (format!="" && format !~ /^(tap|jest|junit|trx|go-json)$/)
+        msg="revisa TEST_REPORT_FORMAT (tap, jest, junit, trx o go-json)"
       else if (cmd !~ /HARNESS_TEST_REPORT/)
         msg="no se detecta HARNESS_TEST_REPORT en TEST_CMD"
       if (msg!="") {
         print "AVISO de pruebas: " msg "."
-        print "  Si test es obligatorio, comprueba que el adaptador genere TAP plano o JSON de Jest."
+        print "  Si test es obligatorio, comprueba que el adaptador genere un informe compatible (ver docs/verification.md)."
         print "  Revisión estática. Verifica el proyecto de confianza con bash scripts/harness check --fresh."
       }
     }
@@ -531,6 +531,9 @@ while IFS= read -r entry; do
   src="$TEMPLATE_DIR/$rel"
   dest="$DEST_DIR/$rel"
   if [ "$upgrade" = true ]; then safe_path "$rel" || { echo "Ruta no segura: $rel" >&2; exit 1; }; fi
+  if [ "$upgrade" = true ] && [ -e "$dest.harness-new" ]; then
+    echo "AVISO: propuesta de fusión pendiente en $rel.harness-new. Revísala aunque no haya conflictos nuevos."
+  fi
   rendered="$src"
   case "$PLACEHOLDER_FILES" in
     *"$NL./$rel$NL"*)
@@ -620,6 +623,10 @@ while IFS= read -r entry; do
     else
       [ "$CLASHES" -gt 0 ] || cp "$rendered" "$WORK_DIR/merged"
       if [ "$dry_run" = false ]; then
+        if [ -e "$dest.harness-new" ] && ! cmp -s "$WORK_DIR/merged" "$dest.harness-new"; then
+          echo "Se conserva $rel.harness-new. Resuelve la propuesta anterior antes de volver a actualizar." >&2
+          exit 1
+        fi
         write_file "$WORK_DIR/merged" "$dest.harness-new"
       fi
       record "$rel" "$new_hash"
