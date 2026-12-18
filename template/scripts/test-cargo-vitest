@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Ejecuta ambas suites completas. No reutiliza informes de otra ejecución.
+set -euo pipefail
+if [ "$#" -ne 2 ]; then
+  echo "Uso: bash scripts/test-cargo-vitest api/Cargo.toml web" >&2
+  exit 2
+fi
+reader="$(cd "$(dirname "$0")/../lib/harness" && pwd)/reports.py"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-mixed.XXXXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+tmp="$(cd "$tmp" && pwd -P)"
+target="${HARNESS_TEST_REPORT:-$tmp/results.xml}"
+unset HARNESS_TEST_REPORT
+cargo test --locked --manifest-path "$1" --color never -- --format pretty --color never | tee "$tmp/cargo.log"
+HARNESS_TEST_REPORT="$tmp/cargo.xml" python3 -I "$reader" cargo-junit "$tmp/cargo.log"
+pnpm --dir "$2" test --reporter=junit --outputFile="$tmp/vitest.xml"
+HARNESS_TEST_REPORT="$target" python3 -I "$reader" merge-junit "$tmp/cargo.xml" "$tmp/vitest.xml"

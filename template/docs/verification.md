@@ -141,6 +141,31 @@ evitar acreditar dos veces un caso con subpruebas. Se rechazan los formatos
 no reconocidos o interrumpidos. Comprueba el dialecto de tu ejecutor antes de
 activar el perfil obligatorio.
 
+### Cargo y Vitest en un mismo proyecto
+
+Cuando la API utiliza Cargo con archivo de bloqueo y la web ejecuta
+`vitest run` con `pnpm test`, configura en `init.config.sh`
+
+```bash
+TEST_REPORT_FORMAT=junit
+TEST_CMD='bash scripts/test-cargo-vitest api/Cargo.toml web'
+```
+
+Ajusta el manifiesto de Cargo y el directorio del paquete web. Instala las
+dependencias del proyecto y prepara las bases de datos que requieran sus
+pruebas. El adaptador necesita Python 3, Cargo y pnpm. No inicia servicios
+ni modifica la configuración de los ejecutores.
+
+El adaptador ejecuta `cargo test --locked` con el formato `pretty` de libtest
+sin color. Contrasta los nombres y resultados individuales con el plan y el
+resumen de cada binario, incluidos los doctests. Solo acepta suites completas,
+sin filtros ni pruebas de rendimiento. Los casos ignorados cuentan como
+omitidos. Un ejecutor Rust personalizado o una salida desconocida requieren
+su propio adaptador. Después ejecuta el script `test` del paquete web con
+el reportero JUnit de Vitest. Si falla un proceso, se conserva el error.
+Cada componente debe acreditar al menos un caso aprobado para publicar el
+informe combinado. Los temporales se crean para esa ejecución.
+
 ### Un solo informe para varios paquetes
 
 Si tienes dos ejecutores con salida JUnit, configura `TEST_REPORT_FORMAT=junit`.

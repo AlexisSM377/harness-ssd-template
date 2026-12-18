@@ -62,3 +62,55 @@ rm report
 echo '    def test_falla(self): self.fail()' >>test_demo.py
 if run_cases 2>/dev/null || [ -e report ]; then exit 1; fi
 echo 'PASS: unittest, JUnit, TRX y Go JSON'
+
+# Dobles sin red. La conversión y la validación son las del proyecto instalado.
+mkdir bin
+export PATH="$tmp/bin:$PATH"
+cat >bin/cargo <<'BASH'
+#!/usr/bin/env bash
+[ "$*" = "test --locked --manifest-path api/Cargo.toml --color never -- --format pretty --color never" ] || exit 2
+cat rust.log
+exit "${CARGO_EXIT:-0}"
+BASH
+cat >bin/pnpm <<'BASH'
+#!/usr/bin/env bash
+[ "$1 $2 $3 $4" = "--dir web test --reporter=junit" ] || exit 2
+touch web-ran
+if [ "${NO_XML:-0}" != 1 ]; then cp web.xml "${5#--outputFile=}"; fi
+exit "${VITEST_EXIT:-0}"
+BASH
+chmod +x bin/cargo bin/pnpm
+cat >valid.log <<'LOG'
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+running 2 tests
+test demo::suma ... ok
+test demo::pendiente ... ignored, falta servicio
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+all doctests ran in 0.18s; merged doctests compilation took 0.17s
+LOG
+mixed() { bash "$root/scripts/test-cargo-vitest" api/Cargo.toml web >output 2>&1; }
+reject_mixed() {
+  if mixed || [ -f report ]; then echo 'FAIL: suite incompleta o fallida acreditada'; exit 1; fi
+}
+cp valid.log rust.log
+mixed
+[ "$(validate junit)" = 2 ]
+grep -q 'demo::pendiente' report
+rm report web-ran
+CARGO_EXIT=23 reject_mixed
+[ ! -f web-ran ]
+VITEST_EXIT=19 reject_mixed
+NO_XML=1 reject_mixed
+for change in '/1 passed/d' 's/running 2/running 3/' 's/1 passed/2 passed/' 's/0 filtered/1 filtered/' \
+    's/demo::pendiente/demo::suma/' 's/suma \.\.\. ok/suma ... FAILED/'; do
+  sed "$change" valid.log >rust.log
+  reject_mixed
+done
+head -2 valid.log >rust.log
+reject_mixed
+cp valid.log rust.log
+printf '<testsuite tests="0"/>\n' >web.xml
+reject_mixed
+echo 'PASS: Cargo + Vitest'

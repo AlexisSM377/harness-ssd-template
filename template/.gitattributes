@@ -17,6 +17,7 @@
 /scripts/validate-test-report   text eol=lf
 /scripts/validate-feature-gates text eol=lf
 /scripts/team-budget            text eol=lf
+/scripts/test-cargo-vitest      text eol=lf
 /scripts/test-impact            text eol=lf
 /scripts/team-inventory         text eol=lf
 /scripts/team-routing           text eol=lf

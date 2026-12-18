@@ -117,6 +117,58 @@ def go_json(raw):
     return count
 
 
+def cargo_junit(raw):
+    """Libtest estable con --format pretty y sin color. Cada binario tiene su plan."""
+    root = ET.Element('testsuites')
+    suite = None
+    passed = 0
+    for line in raw.decode('utf-8').splitlines():
+        if not line.strip():
+            continue
+        if suite is None:
+            # Rustdoc añade los tiempos de los doctests combinados desde la edición 2024.
+            if len(root) and re.fullmatch(
+                    r'all doctests ran in [0-9]+\.[0-9]+s; merged doctests compilation took [0-9]+\.[0-9]+s',
+                    line):
+                continue
+            match = re.fullmatch(r'running ([0-9]+) tests?', line)
+            require(match)
+            plan = int(match[1])
+            suite = ET.SubElement(root, 'testsuite', name=f'cargo-{len(root)+1}')
+            names = set()
+            ok = skipped = 0
+            continue
+        case = re.fullmatch(r'test (.+?) \.\.\. (ok|ignored(?:, .*)?)', line)
+        if case:
+            name, status = case.groups()
+            require(name.strip() and name not in names and len(names) < plan)
+            names.add(name)
+            test = ET.SubElement(suite, 'testcase', name=name, classname=suite.get('name'))
+            if status == 'ok':
+                ok += 1
+            else:
+                ET.SubElement(test, 'skipped')
+                skipped += 1
+            continue
+        summary = re.fullmatch(
+            r'test result: ok\. ([0-9]+) passed; 0 failed; ([0-9]+) ignored; '
+            r'0 measured; 0 filtered out; finished in [0-9]+(?:\.[0-9]+)?s', line)
+        require(summary and (int(summary[1]), int(summary[2])) == (ok, skipped))
+        require(plan == ok + skipped)
+        suite.attrib.update(tests=str(plan), skipped=str(skipped), failures='0', errors='0')
+        passed += ok
+        suite = None
+    require(suite is None and passed > 0)
+    return root
+
+
+def write_junit(root):
+    raw = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+    require(junit(raw) > 0)
+    with Path(os.environ['HARNESS_TEST_REPORT']).open('xb') as target:
+        target.write(raw)
+
+
 def merge_junit(paths):
     require(len(paths) >= 2)
     root = ET.Element('testsuites')
@@ -132,12 +184,14 @@ def merge_junit(paths):
         require(junit(raw) > 0)
         group = ET.SubElement(root, 'testsuites', name=source.stem)
         group.append(xml(raw))
-    with Path(os.environ['HARNESS_TEST_REPORT']).open('xb') as target:
-        ET.ElementTree(root).write(target, encoding='utf-8', xml_declaration=True)
+    write_junit(root)
 
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1] == 'cargo-junit':
+            write_junit(cargo_junit(Path(sys.argv[2]).read_bytes()))
+            sys.exit(0)
         if sys.argv[1] == 'merge-junit':
             merge_junit(sys.argv[2:])
             sys.exit(0)
