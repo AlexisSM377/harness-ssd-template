@@ -426,8 +426,27 @@ los documentos y archivos que se copian al proyecto destino:
 bash tests/run.sh
 ```
 
-Las pruebas no requieren dependencias externas aparte de Bash y las
-herramientas POSIX utilizadas por los propios scripts.
+Para comprobar la migración desde `fa9b2d0` y medir dos trabajos simultáneos
+en el volumen del proyecto, ejecuta el piloto opcional en una rama de confianza.
+
+```bash
+TMPDIR="$PWD" python3 tests/pilot.py
+```
+
+Requiere los dos commits en el historial local, Git, Bash, tar, du, Python 3
+y Node.js con `node:test`. Exporta la plantilla publicada y el último commit
+local a directorios temporales. Los cambios sin commit quedan fuera del piloto.
+Comprueba la simulación, los motores de consulta, el cierre fresco, la
+conservación de la configuración y una segunda actualización. Después ejecuta
+las suites de coordinación e instalación en paralelo, con agentes simulados.
+
+Las dos líneas JSON separan la migración del muestreo. `project_kib` es el
+tamaño del proyecto de prueba. `simultaneous_peak_kib` es la mayor suma
+observada en los dos directorios de trabajo en una misma ronda de muestreo.
+Se excluyen la copia del proyecto, la plantilla de origen y las cachés externas.
+El muestreo espera medio segundo entre lecturas. Puede omitir picos breves.
+`discarded` cuenta muestras incompletas y `min_free_kib` mide el volumen entero.
+Comprueba el destino de `TMPDIR` si comparas disco físico y memoria temporal.
 
 GitHub Actions ejecuta esta suite y valida la sintaxis y el lint de los scripts
 en Linux con GNU `sed` y macOS con BSD `sed`. La workflow también puede lanzarse
