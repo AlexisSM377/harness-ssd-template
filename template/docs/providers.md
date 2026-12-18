@@ -1,9 +1,52 @@
 # Modelos, consumo y caché de compilación
 
-Las integraciones están desactivadas al instalar y al actualizar. La selección y
-la contabilidad por proveedor requieren Python 3.9 o posterior. Las claves
-pertenecen al entorno de la terminal que hace la consulta. Manténlas fuera del
-repositorio, de los encargos y de las sesiones de trabajo de otros agentes.
+## Antes de lanzar el equipo
+
+El modo predeterminado `subscription` se aplica al instalar y al actualizar.
+Requiere Python 3.9 o posterior. Admite Claude Code y Codex. Antes de enviar
+trabajo, comprueba la sesión del cliente, la declaración local de cuota y
+la ausencia de variables conocidas de API o de proveedores alternativos.
+
+Consulta la declaración local sin enviar preguntas ni cambiar las cuentas.
+
+```bash
+bash scripts/harness team quota
+```
+
+Solo el titular debe declarar cuota incluida. Comprueba antes que queda cuota
+y que el consumo adicional y las recargas automáticas están desactivados en
+cada cuenta. Revisa los ajustes del cliente y del proyecto por si seleccionan
+otro proveedor. Consulta las guías de [Claude](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)
+y [Codex](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan).
+Si no puedes comprobarlo, deja la cuota sin verificar.
+
+Ejemplos para declarar 60 minutos de vigencia o retirar la autorización de un cliente.
+
+```bash
+bash scripts/harness team quota claude included 60
+bash scripts/harness team quota codex included 60
+bash scripts/harness team quota claude exhausted
+```
+
+El plazo válido es de 1 a 1440 minutos. La declaración se comparte entre
+proyectos del usuario en `~/.local/state/harness/subscriptions/`, por cliente.
+Retírala antes de cambiar de cuenta. La orden no mide el saldo ni modifica
+la facturación. Un cambio de plan, de sesión o de configuración durante el
+plazo puede invalidar lo declarado. El límite efectivo depende del proveedor.
+El control solo cubre los lanzamientos que gestiona este coordinador.
+
+Si no hay un cliente elegible, el coordinador pausa el trabajo. Al recuperar
+cuota, renueva la declaración y repite `team run` o `team specs --all`.
+Un error de límite reconocido puede marcar el cliente como agotado. Comprueba
+el estado de cualquier ronda incierta antes de reintentarla. La selección
+automática solo cambia de cliente antes del envío y conserva la independencia
+de la revisión. Un cliente fijado explícitamente se respeta.
+
+**Modo externo opcional.** OpenCode, Antigravity, OmniRoute y OpenRouter
+requieren `HARNESS_SPEND_POLICY=external` en la terminal del titular.
+Puede generar cargos. Evita guardar esta excepción en el proyecto, el perfil
+de la terminal o una sesión de trabajo. El coordinador nunca la activa al
+agotar la cuota.
 
 ## Elegir el modelo antes de lanzar una ronda
 
@@ -45,18 +88,31 @@ siendo obligatorio. Si se mide el turno, `route.tsv` conserva lo solicitado.
 El proveedor puede resolver un alias a otro nombre. El informe muestra el
 modelo devuelto o `unknown` cuando el cliente lo omite.
 
+Para previsualizar la elección con el equipo aprobado y las sesiones locales,
+usa `bash scripts/harness team model mi-tarea query auto`. Con Herdr y
+`TEAM_MODEL_ROUTING` desactivado se usa el modelo predeterminado del cliente.
+
+La selección considera las últimas 30 rondas cerradas de cada combinación de
+rol, cliente, modelo solicitado y nivel. Con menos de tres muestras usa una
+puntuación neutra. Después prioriza la proporción ajustada de éxitos
+`(éxitos + 1) / (rondas + 2)`. Desempata por la mediana de tokens conocidos
+de los éxitos, su duración, la carga y el orden del equipo. La implementación
+cuenta como éxito al integrar. Un revisor puede cumplir su tarea rechazando
+una entrega. Cada reserva aporta como máximo un resultado.
+
 ## Consultar y medir
 
-Activa `TEAM_TRACK_USAGE=1` o configura un [presupuesto con reserva](team-operations.md#tokens-y-coste).
-Ejecutar `query` puede consumir cuota o generar un cargo. Requiere la política
+El registro de rondas se activa automáticamente en modo de suscripción.
+En modo externo activa `TEAM_TRACK_USAGE=1` o configura un
+[presupuesto con reserva](team-operations.md#tokens-y-coste).
+Ejecutar `query` consume cuota y en modo externo puede generar un cargo. Requiere la política
 de modelos incluso si la selección en Herdr está desactivada. Elige **una**
 orden, desde la copia principal y con un texto que puedas compartir.
 
 ```bash
+bash scripts/harness team query mi-tarea auto < pregunta.txt
 bash scripts/harness team query mi-tarea claude < pregunta.txt
 bash scripts/harness team query mi-tarea codex < pregunta.txt
-bash scripts/harness team query mi-tarea omniroute < pregunta.txt
-bash scripts/harness team query mi-tarea openrouter < pregunta.txt
 ```
 
 Cada orden reserva una ronda de rol `query` y devuelve la respuesta por
@@ -72,12 +128,13 @@ intento. Una consulta no aprueba una tarea ni sustituye la revisión del equipo.
 | [OmniRoute](https://github.com/cheaper-inference/OmniRoute/wiki/API-Reference) | Comprueba el catálogo local y envía la consulta a `/v1/chat/completions`. Si llega `usage.cost`, queda como comunicado por el intermediario. |
 | [OpenRouter](https://openrouter.ai/blog/tutorials/llm-cost-per-customer/) | Con `OPENROUTER_API_KEY`, lee `usage.cost` de la respuesta HTTPS directa e identifica el cargo por el ID de generación. Las tarifas externas de una clave propia requieren su propio justificante. |
 
-Para OmniRoute proporciona `OMNIROUTE_API_KEY` mediante tu gestor de secretos
+En modo externo, sustituye el cliente explícito de `query` por `omniroute` o
+`openrouter` para consultar esos servicios. Para OmniRoute proporciona `OMNIROUTE_API_KEY` mediante tu gestor de secretos
 y ajusta el puerto local. La siguiente orden solo consulta el catálogo.
 
 ```bash
 export HARNESS_OMNIROUTE_URL=http://127.0.0.1:20128/v1
-bash scripts/harness team omniroute
+HARNESS_SPEND_POLICY=external bash scripts/harness team omniroute
 ```
 
 Solo se admite HTTP en 127.0.0.1, sin proxy ni redirecciones. El catálogo
@@ -102,7 +159,7 @@ que el resultado corresponda a ese turno antes de importarlo.
 bash scripts/harness team observe round.ABC12345 < salida-del-cliente
 ```
 
-Herdr sigue siendo interactivo. El harness no interpreta sus pantallas. Para
+Herdr sigue siendo interactivo. El harness no extrae tokens de las pantallas. Para
 automatizar la conciliación, configura `TEAM_RECEIPT_DIR` en `init.config.sh`
 con una carpeta absoluta privada del usuario, modo 700, fuera del proyecto
 y exclusiva para esa instalación. El adaptador de confianza recibe
@@ -133,6 +190,33 @@ siguen funcionando. Usa una sola fuente de liquidación por ronda. El TSV
 antiguo carece de proveedor, por lo que solo participa en los totales generales.
 La plantilla no consulta la factura mensual ni deduce cargos a partir de
 precios de catálogo.
+
+Si el adaptador confirma que la suscripción cubrió esa ronda de Claude o
+Codex, usa la misma estructura con `"basis": "included"`, `"cost_micro_usd": 0`
+y sin `charged_usd`. La declaración `team quota` por sí sola deja el cargo
+pendiente. Un adaptador también puede publicar el resultado estructurado en
+`<round_id>.claude.json` o `<round_id>.codex.jsonl` en la misma carpeta.
+El informe importa automáticamente los contadores. Protege el archivo original,
+que puede contener el texto de la conversación.
+
+## Estimar costes equivalentes
+
+`docs/team-rates.json` es opcional. Escribe las tarifas por millón de tokens
+en USD y usa el nombre efectivo del modelo o, si el cliente lo omite, el
+solicitado. Estos importes ficticios muestran el formato.
+
+```json
+{
+  "codex": {"modelo-pequeno": {"input": 2, "cache_read": 1, "output": 5}},
+  "reference": {"input": 3, "cache_read": 1, "output": 5}
+}
+```
+
+`team report` cuenta cada token una sola vez en la estimación. Si hay creación
+de caché, incluye `cache_write`. Se omiten estimaciones sin los precios
+necesarios. Con `reference` también muestra la diferencia para el mismo
+consumo. Estas cifras sirven para comparar tarifas y quedan fuera del saldo
+y de los cargos confirmados.
 
 ## Compilaciones con sccache
 

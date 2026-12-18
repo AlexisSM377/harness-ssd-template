@@ -353,8 +353,13 @@ Detalle completo del proceso: `template/docs/specs.md`.
 
 ## Varias features a la vez: equipo de agentes
 
-Con [herdr](https://herdr.dev) y uno o más agentes instalados (Claude Code, Codex,
-OpenCode o Antigravity), el harness reparte las features entre ellos. Pídele al
+Al instalar o actualizar, el equipo usa por defecto sesiones de suscripción de
+Claude Code y Codex. **Antes del primer lanzamiento**, consulta
+`bash scripts/harness team quota` y la [guía de cuota incluida](template/docs/providers.md#antes-de-lanzar-el-equipo).
+El equipo espera a que el titular verifique la cuota y los ajustes de pago.
+OpenCode y Antigravity requieren el modo externo opcional.
+
+Con [herdr](https://herdr.dev), el harness reparte las features entre los agentes. Pídele al
 leader "usa varios agentes", o hazle caso a `./init.sh` cuando avise de que hay
 features que pueden ir a la vez.
 
@@ -393,7 +398,9 @@ Qué conviene saber:
 - **Modelos y costes.** Puedes elegir el modelo según la tarea y el rol,
   registrar el consumo de Claude Code y Codex, conciliar cargos por proveedor
   y activar OmniRoute o sccache. Consulta la [guía de integraciones](template/docs/providers.md).
-  Las opciones están desactivadas de inicio.
+  La selección usa la disponibilidad y el historial por rol. El registro de
+  rondas se activa en modo de suscripción. Las tarifas y las rutas externas
+  son opcionales.
 - **Gasta más, aunque tarde menos.** Cada feature usa al menos dos sesiones de agente,
   y cada agente recibe el código y gasta la cuota de su cuenta.
 - **No se quitan protecciones.** Claude trabaja en modo `auto`, con los permisos y el

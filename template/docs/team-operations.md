@@ -1,8 +1,18 @@
 # Operación del equipo y presupuesto
 
-Las opciones de esta guía se configuran en `init.config.sh`. Por defecto, el
-proyecto conserva la suite completa, no exige systemd y no contabiliza rondas
-anteriores a la activación de la medición.
+Al instalar o actualizar, consulta primero `bash scripts/harness team quota`.
+El [modo de suscripción](providers.md#antes-de-lanzar-el-equipo) pausa los
+lanzamientos si falta una declaración vigente del titular. La medición se
+activa para las rondas nuevas. Se conserva la suite completa.
+
+El coordinador ajusta las plazas para nuevos trabajos según la RAM disponible
+sobre el mínimo y la carga media del último minuto. Por defecto en suscripción
+reserva 512 MiB por plaza y reduce a una plaza si la carga alcanza el 90 %
+del número de procesadores disponibles. Este indicador incluye procesos en
+espera. Ajusta `TEAM_RAM_PER_AGENT_MIB` y `TEAM_LOAD_CEILING_PERCENT` en
+`init.config.sh` o usa 0 para desactivar cada ajuste. Se mantienen los mínimos
+de RAM y disco y se dejan terminar los trabajos activos. Consulta el límite
+actual con `bash scripts/harness team resources`.
 
 ## Cuotas del equipo en Linux
 
@@ -198,7 +208,7 @@ de forma permanente. Para la entrega usa `HARNESS_FRESH=1 bash init.sh`.
 La [guía de proveedores](providers.md) explica cómo elegir modelos, medir
 consultas, conciliar cargos y habilitar OmniRoute o sccache.
 
-Para medir sin presupuesto, activa `TEAM_TRACK_USAGE=1`. Para controlar la
+En modo externo, para medir sin presupuesto activa `TEAM_TRACK_USAGE=1`. Para controlar la
 admisión de nuevas rondas, configura uno o ambos límites con su reserva.
 
 ```bash

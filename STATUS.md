@@ -3,10 +3,19 @@
 **Última actualización**: 2026-12-18
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 21 suites en `bash tests/run.sh`
+**Pruebas**: 23 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Suscripciones y consumo en la rama de revisión
+
+El equipo usa de inicio Claude Code y Codex con una declaración temporal
+de cuota incluida. Comprueba la [guía de proveedores](template/docs/providers.md)
+antes de actualizar. La selección tiene en cuenta la carga y los resultados
+por rol. Los importes estimados quedan separados de los recibos confirmados.
+Las pruebas de esta política usan clientes simulados. Las [consultas autenticadas
+anteriores](plans/037-proveedores-y-cache.md) se hicieron antes de este cambio.
 
 ## Recursos y adaptadores en la rama de revisión
 
@@ -191,15 +200,15 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 - Probar la 2.0 en un proyecto real: `--upgrade`, `bash scripts/harness hooks`
   y un ciclo completo con `agent-team`.
 
-- Validar los adaptadores de consumo con datos reales del proveedor.
+- Verificar una entrega con recibos reales de consumo y cobertura por rol.
   El [presupuesto por ronda](template/docs/team-operations.md) conserva la
   reserva mientras falte el recibo. Una ronda en curso puede superar su reserva.
 
 ## Alcance
 
 Se mantienen los comandos Bash de la plantilla. Una aplicación CLI/TUI
-independiente correspondería a otro repositorio. OmniRoute queda fuera
-del alcance actual.
+independiente correspondería a otro repositorio. El catálogo local de
+OmniRoute y las consultas HTTP requieren activar el modo externo.
 
 ---
 
