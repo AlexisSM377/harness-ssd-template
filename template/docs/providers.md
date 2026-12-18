@@ -134,6 +134,14 @@ una entrega. Cada reserva aporta como máximo un resultado.
 
 ### Ajustar el nivel con resultados anteriores
 
+Cada ronda registrada guarda su hora de inicio al lanzar el agente. El cierre
+manual con `team integrate` y el automático con `team run` usan el mismo
+veredicto para guardar un resultado por ronda en
+`.agent-team/usage/<ronda>/outcome.tsv`. Un rechazo válido cuenta como
+revisión completada y como intento fallido de implementación. Consultar
+`team status` mantiene intacto el historial. El resultado sirve para elegir
+modelo. La conciliación de costes requiere el recibo correspondiente.
+
 Con `TEAM_MODEL_ROUTING=1` y `TEAM_ADAPTIVE_ROUTING=1`, el selector consulta
 las últimas tres rondas cerradas del mismo cliente, rol, modelo solicitado
 y nivel. Si al menos dos fallaron, sube un nivel dentro de los modelos

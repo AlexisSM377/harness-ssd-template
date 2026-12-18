@@ -27,6 +27,7 @@ PROFILE_FROM_ENV="${HARNESS_PROFILE:-}"
 
 # shellcheck source=./init.config.sh
 source ./init.config.sh
+export TEST_REPORT_MAX_KIB
 source ./scripts/worker-runtime
 
 RED='\033[0;31m'
@@ -123,6 +124,9 @@ run_step() { # paso comando
         git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         key="$(receipt_key "$1" "$2" 2>/dev/null)" || key=""
         if [ -n "$key" ] && [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$key" ]; then
+          if [ "${HARNESS_BRIEF:-0}" = 1 ]; then
+            printf 'HARNESS_RECEIPT %s\n' "$1"
+          fi
           echo "  $1: el mismo código, comando y perfil ya pasaron (recibo ${receipt}); no se repite. HARNESS_FRESH=1 lo repite"
           return 0
         fi

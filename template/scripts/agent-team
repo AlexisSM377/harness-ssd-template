@@ -472,7 +472,17 @@ coordination_list() {
 
 # El estado visible cambia de una vez, después de acreditar el arranque.
 confirm_launch() {
-  local f="$1"
+  local f="$1" previous next
+  previous="$(sget "$f" role)"
+  next="$(sed -n 's/^role=//p' "$WORK/launch-$f")"
+  # El implementador espera el veredicto y la integración. Un relevo
+  # confirmado cierra la ronda sustituida sin modificar resultados previos.
+  if [ "$previous" = reviewer ] && [ "$next" = implementer ]; then
+    round_outcome "$(sget "$f" implementation_round)" failed
+  fi
+  if [ "$previous" = "$next" ] || [ "$previous" = reviewer ]; then
+    round_outcome "$(sget "$f" launch_id)" failed
+  fi
   mv "$WORK/launch-$f" "$WORK/state/$f" || die "no se pudo confirmar la ronda de $f"
   metric "$f" "agente:$(sget "$f" role)" 0 0 0
   event "$f: $(sget "$f" agent) empieza como $(sget "$f" role)"
@@ -558,7 +568,6 @@ launch() { # feature rol agente motivo
   fi
   if [ "$SPEND_POLICY" = subscription ]; then
     [ -n "$usage" ] || die "falta la reserva de la suscripción"
-    [ -f "${usage%/*}/started" ] || date +%s >"${usage%/*}/started"
   fi
   # El revisor ignora recibos sin eliminar carpetas de la copia.
   local fresh="${HARNESS_FRESH:-0}"
@@ -616,6 +625,9 @@ launch() { # feature rol agente motivo
     printf '%s=%s\n' "$author_key" "$kind"
   } >"$pending.new" && mv "$pending.new" "$pending" || die "no se pudo guardar el lanzamiento de $f"
 
+  if [ -n "$usage" ] && [ ! -f "${usage%/*}/started" ]; then
+    date +%s >"${usage%/*}/started" || die "no se pudo registrar el inicio de $request"
+  fi
   for try in 1 2 3 4 5; do
     # Con el encargo puesto, el agente se pone a trabajar y herdr puede no verlo
     # nunca "listo": aunque start dé error, lo que cuenta es si está en su panel
@@ -653,11 +665,11 @@ is_spec() { [ "$(sget "$1" role)" = spec_author ]; }
 # parado | problema (con el motivo en REASON)
 worker_state() {
   local f="$1" path status start report dirty now quiet verdict others screen error
-  STATE=trabajando REASON=""
+  STATE=trabajando REASON="" INVALID_VERDICT=0
   path="$(sget "$f" path)" start="$(sget "$f" start)" report="$(report_of "$f")"
   local attention
   attention="$(sget "$f" attention)"
-  if [ -n "$attention" ]; then
+  if [ -n "$attention" ] && { [ "${2:-}" != retry ] || [ -n "$(sget "$f" stopped)" ]; }; then
     # Una tarea que esperaba una plaza puede avanzar al terminar la otra.
     if [ "$command_name" = run ] && [[ "$attention" = "sin plazas libres por concurrencia"* ]] &&
        team_capacity "" "$f"; then
@@ -734,6 +746,7 @@ worker_state() {
         STATE=problema REASON="marcó él mismo la aprobación de la spec: eso solo lo hace el humano"
       else
         STATE=terminado
+        if [ "$command_name" != status ]; then round_outcome "$(sget "$f" launch_id)" ok; fi
       fi
       return 0
     fi
@@ -745,8 +758,14 @@ worker_state() {
     case "$verdict" in
       "APROBADO ") STATE=aprobado ;;
       "RECHAZADO ") STATE=rechazado ;;
-      *) STATE=problema REASON="$report no tiene una línea «Veredicto: APROBADO» o «Veredicto: RECHAZADO»" ;;
+      *) STATE=problema INVALID_VERDICT=1 REASON="$report no tiene una línea «Veredicto: APROBADO» o «Veredicto: RECHAZADO»" ;;
     esac
+    if [ "$command_name" != status ]; then
+      case "$STATE" in
+        aprobado|rechazado) round_outcome "$(sget "$f" launch_id)" ok ;;
+      esac
+      if [ "$STATE" = rechazado ]; then round_outcome "$(sget "$f" implementation_round)" failed; fi
+    fi
     return 0
   fi
 
@@ -1314,6 +1333,47 @@ check_reviewer() {
   fi
 }
 
+# Devuelve éxito si ya hay una revisión utilizable. Una respuesta dudosa
+# detiene la solicitud antes de reservar, cerrar una pestaña o elegir modelo.
+existing_review() {
+  local f="$1" kind="$2" path pane status agent start
+  path="$(sget "$f" path)" pane="$(sget "$f" pane)" agent="$(sget "$f" agent)" start="$(sget "$f" start)"
+  [ -n "$pane" ] && [ -n "$agent" ] && [ -n "$start" ] && [ -d "$path" ] && [ ! -L "$path" ] &&
+    [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
+    [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ] ||
+    die "$f: concilia la identidad de la copia antes de revisar"
+  if ! same_session "$(sget "$f" generation)"; then
+    worker_state "$f"
+    case "$STATE" in
+      reinicio) cmd_fix "$f" "$agent" reinicio; return 0 ;;
+      parado) return 1 ;; # Sesión anterior perdida y copia intacta.
+      aprobado|rechazado) say "$f ya tiene veredicto: $STATE"; return 0 ;;
+      *) die "$f: concilia la sesión perdida antes de solicitar otra revisión" ;;
+    esac
+  fi
+  workspace_matches "$(sget "$f" workspace)" "$path" &&
+    status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" ||
+    die "$f: concilia el panel $pane antes de repetir la revisión"
+  case "$status" in
+    working|blocked)
+      local dirty
+      dirty="$(git -C "$path" status --porcelain --untracked-files=all)" &&
+        [ "$(head_of "$f")" = "$start" ] && [ -z "$dirty" ] ||
+        die "$f: cambió la copia durante la revisión. Concilia el panel $pane"
+      [ -z "$kind" ] || [ "$kind" = "$agent" ] || die "$f ya tiene un revisor en $pane"
+      say "$f: revisión en curso por $agent, panel $pane, ronda $(sget "$f" round)"
+      return 0 ;;
+    idle)
+      worker_state "$f"
+      case "$STATE" in
+        aprobado|rechazado) say "$f ya tiene veredicto: $STATE"; return 0 ;;
+        problema) # Solo se puede repetir un informe ya entregado y ambiguo.
+          if [ "$INVALID_VERDICT" = 1 ]; then return 1; fi ;;
+      esac ;;
+  esac
+  die "$f: concilia el panel $pane. Se mantiene la revisión de $agent"
+}
+
 cmd_review() {
   local f="$1" kind="${2:-}"
   require_active "$f"
@@ -1322,6 +1382,10 @@ cmd_review() {
   if [ "$(sget "$f" role)" = implementer ]; then
     worker_state "$f"
     [ "$STATE" = terminado ] || die "$f todavía no está terminada (está: $STATE${REASON:+, $REASON})"
+  elif [ -z "$(sget "$f" stopped)" ]; then
+    if existing_review "$f" "$kind"; then return 0; fi
+  elif [ "$command_name" != start ]; then
+    die "$f está detenida. Usa start para reanudarla"
   fi
   if [ -z "$kind" ]; then
     kind="$(pick_agent "$(implementers "$f")")"
@@ -1340,6 +1404,13 @@ cmd_fix() { # feature agente motivo
   [ "$fixes" -le "$MAX_FIXES" ] || die "$f lleva $MAX_FIXES rondas de corrección sin cerrarse: decide tú cómo seguir (progress/review_$f.md en $(sget "$f" path))"
   ensure_session
   require_capacity "$f" "$(sget "$f" path)"
+  if [ "$command_name" = fix ] && [ "$(sget "$f" role)" = reviewer ]; then
+    worker_state "$f" retry
+    case "$STATE" in
+      aprobado|rechazado) ;;
+      *) die "$f: se necesita un veredicto antes de corregir" ;;
+    esac
+  fi
   if [ "$why" = reinicio ] && [ "$(sget "$f" role)" = reviewer ]; then
     # Solo worker_state puede confirmar la pérdida de una revisión intacta.
     kind="$(sget "$f" rev_agent)"
@@ -1571,11 +1642,6 @@ cmd_run() {
       [ -z "$(sget "$f" stopped)" ] || continue
       worker_state "$f"
       state="$STATE"
-      case "$state" in
-        aprobado|rechazado) round_outcome "$(sget "$f" launch_id)" ok ;;
-        terminado) if is_spec "$f"; then round_outcome "$(sget "$f" launch_id)" ok; fi ;;
-      esac
-      if [ "$state" = rechazado ]; then round_outcome "$(sget "$f" implementation_round)" failed; fi
       if [ -n "${SPEC_QUEUE:-}" ] && [ "$state" = trabajando ] && [ "$(sget "$f" notified)" != activo ]; then
         event "$f: autor activo"
         sset "$f" notified activo
@@ -1830,7 +1896,7 @@ case "$command_name" in
     for arg in "$@"; do
       case "$arg" in
         --apply) team_lock; break ;;
-        --store*) die "el adaptador registra sus propias salidas" ;;
+        --store*|--build-dir*) die "el adaptador registra sus propias salidas" ;;
       esac
     done ;;
   cleanup)

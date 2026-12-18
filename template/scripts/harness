@@ -75,12 +75,22 @@ cmd_check() {
     return
   fi
   # El filtro solo reduce la salida de éxito. pipefail preserva el resultado.
-  HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh | awk '
+  HARNESS_BRIEF=1 HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh | awk '
+    /^HARNESS_RECEIPT [a-z]+$/ {
+      steps = steps (nsteps ? ", " : "") $2
+      nsteps++
+      if ($2 == "test") cached_test=1
+      next
+    }
+    function receipts() {
+      if (nsteps) print "Reutilizados " nsteps " · " steps (cached_test ? " · pruebas ejecutadas ahora 0" : "")
+      nsteps=0
+    }
     /❌|falló \(exit/ { failed=1 }
-    /Todo verde|Resultado parcial|Verde sin/ { finished=1 }
+    /Todo verde|Resultado parcial|Verde sin/ { receipts(); finished=1 }
     failed || /⚠|Pruebas acreditadas|^  Perfil |^  Features:|Todo verde|Resultado parcial|Verde sin/ { print; next }
     { recent[++n%4]=$0 }
-    END { if (!finished && !failed) for (i=(n>4?n-3:1); i<=n; ++i) print recent[i%4] }
+    END { receipts(); if (!finished && !failed) for (i=(n>4?n-3:1); i<=n; ++i) print recent[i%4] }
   '
 }
 

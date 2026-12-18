@@ -55,6 +55,13 @@ remotos, procesos independientes ni otras máquinas.
 
 ## Continuar tras un corte
 
+Si repetiste `bash scripts/agent-team review a codex` mientras Codex seguía
+revisando la misma versión de `a`, el coordinador muestra el panel y la ronda
+actuales. Conserva la reserva incluso cuando el cliente espera una respuesta.
+Si no puede confirmar la copia, la sesión o el panel, consulta
+`bash scripts/agent-team status` y comprueba la actividad en Herdr antes
+de reintentar. Una pausa deliberada se reanuda con `start`.
+
 Vuelve a ejecutar `bash scripts/agent-team run`. Si se estaban preparando
 especificaciones, repite `bash scripts/agent-team specs --all` o la selección
 original. No se instala ningún servicio de arranque al iniciar el sistema.
@@ -158,6 +165,38 @@ comandos fuera del equipo pueden carecer de esta variable.
 La vista indica si se cerró la copia y cuánto ocupan sus salidas. Los archivos
 ignorados dentro de la copia siguen protegidos, cualquiera que sea su nombre.
 
+### Salidas por adaptador
+
+En un script de compilación que se ejecute desde la raíz de una copia activa,
+elige solo las líneas de tu herramienta. Usa `set -e` para detener el script si
+no se puede confirmar la identidad del directorio.
+
+```bash
+set -e
+if [ -n "${HARNESS_RUN_DIR:-}" ]; then
+  CARGO_TARGET_DIR="$(python3 -I lib/harness/artifacts.py --build-dir cargo)"
+  export CARGO_TARGET_DIR
+
+  build="$(python3 -I lib/harness/artifacts.py --build-dir cmake)"
+  cmake -S . -B "$build"
+  cmake --build "$build"
+
+  VITEST_CACHE_DIR="$(python3 -I lib/harness/artifacts.py --build-dir vitest)"
+  export VITEST_CACHE_DIR
+fi
+```
+
+Para Vitest, el proyecto debe conectar `cacheDir` con
+`process.env.VITEST_CACHE_DIR` en su configuración. Cada etiqueta identifica
+una carpeta dentro de la ejecución. El adaptador crea la carpeta y comprueba
+su identidad al volver a usarla. Rechaza carpetas preexistentes sin registro.
+
+Consulta los KiB de cada adaptador con `bash scripts/harness team inventory`.
+Mover salidas permite retirar una copia limpia, pero los datos siguen ocupando
+espacio. Los directorios de compilación se conservan para revisión manual.
+Solo los archivos registrados mediante `--store` pueden optar a la retirada
+automática. Un archivo desconocido como `.env` impide retirar el conjunto.
+
 ### Supervisar recursos
 
 Desde la copia principal, abre otra terminal y ejecuta
@@ -186,7 +225,10 @@ Una caché declarada que falte bloquea la admisión. Para ejecuciones con
 el comando y al terminar. Vigila la instalación, las verificaciones de los
 trabajadores y el candidato de integración. Incluye el directorio temporal
 y las cachés configuradas. Si se cruza `MIN_FREE_DISK_MIB` o se supera un
-tope, interrumpe el grupo del comando y devuelve 75. En integración esto
+tope, interrumpe el grupo del comando y devuelve 75. Espera a que dejen de
+ejecutarse los miembros del grupo aunque el proceso principal termine antes.
+Usa `/bin/ps` para comprobar el grupo y conserva el identificador del líder
+hasta terminar las comprobaciones y el envío de señales. En integración esto
 detiene la entrega sin enviar una ronda correctiva. Revisa el registro de
 la copia y el espacio disponible antes de reintentar.
 

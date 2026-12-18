@@ -83,42 +83,95 @@ class Monitor:
             raise ValueError('se superó TEAM_OUTPUT_LIMIT_MIB')
 
 
-def interrupt(signum, frame):
-    raise SystemExit(128 + signum)
+def group_state(pgid):
+    """El líder sigue sin recoger. Los zombis ya no pueden escribir."""
+    rows = subprocess.check_output(['/bin/ps', '-ax', '-o', 'pgid=', '-o', 'pid=', '-o', 'stat='],
+                                   timeout=10).splitlines()
+    if not rows:
+        raise ValueError('no se pudo consultar el grupo supervisado')
+    active = leader = False
+    for row in rows:
+        group, pid, state = row.split()
+        if int(group) == pgid and not state.startswith(b'Z'):
+            active = True
+            leader |= int(pid) == pgid
+    return active, leader
+
+
+def stop_group(pid):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            if not group_state(pid)[0]:
+                return
+            raise
+        until = time.monotonic() + 0.4
+        while group_state(pid)[0]:
+            if sig == signal.SIGTERM and time.monotonic() >= until:
+                break
+            time.sleep(0.05)
+        else:
+            return
 
 
 def supervise(command):
     monitor = Monitor()
     monitor.sample()
+    interrupted = None
+
+    def interrupt(signum, frame):
+        # No interrumpir el arranque ni abandonar la limpieza por otra señal.
+        nonlocal interrupted
+        interrupted = signum
+
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
     env = dict(os.environ, HARNESS_SUPERVISED='1')
     child = subprocess.Popen(command, env=env, start_new_session=True)
+    complete = False
     try:
+        sample_at = time.monotonic() + 1
+        can_peek = hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')
+        leader_done = False
         while True:
-            try:
-                code = child.wait(timeout=1)
-            except subprocess.TimeoutExpired:
+            if interrupted:
+                return 128 + interrupted
+            # WNOWAIT evita recoger al líder. Sin waitid, ps también
+            # distingue su salida de la de los demás miembros del grupo.
+            if can_peek and not leader_done:
+                info = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                alive = not (info and info.si_pid)
+                active = alive or group_state(child.pid)[0]
+            else:
+                active, alive = group_state(child.pid)
+            if not active:
+                break
+            if not alive and not leader_done:
+                leader_done = True
                 monitor.sample()
-                continue
-            monitor.sample()
-            break
-        return code if code >= 0 else 128 - code
+                sample_at = time.monotonic() + 1
+            if time.monotonic() >= sample_at:
+                monitor.sample()
+                sample_at = time.monotonic() + 1
+            time.sleep(0.05 if not leader_done else 0.1)
+        monitor.sample()
+        complete = True
     except RESOURCE_ERRORS as exc:
-        # Conservar la causa original aunque falle la señal al grupo de procesos.
         print('Pausa por recursos:', exc, file=sys.stderr, flush=True)
         return 75
     finally:
-        if child.returncode is None:
-            # El PID del hijo sigue reservado hasta wait(). Solo su grupo.
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(child.pid, sig)
-                except ProcessLookupError:
-                    break
-                if sig == signal.SIGTERM:
-                    time.sleep(0.4)
-            child.wait()
+        # Nunca enviar una señal después de wait(). Hasta entonces el sistema
+        # no puede reutilizar el identificador del líder de nuestra sesión.
+        try:
+            if not complete:
+                stop_group(child.pid)
+        finally:
+            code = child.wait()
+    return code if code >= 0 else 128 - code
 
 
 if __name__ == '__main__':

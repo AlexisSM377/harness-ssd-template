@@ -42,7 +42,7 @@ allocated_kib() {
 }
 
 cmd_inventory() {
-  local file f path reason dir run identity created age now size
+  local file f path reason dir run identity created age now size label
   now="$(date +%s)"
   say "Vista previa en KiB. Se conservan todas las rutas."
   for file in "$WORK"/state/* "$WORK"/cleanup/*; do
@@ -79,6 +79,19 @@ cmd_inventory() {
     else reason="estado desconocido"
     fi
     printf '%s %s %s KiB · %s h · %s · uid:dispositivo:inode=%s · %q\n' "$run" "$f" "$size" "$age" "$reason" "$identity" "$path"
+    if [ -d "$dir/adapters" ] && [ ! -L "$dir/adapters" ]; then
+      for file in "$dir"/adapters/*; do
+        [ -f "$file" ] && [ ! -L "$file" ] || continue
+        label="${file##*/}"
+        if [[ "$label" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$ ]] &&
+           [ -d "$path/$label" ] && [ ! -L "$path/$label" ] &&
+           [ "$(disk_identity "$path/$label")" = "$(cat "$file")" ]; then
+          printf '  adaptador %s · %s KiB · conservación manual\n' "$label" "$(allocated_kib "$path/$label")"
+        else
+          say "  directorio de adaptador sin verificar, se conserva"
+        fi
+      done
+    fi
   done
 }
 

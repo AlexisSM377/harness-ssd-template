@@ -76,7 +76,7 @@ cat >bin/pnpm <<'BASH'
 #!/usr/bin/env bash
 [ "$1 $2 $3 $4" = "--dir web test --reporter=junit" ] || exit 2
 touch web-ran
-if [ "${NO_XML:-0}" != 1 ]; then cp web.xml "${5#--outputFile=}"; fi
+if [ "${NO_XML:-0}" != 1 ]; then cat web.xml >"${5#--outputFile=}"; fi
 exit "${VITEST_EXIT:-0}"
 BASH
 chmod +x bin/cargo bin/pnpm
@@ -119,3 +119,32 @@ cp valid.log rust.log
 printf '<testsuite tests="0"/>\n' >web.xml
 reject_mixed
 echo 'PASS: Cargo + Vitest'
+
+# Informes largos, interrupción y presupuesto independiente del log.
+printf '<testsuite tests="1"><testcase name="web"/></testsuite>\n' >web.xml
+python3 - <<'PY' >rust.log
+print('running 1024 tests')
+for n in range(1024):
+    print('test', 'caso_' + str(n) + '_' + 'a'*970, '... ok')
+print('test result: ok. 1024 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s')
+PY
+TEST_REPORT_MAX_KIB=4096 mixed
+[ "$(validate junit)" = 1025 ]
+rm report web-ran
+# Cada entrada cabe por separado en 1000 KiB, la suma en JUnit no.
+TEST_REPORT_MAX_KIB=1000 reject_mixed
+grep -Fq 'JUnit combinado: se superó TEST_REPORT_MAX_KIB' output
+rm web-ran
+TEST_REPORT_MAX_KIB=8 reject_mixed
+grep -Fq 'Cargo: se superó TEST_REPORT_MAX_KIB' output
+[ ! -f web-ran ]
+sed '$d' rust.log >truncated
+mv truncated rust.log
+reject_mixed
+cp valid.log rust.log
+python3 -c 'print("<testsuite><testcase name=\""+"a"*16384+"\"/></testsuite>")' > web.xml
+TEST_REPORT_MAX_KIB=8 reject_mixed
+grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB' output
+printf '<testsuite><testcase name="interrumpido"/>' >web.xml
+reject_mixed
+echo 'PASS: 1025 casos, informes truncados y exceso de Cargo y Vitest'

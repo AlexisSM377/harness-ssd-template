@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
+import time
 import xml.etree.ElementTree as ET
 
 
@@ -119,12 +121,12 @@ def go_json(raw):
     return count
 
 
-def cargo_junit(raw):
+def cargo_junit(lines):
     """Libtest estable con --format pretty y sin color. Cada binario tiene su plan."""
     root = ET.Element('testsuites')
     suite = None
     passed = 0
-    for line in raw.decode('utf-8').splitlines():
+    for line in lines:
         if not line.strip():
             continue
         if suite is None:
@@ -164,11 +166,108 @@ def cargo_junit(raw):
     return root
 
 
-def write_junit(root):
+def write_junit(root, limit=None):
     raw = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+    if limit and len(raw) > limit:
+        overflow('JUnit combinado')
     require(junit(raw) > 0)
     with Path(os.environ['HARNESS_TEST_REPORT']).open('xb') as target:
         target.write(raw)
+
+
+def report_limit():
+    value = os.environ.get('TEST_REPORT_MAX_KIB', '16384')
+    if not re.fullmatch(r'[1-9][0-9]{0,5}', value):
+        raise SystemExit('TEST_REPORT_MAX_KIB debe ser un entero positivo de hasta seis cifras.')
+    return int(value) * 1024
+
+
+def overflow(step):
+    raise SystemExit(f'{step}: se superó TEST_REPORT_MAX_KIB. Informe descartado.')
+
+
+def cargo_lines(stream, limit, echo=False):
+    while True:
+        line = stream.readline(limit + 1)
+        if not line:
+            return
+        limit -= len(line)
+        if limit < 0:
+            overflow('Cargo')
+        if echo:
+            sys.stdout.buffer.write(line)
+        yield line.decode('utf-8').rstrip('\r\n')
+
+
+def check_exit(child):
+    code = child.wait()
+    if code:
+        raise SystemExit(code if code > 0 else 128 - code)
+
+
+def cancel(child):
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
+def cargo_report(args, limit):
+    with subprocess.Popen(args, stdout=subprocess.PIPE) as child:
+        lines = cargo_lines(child.stdout, limit, echo=True)
+        try:
+            try:
+                report = cargo_junit(lines)
+            except ValueError:
+                # Conservar también el diagnóstico tras el primer fallo.
+                for _ in lines:
+                    pass
+                check_exit(child)
+                raise
+            check_exit(child)
+            return report
+        finally:
+            cancel(child)
+
+
+def vitest_report(args, path, limit):
+    # Separar el informe de la salida de pnpm sin copiar un XML al disco.
+    os.mkfifo(path, 0o600)
+    raw = bytearray()
+    with open(path, 'rb', buffering=0, opener=lambda p, f: os.open(p, f | os.O_NONBLOCK)) as stream:
+        with subprocess.Popen([*args, '--outputFile=' + str(path)]) as child:
+            try:
+                while True:
+                    done = child.poll() is not None
+                    block = stream.read(min(65536, limit + 1 - len(raw)))
+                    if block:
+                        raw.extend(block)
+                        if len(raw) > limit:
+                            overflow('Vitest')
+                    elif done:
+                        break
+                    else:
+                        time.sleep(0.02)
+                check_exit(child)
+            finally:
+                cancel(child)
+    require(path.is_fifo() and junit(raw) > 0)
+    return xml(raw)
+
+
+def mixed(directory, manifest, web_dir, limit):
+    cargo = ['cargo', 'test', '--locked', '--manifest-path', manifest,
+             '--color', 'never', '--', '--format', 'pretty', '--color', 'never']
+    web = ['pnpm', '--dir', web_dir, 'test', '--reporter=junit']
+    cargo_suite = cargo_report(cargo, limit)
+    web_suite = vitest_report(web, Path(directory)/'vitest.xml', limit)
+    root = ET.Element('testsuites')
+    ET.SubElement(root, 'testsuites', name='cargo').append(cargo_suite)
+    ET.SubElement(root, 'testsuites', name='vitest').append(web_suite)
+    write_junit(root, limit)
 
 
 def merge_junit(paths):
@@ -191,8 +290,14 @@ def merge_junit(paths):
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1] == 'mixed':
+            directory, manifest, web_dir = sys.argv[2:]
+            mixed(directory, manifest, web_dir, report_limit())
+            sys.exit(0)
         if sys.argv[1] == 'cargo-junit':
-            write_junit(cargo_junit(Path(sys.argv[2]).read_bytes()))
+            limit = report_limit()
+            with Path(sys.argv[2]).open('rb') as stream:
+                write_junit(cargo_junit(cargo_lines(stream, limit)), limit)
             sys.exit(0)
         if sys.argv[1] == 'merge-junit':
             merge_junit(sys.argv[2:])

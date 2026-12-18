@@ -2,7 +2,7 @@
 # apply-template.sh — instala o actualiza el harness SDD en un proyecto
 #
 # Instalar:    ./apply-template.sh [--preguntar] <dir-proyecto-destino> <nombre-proyecto> [stack]
-# Actualizar:  ./apply-template.sh --upgrade [--dry-run] [--repair-modules] [--strict] <dir-proyecto-destino>
+# Actualizar:  ./apply-template.sh --upgrade [--dry-run] [--repair-modules] [--repair-gitignore] [--strict] <dir-proyecto-destino>
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,7 +12,7 @@ TAB="$(printf '\t')"
 
 usage() {
   echo "Uso: $0 [--preguntar] <dir-proyecto-destino> <nombre-proyecto> [stack]"
-  echo "     $0 --upgrade [--dry-run] [--repair-modules] [--strict] <dir-proyecto-destino>"
+  echo "     $0 --upgrade [--dry-run] [--repair-modules] [--repair-gitignore] [--strict] <dir-proyecto-destino>"
   echo ""
   echo "  <dir-proyecto-destino>  Debe existir ya (este script no lo crea)."
   echo "  <nombre-proyecto>       Sustituye {{PROJECT_NAME}} en los archivos copiados."
@@ -28,6 +28,7 @@ usage() {
   echo "              Nunca toca specs, estado ni configuración del proyecto."
   echo "  --dry-run   Con --upgrade: muestra el plan sin cambiar nada."
   echo "  --strict    Con --upgrade: falla si quedan módulos ausentes o excluidos de Git."
+  echo "  --repair-gitignore Con --upgrade: retira el bloque antiguo que oculta código en lib/."
   echo "  --repair-modules Con --upgrade: recupera módulos ausentes sin historial en Git."
   echo "  --preguntar Al instalar: pregunta el perfil, las rutas críticas y los controles"
   echo "              obligatorios y los deja en init.config.sh (Enter deja cada uno vacío)."
@@ -38,6 +39,7 @@ usage() {
 upgrade=false
 strict=false
 repair_modules=false
+repair_gitignore=false
 dry_run=false
 ask=false
 positional=()
@@ -46,6 +48,7 @@ for arg in "$@"; do
     --upgrade) upgrade=true ;;
     --strict) strict=true ;;
     --repair-modules) repair_modules=true ;;
+    --repair-gitignore) repair_gitignore=true ;;
     --dry-run) dry_run=true ;;
     --preguntar) ask=true ;;
     -h|--help) usage ;;
@@ -59,6 +62,7 @@ if [ "$upgrade" = true ]; then
   [ "$ask" = false ] || { echo "--preguntar solo se usa al instalar" >&2; usage; }
 else
   [ "$strict" = false ] || { echo "--strict requiere --upgrade" >&2; usage; }
+  [ "$repair_gitignore" = false ] || { echo "--repair-gitignore requiere --upgrade" >&2; usage; }
   [ "$repair_modules" = false ] || { echo "--repair-modules requiere --upgrade" >&2; usage; }
   [ "$dry_run" = false ] || { echo "--dry-run solo se usa con --upgrade" >&2; usage; }
   [ "${#positional[@]}" -ge 2 ] && [ "${#positional[@]}" -le 3 ] || usage
@@ -535,9 +539,89 @@ recover_ignored_module() {
   return 1
 }
 
+ignore_repo=(git -C "$DEST_DIR")
+
+# f4c60ac podía convertir una exclusión personal en una regla compartida.
+# Examinar los bytes exactos y probar el resultado sin exclusiones personales.
+legacy_ignore() {
+  local file="$DEST_DIR/.gitignore" candidate="$WORK_DIR/legacy/.gitignore" rc=0
+  [ "$upgrade" = true ] && [ -f "$file" ] || return 0
+  safe_path .gitignore || return 1
+  grep -Fq '# Harness SDD: solo los módulos distribuidos' "$file" || return 0
+  grep -Fq '/lib/*' "$file" || return 0
+  mkdir "$WORK_DIR/legacy"
+  cp "$file" "$WORK_DIR/ignore.before"
+  python3 -I - "$WORK_DIR/ignore.before" "$candidate" <<'PYIGNORE' || rc=$?
+from pathlib import Path
+import sys
+
+data = Path(sys.argv[1]).read_bytes()
+header = b'# Harness SDD: solo los m\xc3\xb3dulos distribuidos'
+names = 'artifacts limits providers reports routing statements subscriptions unittest_tap'.split()
+prefix = [header, b'!/lib/', b'/lib/*', b'!/lib/harness/', b'/lib/harness/*']
+lines = data.splitlines(keepends=True)
+plain = [line.rstrip(b'\r\n') for line in lines]
+starts = [i for i, line in enumerate(plain) if line == header and
+          (plain[i+1:i+2] == [b'!/lib/'] or b'/lib/*' in plain[i+1:i+5])]
+if len(starts) != 1:
+    sys.exit(2)
+i = starts[0]
+# f4c60ac distribuía ocho módulos. En 8dafd71 el mismo encabezado
+# también se usaba para diez módulos con una exclusión del proyecto.
+for modules in (names, sorted(names + ['dashboard', 'supervisor'])):
+    expected = prefix + [f'!/lib/harness/{name}.py'.encode() for name in modules]
+    end = i + len(expected)
+    if plain[i:end] == expected and (end == len(plain) or not plain[end]):
+        break
+else:
+    sys.exit(2)
+Path(sys.argv[2]).write_bytes(b''.join(lines[:i] + lines[end:]))
+PYIGNORE
+  if [ "$rc" != 0 ]; then
+    echo "AVISO: bloque antiguo de .gitignore modificado o ambiguo. Revisión manual de /lib/* necesaria."
+    [ "$repair_gitignore" = false ] && [ "$strict" = false ]
+    return
+  fi
+  git init -q --template= "$WORK_DIR/legacy"
+  mkdir "$WORK_DIR/legacy/lib"
+  rc=0
+  git -C "$WORK_DIR/legacy" -c core.excludesFile=/dev/null check-ignore -q -- lib || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "Se mantiene la exclusión de lib/ definida por el proyecto y sus excepciones."
+    return 0
+  fi
+  [ "$rc" = 1 ] || return 1
+  echo "AVISO: el bloque antiguo /lib/* puede ocultar código nuevo como lib/app/nuevo.py."
+  echo "Revisa el diff antes de usar --upgrade --repair-gitignore. Comprueba los archivos que pasarían a ser visibles."
+  diff -U0 "$WORK_DIR/ignore.before" "$candidate" || [ "$?" = 1 ] || return 1
+  if [ "$repair_gitignore" = false ]; then
+    [ "$strict" = false ] || [ "$dry_run" = true ]
+    return
+  fi
+  if [ "$dry_run" = true ]; then
+    # Evaluar el archivo propuesto con el índice y las exclusiones privadas
+    # originales. El directorio de prueba solo contiene reglas de Git.
+    local gitdir sub
+    if gitdir="$(git -C "$DEST_DIR" rev-parse --absolute-git-dir 2>/dev/null)"; then
+      mkdir -p "$WORK_DIR/legacy/lib/harness"
+      for sub in lib lib/harness scripts; do
+        if [ -f "$DEST_DIR/$sub/.gitignore" ]; then
+          safe_path "$sub/.gitignore" || return 1
+          mkdir -p "$WORK_DIR/legacy/$sub"
+          cp "$DEST_DIR/$sub/.gitignore" "$WORK_DIR/legacy/$sub/.gitignore"
+        fi
+      done
+      ignore_repo=(git -C "$WORK_DIR/legacy" --git-dir="$gitdir" --work-tree="$WORK_DIR/legacy")
+    fi
+    return 0
+  fi
+  cmp -s "$file" "$WORK_DIR/ignore.before" || { echo ".gitignore cambió durante la revisión"; return 1; }
+  write_file "$candidate" "$file"
+}
+
 check_git_exclusions() {
   local file rel rule ignore="$DEST_DIR/.gitignore" rules="$WORK_DIR/exceptions" rc=0
-  local -a repo=(git -C "$DEST_DIR")
+  local -a repo=("${ignore_repo[@]}")
   command -v git >/dev/null || return 0
   if ! git -C "$DEST_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
     # Un proyecto puede tener .gitignore antes de su primer git init.
@@ -577,7 +661,7 @@ check_git_exclusions() {
         continue ;;
     esac
     if [ ! -s "$rules" ]; then
-      printf '\n# Harness SDD: solo los módulos distribuidos\n' >"$rules"
+      printf '\n# Harness SDD: excepciones del proyecto para módulos distribuidos\n' >"$rules"
       # En la simulación una carpeta futura necesita la barra final.
       if "${repo[@]}" check-ignore -q -- lib ||
          { [ ! -d "$DEST_DIR/lib" ] && "${repo[@]}" check-ignore -q -- lib/; }; then
@@ -626,6 +710,7 @@ NL='
 '
 PLACEHOLDER_FILES="$NL$(cd "$TEMPLATE_DIR" && grep -rlE '\{\{(PROJECT_NAME|STACK)\}\}' . || true)$NL"
 template_hashes >"$WORK_DIR/hashes"
+legacy_ignore
 
 while IFS= read -r entry; do
   new_hash="${entry%% *}"
@@ -865,24 +950,28 @@ echo ""
 if [ "$upgrade" = true ] && [ -f "$DEST_DIR/init.config.sh" ] && [ -f "$TEMPLATE_DIR/init.config.sh" ]; then
   new_options="$(awk '
     FILENAME == ARGV[1] {
-      sub(/^[[:space:]]*(export[[:space:]]+)?/, "")
-      if (match($0, /^#? ?[A-Z][A-Z0-9_]*=/)) { v = substr($0, RSTART, RLENGTH); gsub(/[# =]/, "", v); have[v] = 1 }
+      sub(/^[[:space:]]*(#[ ]?)?(export[[:space:]]+)?/, "")
+      if (match($0, /^[A-Z][A-Z0-9_]*=/)) have[substr($0, 1, RLENGTH-1)] = 1
       next
     }
-    { # La plantilla, por párrafos separados por líneas en blanco
-      if ($0 ~ /^[[:space:]]*$/) { flush(); next }
-      block = block ($0 ~ /^#/ ? "" : "# ") $0 "\n"
-      if (match($0, /^#? ?[A-Z][A-Z0-9_]*=/)) { v = substr($0, RSTART, RLENGTH); gsub(/[# =]/, "", v); vars = vars " " v }
-    }
-    function flush(   n, i, list, missing) {
-      if (block != "" && vars != "") {
-        n = split(vars, list, " "); missing = 1
-        for (i = 1; i <= n; i++) if (list[i] == "PROJECT_NAME" || have[list[i]]) missing = 0
-        if (missing) printf "%s\n", block
+    /^[[:space:]]*$/ { note = ""; used = 0; next }
+    /^#? ?[A-Z][A-Z0-9_]*=/ {
+      name = $0
+      sub(/^#? ?/, "", name)
+      sub(/=.*/, "", name)
+      if (name != "PROJECT_NAME" && !have[name]) {
+        if (!used) printf "\n%s", note
+        print ($0 ~ /^#/ ? "" : "# ") $0
+        have[name] = used = 1
       }
-      block = ""; vars = ""
+      assigned = 1
+      next
     }
-    END { flush() }
+    /^#/ && !/^#  +[A-Z][A-Z0-9_]*=/ {
+      if (assigned) { note = ""; used = 0 }
+      assigned = 0
+      note = note $0 "\n"
+    }
   ' "$DEST_DIR/init.config.sh" "$TEMPLATE_DIR/init.config.sh")"
   if [ -n "$new_options" ]; then
     names="$(printf '%s\n' "$new_options" | sed -n 's/^#\{0,1\} \{0,1\}\([A-Z][A-Z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')"
@@ -926,7 +1015,7 @@ if [ "$upgrade" = true ]; then
       fi
       if git -C "$DEST_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
         rc=0
-        git -C "$DEST_DIR" check-ignore -q -- "$rel" || rc=$?
+        "${ignore_repo[@]}" check-ignore -q -- "$rel" || rc=$?
         if [ "$rc" != 1 ]; then
           echo "No se pudo confirmar la inclusión de $rel en Git. Revisa la regla y el índice." >&2
           exit 1

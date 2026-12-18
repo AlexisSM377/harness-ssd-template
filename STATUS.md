@@ -3,10 +3,17 @@
 **Última actualización**: 2026-12-18
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 28 suites en `bash tests/run.sh`
+**Pruebas**: 29 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Auditoría sobre `8dafd71`
+
+La [revisión E1–E5](plans/042-auditoria-e1-e5.md) cubre el cierre del grupo de
+procesos, las revisiones repetidas, la reparación explícita de reglas de Git,
+el historial de modelos y las opciones que faltaban al actualizar. Incluye
+mediciones de temporales y pruebas de salidas por ejecución en Linux.
 
 ## Control operativo
 

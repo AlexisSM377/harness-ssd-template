@@ -36,6 +36,9 @@ REQUIRED_TOOLS=()
 # Límite por registro de paso en modo compacto, en KiB.
 # LOG_MAX_KIB=4096
 
+# Presupuesto independiente por informe de Cargo, Vitest y JUnit combinado.
+# TEST_REPORT_MAX_KIB=16384
+
 # Trabajos por compilador en copias del equipo (Cargo, CMake y comandos
 # que lean HARNESS_BUILD_JOBS). Límites por proceso, 0 los desactiva.
 # WORKER_JOBS=1

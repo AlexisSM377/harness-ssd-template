@@ -38,6 +38,81 @@ free_ram_mib() { echo 1200; }
   team start a claude || fail 'no retomó A con dos plazas'
   counts 3 0
   [ "$(grep -cx 'a implementer claude' "$FAKE/turnos")" = 2 ] || fail 'reinicio duplicado' ;;
+M02-legacy)
+  # E3 y E5. Cuando hay historial, usar el instalador auténtico. En el
+  # checkout superficial de CI reproducir el bloque exacto de f4c60ac.
+  mkdir "$TMP_DIR/origen"
+  cd "$TMP_DIR/origen" || exit 1
+  git init -q
+  touch .gitignore
+  echo lib/ >>.git/info/exclude
+  old=f4c60ac38f3495afdb97171820e687d53d6af56e
+  if git -C "$ROOT_DIR" cat-file -e "$old^{commit}" 2>/dev/null; then
+    mkdir "$TMP_DIR/old"
+    git -C "$ROOT_DIR" archive "$old" | tar -x -C "$TMP_DIR/old"
+    bash "$TMP_DIR/old/apply-template.sh" . demo >"$OUTPUT_FILE"
+  else
+    bash "$ROOT_DIR/apply-template.sh" . demo >"$OUTPUT_FILE"
+    {
+      printf '\n# Harness SDD: solo los módulos distribuidos\n!/lib/\n/lib/*\n!/lib/harness/\n/lib/harness/*\n'
+      for name in artifacts limits providers reports routing statements subscriptions unittest_tap; do
+        echo "!/lib/harness/$name.py"
+      done
+    } >.gitignore
+    sed '/TEAM_WORKTREE_LIMIT_MIB=/d; /TEAM_OUTPUT_LIMIT_MIB=/d; /TEAM_ADAPTIVE_ROUTING=/d' init.config.sh >"$TMP_DIR/cfg"
+    cp "$TMP_DIR/cfg" init.config.sh
+    git add -f lib/harness/*.py
+  fi
+  echo 'export MIN_FREE_RAM_MIB=1357' >>init.config.sh
+  printf '\n/lib/privado/\n' >>.gitignore
+  git add -A && git commit -qm anterior
+  git clone -q --no-local . "$TMP_DIR/clon"
+  cd "$TMP_DIR/clon" || exit 1
+  mkdir -p lib/app
+  touch lib/app/nuevo.py
+  git check-ignore -q lib/app/nuevo.py || fail 'falta la regla heredada'
+  upgrade() { bash "$ROOT_DIR/apply-template.sh" --upgrade "$@" . >"$OUTPUT_FILE" 2>&1; }
+  upgrade --dry-run
+  assert_contains "$OUTPUT_FILE" '--repair-gitignore'
+  assert_contains "$OUTPUT_FILE" '-/lib/*'
+  for option in TEAM_WORKTREE_LIMIT_MIB TEAM_OUTPUT_LIMIT_MIB TEAM_ADAPTIVE_ROUTING; do
+    assert_contains "$OUTPUT_FILE" "$option"
+  done
+  upgrade --dry-run --repair-gitignore --strict
+  git diff --exit-code || fail 'escritura en simulación'
+  if upgrade --strict; then fail 'bloque heredado sin resolver'; fi
+  git diff --exit-code || fail 'falló la reversión'
+  cp .gitignore "$TMP_DIR/ignore"
+  sed 's|!/lib/harness/limits.py|!/lib/harness/personal.py|' "$TMP_DIR/ignore" >.gitignore
+  cp .gitignore "$TMP_DIR/edited"
+  if upgrade --repair-gitignore; then fail 'aceptó bloque editado'; fi
+  cmp .gitignore "$TMP_DIR/edited"
+  cp "$TMP_DIR/ignore" .gitignore
+  upgrade --repair-gitignore --strict
+  cp init.config.sh "$TMP_DIR/once"
+  upgrade --repair-gitignore --strict
+  cmp init.config.sh "$TMP_DIR/once"
+  for option in TEAM_WORKTREE_LIMIT_MIB TEAM_OUTPUT_LIMIT_MIB TEAM_ADAPTIVE_ROUTING; do
+    [ "$(grep -c "^# $option=" init.config.sh)" -eq 1 ] || fail "$option duplicada o ausente"
+  done
+  assert_contains init.config.sh 'export MIN_FREE_RAM_MIB=1357'
+  git add -A
+  git ls-files --error-unmatch lib/app/nuevo.py >/dev/null
+  git check-ignore -q lib/privado/key || fail 'se perdió una regla propia'
+  for file in "$ROOT_DIR"/template/lib/harness/*.py; do
+    git ls-files --error-unmatch "lib/harness/${file##*/}" >/dev/null
+  done
+  { echo lib/; cat "$TMP_DIR/ignore"; } >.gitignore
+  upgrade --repair-gitignore --strict
+  git check-ignore -q --no-index lib/app/nuevo.py || fail 'se perdió lib/ del proyecto'
+  # La generación posterior también incluía dashboard y supervisor.
+  awk '{print}
+       $0=="!/lib/harness/artifacts.py" {print "!/lib/harness/dashboard.py"}
+       $0=="!/lib/harness/subscriptions.py" {print "!/lib/harness/supervisor.py"}' "$TMP_DIR/ignore" >"$TMP_DIR/ten"
+  { echo lib/; cat "$TMP_DIR/ten"; } >.gitignore
+  cp .gitignore "$TMP_DIR/intentional"
+  upgrade --repair-gitignore --strict
+  cmp .gitignore "$TMP_DIR/intentional" ;;
 M02|M02-clone)
   mkdir "$TMP_DIR/origen"
   cd "$TMP_DIR/origen" || exit 1

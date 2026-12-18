@@ -1,6 +1,6 @@
 # Implementation Plans
 
-Plans 032–041 cover changes after `v2.0.0`. This repository maintains the
+Plans 032–042 cover changes after `v2.0.0`. This repository maintains the
 template and its Bash commands. A standalone CLI/TUI would be a separate
 project. See the [operations guide](../template/docs/team-operations.md)
 for configuration and limitations.
@@ -33,6 +33,7 @@ subagents — repo is small enough for a direct pass).
 | 038  | [Piloto de suscripciones](038-piloto-suscripciones.md) | P1 | M | 037 | Lecturas reales de cuota y ciclo de ejemplo |
 | 039  | [Revisión de integración F01–F08](039-revision-integracion.md) | P1 | M | 038 | Integrado en `f4c60ac` |
 | 040 | [Auditoría de main M01–M05](040-revision-main.md) | P1 | M | 039 | Integrado en `main` |
+| 042 | [Auditoría E1–E5 y uso de disco](042-auditoria-e1-e5.md) | P1 | M | 041 | Validación local |
 | 041 | [Control operativo del equipo](041-control-operativo.md) | P1 | M | 040 | Integrado en `main` |
 | 033  | [Integración y recursos V11–V18](033-integracion-y-recursos.md) | P1 | M | 032 | Implementado en `main` |
 | 032  | [Regresiones V01–V10 de Harness SDD 2.0](032-auditoria-v01-v10.md) | P1 | M | 031 | Implementado en `main` |

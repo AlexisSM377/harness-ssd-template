@@ -21,6 +21,11 @@ del fallo. El código de salida del verificador se propaga. Los registros en
 `.harness-logs/` siguen sujetos a `LOG_MAX_KIB`. Consulta solo el fragmento
 que necesites. Esta opción no cambia las pruebas elegidas ni el perfil.
 
+Durante el desarrollo, `bash scripts/harness check --brief` resume los
+recibos usados. Si aparecen `Reutilizados 2 · build, test · pruebas ejecutadas ahora 0`,
+el resultado de las pruebas procede de una ejecución anterior. Para obtener
+evidencia nueva conserva `--fresh` en la entrega.
+
 Configura en `init.config.sh` el build y la suite completa del proyecto. El
 init completo mide instalación, build y tests por separado.
 
@@ -130,7 +135,7 @@ declara el directorio superior del proyecto.
 
 ```bash
 TEST_REPORT_FORMAT=tap
-TEST_CMD='python3 -I lib/harness/unittest_tap.py discover -s tests -t .'
+TEST_CMD='python3 -I -B lib/harness/unittest_tap.py discover -s tests -t .'
 ```
 
 Para una carpeta `tests/` sin `__init__.py`, puedes autorizar explícitamente
@@ -140,11 +145,13 @@ los paquetes del usuario.
 
 ```bash
 TEST_REPORT_FORMAT=tap
-TEST_CMD='python3 -I lib/harness/unittest_tap.py --project-root discover -s tests'
+TEST_CMD='python3 -I -B lib/harness/unittest_tap.py --project-root discover -s tests'
 ```
 
 Si ya instalaste tu paquete en el entorno virtual de pruebas puedes usar
-`discover -s tests` sin añadir rutas.
+`discover -s tests` sin añadir rutas. El adaptador desactiva la escritura
+de bytecode antes del descubrimiento, también en comandos antiguos sin `-B`.
+Así evita que los módulos importados dejen archivos `.pyc` en la copia.
 
 ### JUnit XML, Go JSON y TRX
 
@@ -201,7 +208,16 @@ omitidos. Un ejecutor Rust personalizado o una salida desconocida requieren
 su propio adaptador. Después ejecuta el script `test` del paquete web con
 el reportero JUnit de Vitest. Si falla un proceso, se conserva el error.
 Cada componente debe acreditar al menos un caso aprobado para publicar el
-informe combinado. Los temporales se crean para esa ejecución.
+informe combinado.
+
+El lector procesa Cargo por líneas y recibe el XML de Vitest por una tubería
+con nombre (FIFO) en un directorio privado de `TMPDIR`. Requiere un sistema de
+archivos compatible con FIFO. Mantiene en memoria los datos necesarios para
+validar y combinar los resultados. `TEST_REPORT_MAX_KIB` (16 384 KiB por
+defecto) se aplica por separado a la salida estándar de Cargo, el XML de
+Vitest y el JUnit final. Si se supera uno de estos límites o se interrumpe
+una suite, el paso falla y descarta el informe incompleto. `LOG_MAX_KIB`
+controla el registro compacto de forma independiente.
 
 ### Un solo informe para varios paquetes
 

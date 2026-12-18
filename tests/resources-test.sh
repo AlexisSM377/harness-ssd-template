@@ -54,5 +54,31 @@ else
 fi
 team artifacts --older-hours 0 --apply >"$tmp/again"
 grep -Fq 'Retirados: 0 bytes' "$tmp/again"
-exec 8<&-
 echo 'PASS: recursos y retirada conservadora de salidas'
+
+id="$(new_inventory builds)"
+dir="$WORK/runs/$id"
+printf 'run=%s\n' "$id" >"$WORK/state/builds"
+adapter() { HARNESS_RUN_DIR="$dir/output" python3 -I lib/harness/artifacts.py --build-dir "$1"; }
+for label in cargo cmake vitest; do
+  path="$(adapter "$label")"
+  [ "$path" = "$dir/output/$label" ] && [ "$path" = "$(adapter "$label")" ] || exit 1
+  echo demo >"$path/out"
+done
+mkdir "$dir/output/ajeno"
+if adapter ajeno 2>/dev/null; then exit 1; fi
+team inventory >"$tmp/inventory"
+grep -q 'adaptador cargo' "$tmp/inventory"
+mv "$dir/output/cargo" "$dir/output/original"
+ln -s original "$dir/output/cargo"
+if adapter cargo 2>/dev/null; then exit 1; fi
+rm "$WORK/state/builds"
+mkdir "$dir/closed"
+echo privado >"$dir/output/.env"
+team artifacts --older-hours 0 --apply >"$tmp/protected"
+[ -s "$dir/output/.env" ] && [ -s "$dir/output/original/out" ] || exit 1
+grep -Fq 'Retirados: 0 bytes' "$tmp/protected"
+# La salida ocupada debe seguir abierta durante todas las pasadas de limpieza.
+[ -f "$(cat "$tmp/ocupada")" ]
+exec 8<&-
+echo 'PASS: identidad y conservación de directorios por adaptador'

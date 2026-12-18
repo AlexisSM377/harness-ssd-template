@@ -4,6 +4,9 @@ from pathlib import Path
 import sys
 import unittest
 
+# Evitar cachés sin registrar al importar los casos del proyecto.
+sys.dont_write_bytecode = True
+
 
 class Results(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):

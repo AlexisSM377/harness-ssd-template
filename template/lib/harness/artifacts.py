@@ -63,7 +63,7 @@ def signature(file):
     return [identity(info), info.st_ctime_ns, info.st_size, digest.hexdigest()]
 
 
-def store(label):
+def active_output(label):
     require(LABEL.fullmatch(label), 'etiqueta inválida')
     output = Path(os.environ.get('HARNESS_RUN_DIR', ''))
     directory = output.parent
@@ -72,6 +72,30 @@ def store(label):
     state = work / 'state' / feature
     owned(state)
     require('run=' + directory.name in state.read_text().splitlines(), 'ejecución inactiva')
+    return directory, output
+
+
+def build_dir(label):
+    """Inventario de directorios por adaptador, sin autorizar su borrado."""
+    directory, output = active_output(label)
+    adapters = directory / 'adapters'
+    adapters.mkdir(mode=0o700, exist_ok=True)
+    owned(adapters, True)
+    path, record = output / label, adapters / label
+    if os.path.lexists(record):
+        owned(record)
+        require(identity(owned(path, True)) == record.read_text().rstrip(),
+                'cambió el directorio del adaptador')
+    else:
+        # mkdir exclusivo. Ni siquiera se adopta un directorio vacío.
+        path.mkdir(mode=0o700)
+        with record.open('x') as stream:
+            print(identity(owned(path, True)), file=stream)
+    print(path)
+
+
+def store(label):
+    directory, output = active_output(label)
     records = directory / 'records'
     records.mkdir(mode=0o700, exist_ok=True)
     owned(records, True)
@@ -147,11 +171,17 @@ def review(directory, args):
 
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument('--store', metavar='ETIQUETA')
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument('--store', metavar='ETIQUETA')
+    target.add_argument('--build-dir', metavar='ADAPTADOR')
     parser.add_argument('--older-hours', type=int, default=168)
     parser.add_argument('--min-kib', type=int, default=0)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    if args.build_dir is not None:
+        require(not args.apply, 'opciones incompatibles')
+        build_dir(args.build_dir)
+        return
     if args.store is not None:
         require(not args.apply, 'opciones incompatibles')
         store(args.store)

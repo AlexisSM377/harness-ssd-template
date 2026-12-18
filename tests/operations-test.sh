@@ -96,6 +96,33 @@ grep -q 'Instalación incompleta' "$tmp/install"
 [ ! -f lib/harness/dashboard.py ]
 echo 'PASS: estado, facturación, salida breve, modelos y actualización estricta'
 
+# La salida breve diferencia recibos de pruebas recién ejecutadas.
+(
+  unset CI HARNESS_FRESH
+  export COUNTER="$tmp/checks"
+  git init -q "$tmp/cache"
+  bash "$root/apply-template.sh" "$tmp/cache" demo >/dev/null
+  cd "$tmp/cache"
+  echo '[]' >feature_list.json
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=standard
+RESULT_CACHE="test build"
+BUILD_CMD='echo build >>"$COUNTER"'
+TEST_CMD='echo test >>"$COUNTER"; printf "1..1\nok 1 - demo\n" >"$HARNESS_TEST_REPORT"'
+CONFIG
+  git add -A
+  git -c user.name=test -c user.email=test@localhost commit -qm base
+  bash scripts/harness check --brief >"$tmp/cold"
+  bash scripts/harness check --brief >"$tmp/warm"
+  grep -q 'Reutilizados 2 · build, test · pruebas ejecutadas ahora 0' "$tmp/warm"
+  [ "$(wc -l <"$COUNTER")" -eq 2 ]
+  bash scripts/harness check --fresh --brief >"$tmp/fresh"
+  CI=true bash scripts/harness check --brief >"$tmp/ci"
+  if grep -q 'Reutilizados' "$tmp/cold" "$tmp/fresh" "$tmp/ci"; then exit 1; fi
+  [ "$(wc -l <"$COUNTER")" -eq 6 ]
+  echo 'PASS: recibos visibles y cierre fresco'
+)
+
 # Supervisor con un volumen temporal y límites artificiales. No llena el disco.
 source scripts/team-inventory
 WORK="$PWD/.agent-team"
@@ -113,3 +140,29 @@ guard true
 mkdir "$WORK/runs/$id/closed"
 [ "$(guard forecast)" -gt 0 ]
 echo 'PASS: mínimo libre y previsión solo a partir de ejecuciones cerradas'
+
+# E1. El primer proceso termina, pero otro miembro del grupo sigue escribiendo.
+export HARNESS_GUARD_LEARN=0 HARNESS_GUARD_OUTPUT=1
+sleep 60 &
+foreign=$!
+trap 'kill "$foreign" 2>/dev/null || true; wait "$foreign" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+for mode in late early; do
+  id="$(new_inventory "$mode")"
+  export HARNESS_RUN_DIR="$WORK/runs/$id/output"
+  rc=0
+  guard bash -c '
+    cd "$HARNESS_RUN_DIR" || exit 1
+    if [ "$1" = early ]; then dd if=/dev/zero of=first bs=1048576 count=2 2>/dev/null; fi
+    (trap "" TERM; sleep 1; dd if=/dev/zero of=second bs=1048576 count=2 2>/dev/null) &
+  ' _ "$mode" 2>"$tmp/$mode" || rc=$?
+  size="$(du -sk "$HARNESS_RUN_DIR" | cut -f1)"
+  sleep 1.4
+  echo "$mode: rc=$rc, $size KiB al regresar, $(du -sk "$HARNESS_RUN_DIR" | cut -f1) KiB después"
+  [ "$size" = "$(du -sk "$HARNESS_RUN_DIR" | cut -f1)" ] || exit 1
+  [ "$rc" = 75 ] && grep -q TEAM_OUTPUT_LIMIT_MIB "$tmp/$mode" || exit 1
+  if [ "$mode" = early ]; then
+    [ -s "$HARNESS_RUN_DIR/first" ] && [ ! -e "$HARNESS_RUN_DIR/second" ] || exit 1
+  fi
+  kill -0 "$foreign"
+done
+echo 'PASS: E1'

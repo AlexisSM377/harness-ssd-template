@@ -18,6 +18,12 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+Esta revisión sobre `8dafd71` añade [pruebas para E1–E5](plans/042-auditoria-e1-e5.md).
+El supervisor espera a todo el grupo de procesos y repetir `team review`
+con la misma revisión activa conserva el panel y la reserva. El resumen
+`check --brief` identifica los controles reutilizados. Las 29 suites incluyen
+la actualización de instalaciones con reglas antiguas de Git.
+
 **El commit [`c8dcd84`](https://github.com/AlexisSM377/harness-ssd-template/commit/c8dcd8486bbaabf8e808b300f4bcb24fb370f333)
 de `main` pasó las 28 suites en [Ubuntu](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332/job/155404682717)
 y [macOS](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332/job/155404683198).**
@@ -150,6 +156,20 @@ privadas de `.git/info/exclude` o de la configuración global se mantienen
 locales. El instalador muestra cómo añadir a Git cada módulo exacto tras
 revisarlo. Las reglas anidadas y los módulos personalizados requieren revisión.
 
+Una versión anterior podía dejar un bloque con `/lib/*` que ocultaba código
+nuevo de la aplicación. Para revisar el diff de la reparación sin escribir,
+ejecuta desde esta plantilla
+
+```bash
+bash apply-template.sh --upgrade --repair-gitignore --strict --dry-run <dir-proyecto>
+```
+
+Si el cambio es correcto, repite sin `--dry-run`. El instalador conserva una
+exclusión propia de `lib/` y pide revisión manual si el bloque cambió.
+Comprueba `git status --untracked-files=all` antes de añadir archivos que
+ahora sean visibles. La actualización también enumera las opciones que
+faltan en `init.config.sh` y las añade comentadas, respetando los valores locales.
+
 Si un clon recibió el manifiesto sin los módulos, revisa la propuesta con
 `bash apply-template.sh --upgrade --repair-modules --dry-run <dir-proyecto>`.
 Para aplicarla, repite la orden sin `--dry-run`. La reparación requiere
@@ -159,8 +179,8 @@ Comprueba `git diff -- .gitignore` y, después del commit,
 con `bash scripts/harness check --fresh` antes de repartir trabajo.
 Para bloquear una actualización si faltan módulos Python o Git los ignora,
 usa `--upgrade --strict`. Si falla, el instalador revierte sus escrituras.
-La vista previa estricta consulta las exclusiones vigentes antes de aplicar
-las excepciones propuestas. Revisa el índice antes de crear el commit.
+Con `--repair-gitignore`, la vista previa estricta evalúa la eliminación
+propuesta en una copia temporal. Revisa el índice antes de crear el commit.
 
 Durante una actualización real, el instalador guarda los archivos que va a
 cambiar en un diario privado en `.harness-upgrade/`. Ante un fallo o una señal
@@ -512,7 +532,8 @@ antes de repetir la orden.
   y `TEAM_OUTPUT_LIMIT_MIB` el de sus salidas administradas. El
   [supervisor](template/docs/team-operations.md#supervisar-recursos) comprueba
   el uso por muestreo. Puede haber excesos entre mediciones. Al detectar uno
-  detiene el comando supervisado y conserva los archivos.
+  detiene a los procesos de su grupo y conserva los archivos. Para separar
+  las compilaciones por ejecución consulta [las salidas por adaptador](template/docs/team-operations.md#salidas-por-adaptador).
 - **Admisión y reintentos.**
   La ruta real de trabajo se comprueba al conocerla, antes de instalar o lanzar
   el agente. `agent-team report`
@@ -542,7 +563,8 @@ recibos. Puedes comprobar el Harness sin conectar cuentas ni instalarlo
 en una aplicación propia.
 
 ```bash
-bash tests/run.sh                                  # las 28 suites de esta revisión
+bash tests/run.sh                                  # las 29 suites de esta revisión
+bash tests/delivery-test.sh                        # revisiones repetidas e historial de modelos
 bash tests/control-test.sh                         # sesiones, concurrencia e integración
 bash tests/operations-test.sh                      # panel, recibos, modelos y disco
 bash tests/main-review-test.sh                      # solo M01–M05
