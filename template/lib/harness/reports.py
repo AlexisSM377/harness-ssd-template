@@ -215,8 +215,8 @@ def cargo_lines(stream, limit, child=None):
         block = stream.readline(limit + 1)
         if not block:
             if child and child.returncode is None:
-                if leader_running(child):
-                    select.select([stream], [], [], PAUSE)
+                if launcher_running(child):
+                    select.select([stream], [], [], PAUSE if child.isolated else 0.02)
                 else:
                     check_exit(child)
                 continue  # drenar los últimos bytes recibidos al salir
@@ -286,9 +286,11 @@ def leader_running(child):
     return bool(state) and not state[2].startswith(b'Z')
 
 
-def wait_leader(child):
-    while leader_running(child):
-        time.sleep(PAUSE)
+def launcher_running(child):
+    # Bajo supervisión el líder de sesión es otro proceso. Podemos recoger
+    # al lanzador con waitpid sin perder la identidad del grupo ni esperar
+    # varios recorridos de ps en los sistemas que carecen de WNOWAIT.
+    return leader_running(child) if child.isolated else child.poll() is None
 
 
 def stop_tree(child):
@@ -339,7 +341,7 @@ def retire(child):
                 if child.pid == os.getpgrp():
                     raise ValueError('grupo de procesos inesperado')
                 if leader_running(child) or group_state(child.pid)[0]:
-                    stop_group(child.pid)
+                    stop_group(child.pid, grace=0.1)
             elif leader_running(child):
                 stop_tree(child)
         except CLEANUP_ERRORS as exc:
@@ -354,9 +356,11 @@ def retire(child):
 
 
 def check_exit(child):
-    wait_leader(child)
-    retire(child)
-    code = child.returncode
+    if child.isolated:
+        while leader_running(child):
+            time.sleep(PAUSE)
+        retire(child)
+    code = child.wait()
     if code:
         code = code if code > 0 else 128 - code
         # El padre ya salió y sus hijos pueden haberse reparentado. Solo
@@ -392,7 +396,7 @@ def vitest_report(args, path, limit):
         with spawn([*args, '--outputFile=' + str(path)]) as child:
             try:
                 while True:
-                    done = not leader_running(child)
+                    done = not launcher_running(child)
                     block = stream.read(min(65536, limit + 1 - len(raw)))
                     if block:
                         raw.extend(block)
@@ -401,7 +405,7 @@ def vitest_report(args, path, limit):
                     elif done:
                         break
                     else:
-                        time.sleep(PAUSE)
+                        time.sleep(PAUSE if child.isolated else 0.02)
                 check_exit(child)
             finally:
                 retire(child)

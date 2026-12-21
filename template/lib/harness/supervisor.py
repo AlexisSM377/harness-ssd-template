@@ -108,6 +108,11 @@ def stop_group(pid, grace=0.4):
             if not group_state(pid)[0]:
                 return
             raise
+        # Un ps lento no debe prolongar el plazo de los hijos que ignoran
+        # TERM. El líder sigue sin recoger hasta confirmar la retirada.
+        if sig == signal.SIGTERM and grace <= 0.1:
+            time.sleep(grace)
+            continue
         until = time.monotonic() + grace
         while group_state(pid)[0]:
             if sig == signal.SIGTERM and time.monotonic() >= until:
@@ -221,7 +226,7 @@ def watch(child, monitor, failures, interruption):
         # debe terminar antes de que venza la gracia del exterior.
         try:
             if not complete:
-                stop_group(child.pid, 0.4 if monitor else 0.1)
+                stop_group(child.pid, 0.1 if failure or not monitor else 0.4)
         finally:
             code = child.wait()
     if monitor:

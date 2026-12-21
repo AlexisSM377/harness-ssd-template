@@ -13,6 +13,16 @@ con la salida estándar y la de error dirigidas al mismo archivo. La prueba
 mantiene abierta la tubería y recoge cada flujo en un archivo distinto.
 El registro de CI identifica el escenario, el código y el diagnóstico.
 
+En la [ejecución 30](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50873178651)
+Ubuntu pasó. macOS conservó la salida 19 pero detectó la escritura tardía
+en el caso sin límite de disco. Se reprodujo en Linux desactivando
+`WNOWAIT` y añadiendo 140 ms por consulta de `ps` en una copia temporal.
+El supervisor conserva al líder de sesión y el adaptador recoge directamente
+al lanzador. Al cancelar la prueba se conceden 100 ms tras `SIGTERM` antes
+de enviar `SIGKILL`, sin intercalar consultas de procesos. Con el mismo
+retardo artificial pasaron los seis casos sin modificar la espera
+de 0.8 s programada en el hijo.
+
 ## Pruebas de cierre
 
 | Caso | Resultado comprobado en Linux |
