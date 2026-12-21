@@ -95,6 +95,38 @@ recover_delivery() {
   fi
 }
 
+# Lee el campo «Veredicto» del informe del revisor y escribe una línea:
+# APROBADO, RECHAZADO, AUSENTE, VARIOS <n> o VALOR <texto>. Solo cuenta como
+# campo una línea que empieza por «Veredicto:», también con el Markdown que
+# usa el revisor (**Veredicto:**, `Veredicto:`, viñeta, cita o encabezado).
+# El valor se compara completo: «NO APROBADO» o «APROBADO / RECHAZADO» no
+# aprueban, y dos campos, aunque coincidan, piden aclaración.
+review_verdict() { # informe
+  awk '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      gsub(/[*_`]/, "", line)
+      sub(/^[[:space:]]*([>#+-][[:space:]]*)*/, "", line)
+      if (tolower(substr(line, 1, 9)) != "veredicto") next
+      rest = substr(line, 10)
+      sub(/^[[:space:]]*/, "", rest)
+      if (substr(rest, 1, 1) != ":") next
+      value = substr(rest, 2)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+      sub(/[.]$/, "", value)
+      fields++
+      last = value
+    }
+    END {
+      if (fields == 0) print "AUSENTE"
+      else if (fields > 1) print "VARIOS " fields
+      else if (toupper(last) == "APROBADO" || toupper(last) == "RECHAZADO") print toupper(last)
+      else print "VALOR " substr(last, 1, 80)
+    }
+  ' "$1"
+}
+
 record_delivery() {
   local f="$1" candidate="$2" minutes
   if [ -f "$WORK/history.tsv" ] && awk -F '\t' -v id="$candidate" '$7==id {seen=1} END {exit !seen}' "$WORK/history.tsv"; then return; fi

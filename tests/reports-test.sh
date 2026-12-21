@@ -3,7 +3,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../template" && pwd)"
 command -v python3 >/dev/null || { echo 'SKIP: adaptadores requieren Python 3'; exit 0; }
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+foreign=""
+trap '[ -z "$foreign" ] || kill "$foreign" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 cd "$tmp"
 export HARNESS_TEST_REPORT="$tmp/report"
 validate() { bash "$root/scripts/validate-test-report" "$1" "$HARNESS_TEST_REPORT"; }
@@ -148,3 +149,49 @@ grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB' output
 printf '<testsuite><testcase name="interrumpido"/>' >web.xml
 reject_mixed
 echo 'PASS: 1025 casos, informes truncados y exceso de Cargo y Vitest'
+
+# C. Al fallar, ningún proceso de la prueba sigue escribiendo. Un proceso
+# ajeno de control, lanzado fuera del adaptador, sigue vivo.
+export LATE="$tmp/tardio"
+mkdir "$LATE"
+cat >bin/pnpm <<'BASH'
+#!/usr/bin/env bash
+[ "$1 $2 $3 $4" = "--dir web test --reporter=junit" ] || exit 2
+# El hijo ignora SIGTERM: obliga a llegar a SIGKILL.
+(trap '' TERM; sleep 1; head -c 4096 /dev/zero >"$LATE/${PNPM_MODE:-exceso}") &
+# Aviso fuera de $LATE: el hijo que escribe tarde ya está en marcha.
+: >"$LATE.iniciado"
+case "${PNPM_MODE:-exceso}" in
+  exceso) python3 -c 'print("<testsuite><testcase name=\""+"a"*17000+"\"/></testsuite>")' >"${5#--outputFile=}"; wait ;;
+  error) exit 19 ;;
+  senal) sleep 30 ;;
+esac
+BASH
+sleep 60 &
+foreign=$!
+cp valid.log rust.log
+late_write() {
+  sleep 1.5
+  if [ -n "$(ls -A "$LATE")" ]; then echo "FAIL: escritura tardía tras $1: $(ls "$LATE")"; exit 1; fi
+  kill -0 "$foreign" || { echo "FAIL: $1 detuvo un proceso ajeno"; exit 1; }
+}
+TEST_REPORT_MAX_KIB=8 reject_mixed
+grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' output
+late_write 'el exceso de Vitest'
+PNPM_MODE=error reject_mixed
+late_write 'la salida 19 de Vitest'
+rm -f report
+mkdir "$tmp/privado"
+rm -f "$LATE.iniciado"
+PNPM_MODE=senal TMPDIR="$tmp/privado" bash "$root/scripts/test-cargo-vitest" api/Cargo.toml web >output 2>&1 &
+adapter=$!
+# La señal llega con el hijo de pnpm ya en marcha, nunca durante Cargo.
+for _ in $(seq 100); do [ -e "$LATE.iniciado" ] && break; sleep 0.1; done
+[ -e "$LATE.iniciado" ] || { kill -KILL "$adapter" 2>/dev/null || true; echo 'FAIL: pnpm no llegó a arrancar'; exit 1; }
+kill -TERM "$adapter"
+rc=0
+wait "$adapter" || rc=$?
+[ "$rc" = 143 ] && [ ! -f report ] || { echo "FAIL: interrupción con salida $rc"; exit 1; }
+late_write 'SIGTERM'
+[ -z "$(ls -A "$tmp/privado")" ] || { echo 'FAIL: quedó el temporal del adaptador'; exit 1; }
+echo 'PASS: C, sin escrituras tardías tras exceso, error o interrupción'

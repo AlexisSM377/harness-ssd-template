@@ -1,12 +1,21 @@
 # harness-sdd-template — Status
 
-**Última actualización**: 2026-12-18
+**Última actualización**: 2026-12-21
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 29 suites en `bash tests/run.sh`
+**Pruebas**: 30 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Auditoría sobre `48f26cc`
+
+La [revisión A–E](plans/043-auditoria-a-e.md) cubre el veredicto completo y
+único del revisor, el equipo aprobado en correcciones, relevos y
+reanudaciones, la retirada de procesos del adaptador de Cargo y Vitest, la
+regla `/lib/*` propia del proyecto y la vista previa estricta. También separa
+las carpetas de compilación de las salidas desechables y pone primero la
+causa en el resumen de un paso fallido. Validación local en Linux.
 
 ## Auditoría sobre `8dafd71`
 

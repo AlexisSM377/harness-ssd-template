@@ -166,3 +166,59 @@ for mode in late early; do
   kill -0 "$foreign"
 done
 echo 'PASS: E1'
+
+# C. Exceso de TEST_REPORT_MAX_KIB con un hijo del lanzador que escribe tarde.
+# Bajo el supervisor el adaptador retira el árbol que cancela. Fuera del
+# equipo retira su propio grupo y el resumen empieza por la causa.
+mkdir "$tmp/c-bin" "$tmp/c-late"
+cat >"$tmp/c-bin/cargo" <<'BASH'
+#!/usr/bin/env bash
+printf 'running 1 test\ntest demo::suma ... ok\n'
+echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
+BASH
+cat >"$tmp/c-bin/pnpm" <<'BASH'
+#!/usr/bin/env bash
+(trap '' TERM; sleep 1; head -c 4096 /dev/zero >"$LATE/tardio") &
+python3 -c 'print("<testsuite><testcase name=\""+"a"*17000+"\"/></testsuite>")' >"${5#--outputFile=}"
+wait
+BASH
+chmod +x "$tmp"/c-bin/*
+no_late_write() {
+  sleep 1.5
+  [ -z "$(ls -A "$tmp/c-late")" ] || { echo "FAIL: escritura tardía $1"; exit 1; }
+  kill -0 "$foreign" || { echo "FAIL: $1 detuvo un proceso ajeno"; exit 1; }
+}
+id="$(new_inventory adaptador)"
+export HARNESS_RUN_DIR="$WORK/runs/$id/output" HARNESS_GUARD_OUTPUT=0
+rc=0
+PATH="$tmp/c-bin:$PATH" LATE="$tmp/c-late" TEST_REPORT_MAX_KIB=8 HARNESS_TEST_REPORT="$tmp/c-report" \
+  guard bash scripts/test-cargo-vitest api/Cargo.toml web >"$tmp/c-supervised" 2>&1 || rc=$?
+[ "$rc" = 1 ] && [ ! -e "$tmp/c-report" ] || { echo "FAIL: supervisado rc=$rc"; exit 1; }
+grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/c-supervised"
+no_late_write 'bajo el supervisor'
+(
+  unset HARNESS_RUN_DIR HARNESS_GUARD_MIN HARNESS_GUARD_TREE HARNESS_GUARD_OUTPUT HARNESS_GUARD_LEARN CI HARNESS_FRESH
+  git init -q "$tmp/limite"
+  bash "$root/apply-template.sh" "$tmp/limite" demo >/dev/null
+  cd "$tmp/limite"
+  echo '[]' >feature_list.json
+  cat >>init.config.sh <<'CONFIG'
+TEST_CMD='bash scripts/test-cargo-vitest api/Cargo.toml web'
+TEST_REPORT_FORMAT=junit
+TEST_REPORT_MAX_KIB=8
+CONFIG
+  rc=0
+  PATH="$tmp/c-bin:$PATH" LATE="$tmp/c-late" bash scripts/harness check --brief --fresh >"$tmp/c-brief" 2>&1 || rc=$?
+  [ "$rc" = 1 ] || { echo "FAIL: check rc=$rc"; exit 1; }
+  # La primera línea con error es la causa y «0 failed» no cuenta como error.
+  sed -n '/test falló (exit 1/,/Final de la salida/p' "$tmp/c-brief" >"$tmp/c-errors"
+  [ "$(sed -n 2p "$tmp/c-errors")" = '    4:Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' ] ||
+    { echo 'FAIL: la causa no encabeza el resumen'; cat "$tmp/c-brief"; exit 1; }
+  if grep -q '0 failed' "$tmp/c-errors"; then echo 'FAIL: un resumen positivo se mostró como error'; exit 1; fi
+  [ "$(grep -c 'se superó TEST_REPORT_MAX_KIB' "$tmp/c-brief")" = 1 ] || { echo 'FAIL: causa repetida'; exit 1; }
+  grep -Fq 'Registro local: .harness-logs/test.log' "$tmp/c-brief"
+  grep -Fq 'se superó TEST_REPORT_MAX_KIB' .harness-logs/test.log
+  echo "Resumen del fallo: $(wc -c <"$tmp/c-brief") bytes"
+)
+no_late_write 'fuera del equipo'
+echo 'PASS: C dentro y fuera del equipo, con la causa al principio del resumen'

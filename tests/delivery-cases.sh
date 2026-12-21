@@ -7,6 +7,87 @@ case "$1" in
     team quota codex included 15 ;;
 esac
 case "$1" in
+A[0-9]*)
+  # Tarea con prueba de Python que pasa. Solo cambia el texto del veredicto.
+  mkdir cases
+  printf 'import unittest\nclass Demo(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n' >cases/test_demo.py
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=full
+TEAM_TRACK_USAGE=1
+INSTALL_CMD=true
+BUILD_CMD=true
+TEST_CMD='python3 -I lib/harness/unittest_tap.py discover -s cases'
+LINT_CMD=true
+TYPECHECK_CMD=true
+FORMAT_CMD=true
+AUDIT_CMD=true
+CONFIG
+  budget 100
+  case "$1" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; *) how=plano ;; esac
+  echo "$how" >"$FAKE/plan/a-reviewer"
+  team start a claude && team review a codex || fail 'revisión inicial'
+  base="$(git rev-parse HEAD)"
+  team status || fail 'status'
+  cp "$OUTPUT_FILE" "$FAKE/status"
+  impl="$(sed -n 's/^implementation_round=//p' "$state")"
+  rc=0
+  team integrate a --strict || rc=$?
+  if [ "$1" = A4 ]; then
+    [ "$rc" = 0 ] && [ -f src-a.txt ] || fail 'un veredicto válido sin formato no se integró'
+    grep -q '^ok' ".agent-team/usage/$impl/outcome.tsv" || fail 'faltó el éxito de la implementación'
+    assert_contains .agent-team/history.tsv "$(printf '\ta\t')"
+    exit 0
+  fi
+  [ "$rc" = 1 ] || fail "integrate debía salir con 1 (salió con $rc)"
+  [ "$(git rev-parse HEAD)" = "$base" ] && [ ! -f src-a.txt ] || fail 'cambió la base'
+  [ ! -s .agent-team/history.tsv ] || fail 'se registró una entrega'
+  if grep -qs '^ok' ".agent-team/usage/$impl/outcome.tsv"; then fail 'se registró una implementación exitosa'; fi
+  counts 2 0
+  if [ "$1" = A3 ]; then
+    assert_contains "$FAKE/status" 'rechazado'
+    grep -q '^failed' ".agent-team/usage/$impl/outcome.tsv" || fail 'faltó el rechazo'
+    exit 0
+  fi
+  assert_contains "$FAKE/status" 'problema'
+  case "$1" in
+    A1) assert_contains "$OUTPUT_FILE" '«Veredicto: NO APROBADO»' ;;
+    A2) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
+  esac
+  assert_contains "$OUTPUT_FILE" 'Se detiene la entrega'
+  # Ni éxito ni ronda nueva sin el humano.
+  if grep -qs . .agent-team/usage/round.*/outcome.tsv; then fail 'se registró un resultado ambiguo'; fi
+  rc=0
+  team run || rc=$?
+  [ "$rc" = 3 ] || fail "run debía esperar al humano (salió con $rc)"
+  counts 2 0
+  [ "$(git rev-parse HEAD)" = "$base" ] || fail 'run integró un veredicto ambiguo' ;;
+B[0-9]*)
+  # Claude y Codex aprobados. OpenCode está instalado, pero desmarcado.
+  refute_contains "$PROFILE" '| [x] | opencode |'
+  budget 200
+  echo rechaza >"$FAKE/plan/a-reviewer"
+  if team start a opencode; then fail 'empezó con un agente fuera del equipo'; fi
+  team start a claude && team review a codex || fail 'revisión inicial'
+  counts 2 0
+  cp "$state" "$FAKE/before"
+  : >"$FAKE/log"
+  if [ "$1" = B1 ]; then
+    if team fix a opencode; then fail 'corrigió con un agente fuera del equipo'; fi
+    assert_contains "$OUTPUT_FILE" "'opencode' no está en el equipo aprobado"
+    cmp "$FAKE/before" "$state" || fail 'cambió el turno o el panel'
+  else
+    # El autor anterior salió del equipo: ni la corrección ni el relevo lo usan.
+    cp "$PROFILE" "$FAKE/perfil"
+    sed 's/| \[x\] | claude |/| [ ] | claude |/' "$FAKE/perfil" >"$PROFILE"
+    if team fix a; then fail 'corrigió con un autor que ya no está en el equipo'; fi
+    assert_contains "$OUTPUT_FILE" "'claude' no está en el equipo aprobado"
+    cp "$FAKE/perfil" "$PROFILE"
+  fi
+  counts 2 0
+  refute_contains "$FAKE/log" 'tab create'
+  [ "$(awk '{n+=$6} END{print n}' "$ledger")" = 100 ] || fail 'reserva de más'
+  team fix a claude || fail 'la corrección con claude debía arrancar'
+  counts 3 1 ;;
 E2*)
   if [ "$1" = E2-sub ]; then echo HARNESS_PROFILE=full >>init.config.sh; fi
   budget 200

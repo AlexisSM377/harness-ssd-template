@@ -195,7 +195,12 @@ Consulta los KiB de cada adaptador con `bash scripts/harness team inventory`.
 Mover salidas permite retirar una copia limpia, pero los datos siguen ocupando
 espacio. Los directorios de compilación se conservan para revisión manual.
 Solo los archivos registrados mediante `--store` pueden optar a la retirada
-automática. Un archivo desconocido como `.env` impide retirar el conjunto.
+automática. `team artifacts` separa ambos grupos. Muestra los bytes que se
+pueden retirar y, aparte, los bytes de compilación conservados por adaptador.
+Una carpeta registrada con `--build-dir` no impide retirar los archivos
+desechables de la misma ejecución. Una carpeta de adaptador sustituida, un
+enlace o un archivo desconocido como `.env` impiden retirar el conjunto. Las
+ejecuciones activas también se conservan.
 
 ### Supervisar recursos
 

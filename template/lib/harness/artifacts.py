@@ -123,16 +123,51 @@ def closed_run(directory, cutoff):
     return output
 
 
+def allocated(path):
+    """Bytes asignados bajo una carpeta, sin seguir enlaces."""
+    def stop(error):
+        raise error
+    total = path.lstat().st_blocks * 512
+    for root, dirs, files in os.walk(path, onerror=stop):
+        for name in dirs + files:
+            total += os.lstat(os.path.join(root, name)).st_blocks * 512
+    return total
+
+
+def build_dirs(directory, output):
+    """Carpetas registradas por --build-dir. Se conservan para revisión manual,
+    pero no impiden retirar los archivos registrados por --store."""
+    adapters = directory / 'adapters'
+    if not os.path.lexists(adapters):
+        return {}
+    owned(adapters, True)
+    found = {}
+    for label in sorted(os.listdir(adapters)):
+        require(LABEL.fullmatch(label), 'registro de adaptador inválido')
+        record = adapters / label
+        owned(record)
+        path = output / label
+        if not os.path.lexists(path):
+            continue
+        require(identity(owned(path, True)) == record.read_text().rstrip(),
+                'cambió el directorio del adaptador ' + label)
+        found[label] = allocated(path)
+    return found
+
+
 def review(directory, args):
     cutoff = time.time() - args.older_hours * 3600
     output = closed_run(directory, cutoff)
+    builds = build_dirs(directory, output)
     records = directory / 'records'
-    names = set(os.listdir(output))
+    names = set(os.listdir(output)) - set(builds)
     if not names:
-        return 'sin salidas', 0
+        return 'sin salidas desechables', 0, builds
     require(records.is_dir(), 'salidas sin registrar')
     owned(records, True)
-    require(names == set(os.listdir(records)), 'archivos ajenos o inventario incompleto')
+    stored = set(os.listdir(records))
+    require(not stored & set(builds), 'registro duplicado')
+    require(names == stored, 'archivos ajenos o inventario incompleto')
     require(sys.platform == 'linux' and hasattr(fcntl, 'F_SETLEASE') and shutil.which('lsof'),
             'se necesitan Linux, leases y lsof para comprobar actividad')
     active = subprocess.run(['lsof', '-nP', '-w', '+D', output], capture_output=True, timeout=20)
@@ -158,15 +193,15 @@ def review(directory, args):
             size += info.st_blocks * 512
         require(size >= args.min_kib * 1024, 'por debajo del tamaño mínimo')
         if not args.apply:
-            return 'candidata', size
+            return 'candidata', size, builds
         closed_run(directory, cutoff)
-        require(names == set(os.listdir(fd)), 'contenido cambiado')
+        require(names == set(os.listdir(fd)) - set(builds), 'contenido cambiado')
         for name, (file, saved) in verified.items():
             current = os.stat(name, dir_fd=fd, follow_symlinks=False)
             require([identity(current), current.st_ctime_ns, current.st_size] == saved[:3]
                     and fcntl.fcntl(file, fcntl.F_GETLEASE) == fcntl.F_WRLCK, 'actividad concurrente')
             os.unlink(name, dir_fd=fd)
-        return 'retirada', size
+        return 'retirada', size, builds
 
 
 def main():
@@ -191,15 +226,22 @@ def main():
     require(not base.is_symlink() and not base.parent.is_symlink(), 'raíz enlazada')
     if hasattr(signal, 'SIGIO'):
         signal.signal(signal.SIGIO, signal.SIG_IGN)
-    total = 0
+    total = kept = 0
     for directory in sorted(base.glob('run.*')):
         try:
-            reason, size = review(directory, args)
+            reason, size, builds = review(directory, args)
             total += size
-            print(f'{directory.name}: {reason}, {size} bytes')
+            kept += sum(builds.values())
+            line = f'{directory.name}: {reason}, {size} bytes'
+            if builds:
+                labels = ', '.join(f'{label} {n}' for label, n in builds.items())
+                line += f' · compilación conservada: {sum(builds.values())} bytes ({labels})'
+            print(line)
         except (ValueError, OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
             print(f'{directory.name}: se conserva ({exc})')
     print(('Retirados' if args.apply else 'Candidatos') + f': {total} bytes asignados')
+    if kept:
+        print(f'Compilación conservada para revisión manual: {kept} bytes asignados')
 
 
 if __name__ == '__main__':

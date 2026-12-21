@@ -451,8 +451,9 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
     else
       printf '2. Revisa `%s` contra `specs/%s/` y `CHECKPOINTS.md`. La implementó otro\n' "$f" "$f"
       printf '   agente (%s). Sus cambios: `git diff %s...HEAD`.\n' "$(sget "$f" impl_agent)" "$base"
-      printf '3. Verifica independientemente con `bash scripts/harness check --fresh --brief`. No cambies código. Escribe `progress/review_%s.md` con una línea\n' "$f"
-      printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO` y haz commit solo de ese archivo.\n'
+      printf '3. Verifica independientemente con `bash scripts/harness check --fresh --brief`. No cambies código. Escribe `progress/review_%s.md` con una sola línea\n' "$f"
+      printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO`, sin más texto en ella (otro valor o dos líneas\n'
+      printf '   detienen la entrega), y haz commit solo de ese archivo.\n'
       printf '   En C2, `progress/current.md` lo lleva el leader: N/A.\n\n'
     fi
     printf '## Reglas\n\n'
@@ -549,6 +550,10 @@ launch() { # feature rol agente motivo
     model="${choice%%$'\t'*}"
     event "$f: $kind, modelo solicitado $model (${choice##*$'\t'})"
   fi
+  # Todos los roles, también correcciones, relevos y reanudaciones: el cliente
+  # final está marcado en el perfil aprobado antes de reservar o abrir un panel.
+  grep -Fxq -- "$kind" <<<"$(team_agents)" ||
+    die "$f: '${kind:-ninguno}' no está en el equipo aprobado ($(team_agents | tr '\n' ' ')). Elige un agente marcado en $PROFILE"
   if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
   if [ -z "$request" ]; then
     usage="$(team_budget check "$f" 2>&1)" || die "$usage"
@@ -754,11 +759,16 @@ worker_state() {
       STATE=problema REASON="el reviewer cambió archivos que no son su informe: $(printf '%s' "$others" | tr '\n' ' ')"
       return 0
     fi
-    verdict="$(grep -i 'veredicto' "$path/$report" | head -n 1 | tr -d '*_`' | grep -oE 'APROBADO|RECHAZADO' | tr '\n' ' ' || true)"
+    verdict="$(review_verdict "$path/$report")" || verdict=AUSENTE
+    # Un veredicto dudoso detiene la entrega: no aprueba, no rechaza ni gasta
+    # otra ronda sin que lo decida el humano.
+    local clarify="Se detiene la entrega: pide al revisor que lo aclare (bash scripts/agent-team review $f) o revísalo tú"
     case "$verdict" in
-      "APROBADO ") STATE=aprobado ;;
-      "RECHAZADO ") STATE=rechazado ;;
-      *) STATE=problema INVALID_VERDICT=1 REASON="$report no tiene una línea «Veredicto: APROBADO» o «Veredicto: RECHAZADO»" ;;
+      APROBADO) STATE=aprobado ;;
+      RECHAZADO) STATE=rechazado ;;
+      AUSENTE) STATE=problema INVALID_VERDICT=1 REASON="$report no tiene una línea «Veredicto: APROBADO» o «Veredicto: RECHAZADO». $clarify" ;;
+      VARIOS*) STATE=problema INVALID_VERDICT=1 REASON="$report tiene ${verdict#VARIOS } líneas «Veredicto»: debe haber una sola, con APROBADO o RECHAZADO. $clarify" ;;
+      *) STATE=problema INVALID_VERDICT=1 REASON="$report dice «Veredicto: $(printf '%s' "${verdict#VALOR }" | tr -d '\000-\037')»: el valor debe ser exactamente APROBADO o RECHAZADO. $clarify" ;;
     esac
     if [ "$command_name" != status ]; then
       case "$STATE" in
@@ -1397,6 +1407,7 @@ cmd_review() {
 cmd_fix() { # feature agente motivo
   local f="$1" kind="${2:-}" why="${3:-correcciones}" fixes
   require_active "$f"
+  check_start_args "$f" "$kind"
   fixes=$(($(sget "$f" fixes) + 1))
   # Cada ronda es un agente más gastando cuota: el humano fija el tope
   MAX_FIXES="$(config_value MAX_FIX_ROUNDS)"

@@ -11,9 +11,10 @@ else
   exit 2
 fi
 reader="$(cd "$(dirname "$0")/../lib/harness" && pwd)/reports.py"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-mixed.XXXXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
-tmp="$(cd "$tmp" && pwd -P)"
+created="$(mktemp -d "${TMPDIR:-/tmp}/harness-mixed.XXXXXXXX")"
+tmp="$(cd "$created" && pwd -P)" || { rmdir "$created"; exit 1; }
 target="${HARNESS_TEST_REPORT:-$tmp/results.xml}"
 unset HARNESS_TEST_REPORT
-HARNESS_TEST_REPORT="$target" python3 -I "$reader" mixed "$tmp" "$manifest" "$web"
+# El adaptador sustituye a este proceso: recibe las señales dirigidas a la
+# prueba, retira sus procesos y borra el temporal al terminar.
+HARNESS_TEST_REPORT="$target" exec python3 -I "$reader" mixed "$tmp" "$manifest" "$web"

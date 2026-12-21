@@ -18,11 +18,13 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
-Esta revisión sobre `8dafd71` añade [pruebas para E1–E5](plans/042-auditoria-e1-e5.md).
-El supervisor espera a todo el grupo de procesos y repetir `team review`
-con la misma revisión activa conserva el panel y la reserva. El resumen
-`check --brief` identifica los controles reutilizados. Las 29 suites incluyen
-la actualización de instalaciones con reglas antiguas de Git.
+Esta revisión sobre `48f26cc` corrige la [auditoría A–E](plans/043-auditoria-a-e.md).
+Un veredicto que no sea exactamente `APROBADO` o `RECHAZADO`, o que aparezca
+dos veces, detiene la integración. Ningún rol arranca con un agente fuera del
+equipo aprobado. El adaptador de Cargo y Vitest retira sus procesos al fallar.
+Las actualizaciones estrictas aceptan la regla `/lib/*` del proyecto y la vista
+previa valida las reglas finales. Las 30 suites incluyen estos casos y los
+anteriores [E1–E5](plans/042-auditoria-e1-e5.md).
 
 **El commit [`c8dcd84`](https://github.com/AlexisSM377/harness-ssd-template/commit/c8dcd8486bbaabf8e808b300f4bcb24fb370f333)
 de `main` pasó las 28 suites en [Ubuntu](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50373002332/job/155404682717)
@@ -563,11 +565,12 @@ recibos. Puedes comprobar el Harness sin conectar cuentas ni instalarlo
 en una aplicación propia.
 
 ```bash
-bash tests/run.sh                                  # las 29 suites de esta revisión
-bash tests/delivery-test.sh                        # revisiones repetidas e historial de modelos
+bash tests/run.sh                                  # las 30 suites de esta revisión
+bash tests/verdict-test.sh                         # formatos aceptados del veredicto
+bash tests/delivery-test.sh                        # veredictos, equipo aprobado, revisiones e historial
 bash tests/control-test.sh                         # sesiones, concurrencia e integración
 bash tests/operations-test.sh                      # panel, recibos, modelos y disco
-bash tests/main-review-test.sh                      # solo M01–M05
+bash tests/main-review-test.sh                      # solo M01–M07
 bash tests/integration-review-test.sh               # solo los 13 escenarios F01–F08
 bash tests/integration-review-test.sh F01-sub F07   # solo Full y recuperación en suscripción
 ```

@@ -24,7 +24,7 @@ MOCK
   printf '#!/bin/sh\necho "Logged in using ChatGPT" >&2\n' >"$TMP_DIR/bin/codex"
 }
 case "$1" in
-E*) source "$ROOT_DIR/tests/delivery-cases.sh" "$1" ;;
+E*|A[0-9]*|B[0-9]*) source "$ROOT_DIR/tests/delivery-cases.sh" "$1" ;;
 C0*) source "$ROOT_DIR/tests/control-cases.sh" "$1" ;;
 M0*) source "$ROOT_DIR/tests/main-review-cases.sh" "$1" ;;
 F0*) source "$ROOT_DIR/tests/integration-review-cases.sh" "$1" ;;

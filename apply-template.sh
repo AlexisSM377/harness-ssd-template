@@ -540,6 +540,104 @@ recover_ignored_module() {
 }
 
 ignore_repo=(git -C "$DEST_DIR")
+# En la simulación con --repair-gitignore, la vista de reglas omite el bloque antiguo.
+legacy_planned=false
+# Contenido que la actualización escribiría en .gitignore y rutas que dejaría
+# idénticas a la plantilla. Solo se rellenan en la simulación.
+PLANNED_IGNORE="$WORK_DIR/planned.gitignore"
+PLANNED_PATHS="$WORK_DIR/planned"
+: >"$PLANNED_PATHS"
+
+# Clasifica el bloque antiguo «solo los módulos distribuidos» de <archivo>.
+# 0: bloque completo de f4c60ac/8dafd71 (!/lib/, /lib/*, …), retirado en <salida>.
+# 3: bloque que solo abre lib/harness/ después de una regla /lib/* del proyecto.
+# 2: bloque modificado, repetido o con /lib/* detrás del encabezado.
+legacy_block() { # archivo salida
+  python3 -I - "$1" "$2" <<'PYIGNORE'
+from pathlib import Path
+import sys
+
+data = Path(sys.argv[1]).read_bytes()
+header = b'# Harness SDD: solo los m\xc3\xb3dulos distribuidos'
+names = 'artifacts limits providers reports routing statements subscriptions unittest_tap'.split()
+full = [b'!/lib/', b'/lib/*', b'!/lib/harness/', b'/lib/harness/*']
+lines = data.splitlines(keepends=True)
+plain = [line.rstrip(b'\r\n') for line in lines]
+
+
+def block_end(i, prefix):
+    # f4c60ac distribuía ocho módulos. En 8dafd71 el mismo encabezado
+    # también se usaba para diez módulos con una exclusión del proyecto.
+    for modules in (names, sorted(names + ['dashboard', 'supervisor'])):
+        expected = [header] + prefix + [f'!/lib/harness/{name}.py'.encode() for name in modules]
+        end = i + len(expected)
+        if plain[i:end] == expected and (end == len(plain) or not plain[end]):
+            return end
+    sys.exit(2)
+
+
+starts = [i for i, line in enumerate(plain) if line == header and
+          (plain[i+1:i+2] == [b'!/lib/'] or b'/lib/*' in plain[i+1:i+5])]
+if len(starts) == 1:
+    i = starts[0]
+    end = block_end(i, full)
+    Path(sys.argv[2]).write_bytes(b''.join(lines[:i] + lines[end:]))
+    sys.exit(0)
+if starts:
+    sys.exit(2)
+# Si el proyecto ya tenía /lib/*, el instalador solo abría lib/harness/. Esa
+# variante no oculta nada nuevo mientras la regla quede delante del encabezado.
+opens = [i for i, line in enumerate(plain) if line == header and plain[i+1:i+2] == [full[2]]]
+if len(opens) != 1 or any(line == full[1] for line in plain[opens[0]:]):
+    sys.exit(2)
+block_end(opens[0], full[2:])
+sys.exit(3)
+PYIGNORE
+}
+
+# Vista de reglas para la simulación: el .gitignore resultante en un directorio
+# temporal, evaluado con el índice y las exclusiones privadas reales.
+rule_view() { # .gitignore resultante
+  local view="$WORK_DIR/view" gitdir sub
+  gitdir="$(git -C "$DEST_DIR" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  rm -rf "$view"
+  mkdir -p "$view/lib/harness"
+  for sub in lib lib/harness scripts; do
+    if [ -f "$DEST_DIR/$sub/.gitignore" ]; then
+      safe_path "$sub/.gitignore" || return 1
+      mkdir -p "$view/$sub"
+      cp "$DEST_DIR/$sub/.gitignore" "$view/$sub/.gitignore"
+    fi
+  done
+  cp "$1" "$view/.gitignore"
+  ignore_repo=(git -C "$view" --git-dir="$gitdir" --work-tree="$view")
+}
+
+# Simulación: recordar lo que la actualización escribiría en <ruta>.
+plan_write() { # contenido ruta
+  if [ "$2" = .gitignore ]; then cp "$1" "$PLANNED_IGNORE"; fi
+  if cmp -s "$1" "$TEMPLATE_DIR/$2"; then printf '%s\n' "$2" >>"$PLANNED_PATHS"; fi
+}
+
+# .gitignore que quedaría antes de añadir excepciones: el previsto por la
+# plantilla y, con --repair-gitignore, sin el bloque antiguo.
+preview_ignore() { # salida
+  local base="$DEST_DIR/.gitignore" rc=0
+  [ ! -f "$PLANNED_IGNORE" ] || base="$PLANNED_IGNORE"
+  if [ "$base" = "$DEST_DIR/.gitignore" ]; then
+    # Sin archivo seguro, la actualización tampoco lo modificaría.
+    [ -f "$base" ] && safe_path .gitignore || return 0
+  fi
+  if [ "$legacy_planned" = true ]; then
+    legacy_block "$base" "$1" || rc=$?
+    # La fusión con la plantilla no debería alterar el bloque. Si lo hace, vale
+    # la reparación calculada sobre el archivo original.
+    [ "$rc" = 0 ] || cp "$WORK_DIR/legacy/.gitignore" "$1"
+  else
+    cp "$base" "$1"
+  fi
+  rule_view "$1"
+}
 
 # f4c60ac podía convertir una exclusión personal en una regla compartida.
 # Examinar los bytes exactos y probar el resultado sin exclusiones personales.
@@ -551,32 +649,11 @@ legacy_ignore() {
   grep -Fq '/lib/*' "$file" || return 0
   mkdir "$WORK_DIR/legacy"
   cp "$file" "$WORK_DIR/ignore.before"
-  python3 -I - "$WORK_DIR/ignore.before" "$candidate" <<'PYIGNORE' || rc=$?
-from pathlib import Path
-import sys
-
-data = Path(sys.argv[1]).read_bytes()
-header = b'# Harness SDD: solo los m\xc3\xb3dulos distribuidos'
-names = 'artifacts limits providers reports routing statements subscriptions unittest_tap'.split()
-prefix = [header, b'!/lib/', b'/lib/*', b'!/lib/harness/', b'/lib/harness/*']
-lines = data.splitlines(keepends=True)
-plain = [line.rstrip(b'\r\n') for line in lines]
-starts = [i for i, line in enumerate(plain) if line == header and
-          (plain[i+1:i+2] == [b'!/lib/'] or b'/lib/*' in plain[i+1:i+5])]
-if len(starts) != 1:
-    sys.exit(2)
-i = starts[0]
-# f4c60ac distribuía ocho módulos. En 8dafd71 el mismo encabezado
-# también se usaba para diez módulos con una exclusión del proyecto.
-for modules in (names, sorted(names + ['dashboard', 'supervisor'])):
-    expected = prefix + [f'!/lib/harness/{name}.py'.encode() for name in modules]
-    end = i + len(expected)
-    if plain[i:end] == expected and (end == len(plain) or not plain[end]):
-        break
-else:
-    sys.exit(2)
-Path(sys.argv[2]).write_bytes(b''.join(lines[:i] + lines[end:]))
-PYIGNORE
+  legacy_block "$WORK_DIR/ignore.before" "$candidate" || rc=$?
+  if [ "$rc" = 3 ]; then
+    echo "Se mantiene la regla /lib/* del proyecto: el bloque de Harness solo abre lib/harness/."
+    return 0
+  fi
   if [ "$rc" != 0 ]; then
     echo "AVISO: bloque antiguo de .gitignore modificado o ambiguo. Revisión manual de /lib/* necesaria."
     [ "$repair_gitignore" = false ] && [ "$strict" = false ]
@@ -599,20 +676,8 @@ PYIGNORE
     return
   fi
   if [ "$dry_run" = true ]; then
-    # Evaluar el archivo propuesto con el índice y las exclusiones privadas
-    # originales. El directorio de prueba solo contiene reglas de Git.
-    local gitdir sub
-    if gitdir="$(git -C "$DEST_DIR" rev-parse --absolute-git-dir 2>/dev/null)"; then
-      mkdir -p "$WORK_DIR/legacy/lib/harness"
-      for sub in lib lib/harness scripts; do
-        if [ -f "$DEST_DIR/$sub/.gitignore" ]; then
-          safe_path "$sub/.gitignore" || return 1
-          mkdir -p "$WORK_DIR/legacy/$sub"
-          cp "$DEST_DIR/$sub/.gitignore" "$WORK_DIR/legacy/$sub/.gitignore"
-        fi
-      done
-      ignore_repo=(git -C "$WORK_DIR/legacy" --git-dir="$gitdir" --work-tree="$WORK_DIR/legacy")
-    fi
+    # check_git_exclusions evalúa el archivo propuesto en la vista de reglas.
+    legacy_planned=true
     return 0
   fi
   cmp -s "$file" "$WORK_DIR/ignore.before" || { echo ".gitignore cambió durante la revisión"; return 1; }
@@ -621,9 +686,14 @@ PYIGNORE
 
 check_git_exclusions() {
   local file rel rule ignore="$DEST_DIR/.gitignore" rules="$WORK_DIR/exceptions" rc=0
-  local -a repo=("${ignore_repo[@]}")
+  local view="$WORK_DIR/view.gitignore" in_git=true
   command -v git >/dev/null || return 0
+  # La simulación evalúa las reglas finales en una vista temporal, igual que
+  # la comprobación de --strict al final.
+  if [ "$dry_run" = true ]; then preview_ignore "$view" || return 1; fi
+  local -a repo=("${ignore_repo[@]}")
   if ! git -C "$DEST_DIR" rev-parse --show-toplevel >/dev/null 2>&1; then
+    in_git=false
     # Un proyecto puede tener .gitignore antes de su primer git init.
     [ -f "$ignore" ] || return 0
     git init -q --bare "$WORK_DIR/probe"
@@ -648,7 +718,9 @@ check_git_exclusions() {
     fi
     safe_path "$rel" || continue
     file="$DEST_DIR/$rel"
-    if [ -e "$file" ]; then
+    if [ "$dry_run" = true ] && grep -Fxq "$rel" "$PLANNED_PATHS"; then
+      : # La actualización lo dejará idéntico a la plantilla.
+    elif [ -e "$file" ]; then
       cmp -s "$file" "$TEMPLATE_DIR/$rel" || continue
     else
       [ "$dry_run" = true ] && ! grep -Fxq "$rel" "$DELETED_PATHS" || continue
@@ -673,12 +745,20 @@ check_git_exclusions() {
     fi
     printf '!/%s\n' "$rel" >>"$rules"
   done <"$WORK_DIR/ignored"
-  if [ -s "$rules" ] && safe_path .gitignore && [ -f "$ignore" ]; then
+  if [ -s "$rules" ] && safe_path .gitignore && { [ -f "$ignore" ] || [ -f "$view" ]; }; then
     echo "Excepciones para .gitignore (revisa el diff antes del commit):"
     cat "$rules"
-    [ "$dry_run" = false ] || return 0
-    cat "$ignore" "$rules" >"$WORK_DIR/with-exceptions"
-    write_file "$WORK_DIR/with-exceptions" "$ignore"
+    if [ "$dry_run" = true ]; then
+      # Las excepciones previstas entran en la vista, no en el proyecto.
+      if [ -f "$view" ]; then
+        cat "$rules" >>"$view"
+        rule_view "$view" || return 1
+        [ "$in_git" = false ] || repo=("${ignore_repo[@]}")
+      fi
+    else
+      cat "$ignore" "$rules" >"$WORK_DIR/with-exceptions"
+      write_file "$WORK_DIR/with-exceptions" "$ignore"
+    fi
   fi
   while IFS= read -r rel; do
     if "${repo[@]}" check-ignore -q -- "$rel"; then
@@ -747,6 +827,8 @@ while IFS= read -r entry; do
       [ -d "${dest%/*}" ] || mkdir -p "${dest%/*}"
       write_file "$rendered" "$dest"
       make_executable "$rel"
+    else
+      plan_write "$rendered" "$rel"
     fi
     record "$rel" "$new_hash"
     copied=$((copied + 1))
@@ -786,6 +868,8 @@ while IFS= read -r entry; do
     if [ "$dry_run" = false ]; then
       write_file "$rendered" "$dest"
       make_executable "$rel"
+    else
+      plan_write "$rendered" "$rel"
     fi
     record "$rel" "$new_hash"
     updated=$((updated + 1))
@@ -798,6 +882,8 @@ while IFS= read -r entry; do
       if [ "$dry_run" = false ]; then
         write_file "$rendered" "$dest"
         make_executable "$rel"
+      else
+        plan_write "$rendered" "$rel"
       fi
       record "$rel" "$new_hash"
       updated=$((updated + 1))
@@ -806,6 +892,8 @@ while IFS= read -r entry; do
       if [ "$dry_run" = false ]; then
         write_file "$WORK_DIR/merged" "$dest"
         make_executable "$rel"
+      else
+        plan_write "$WORK_DIR/merged" "$rel"
       fi
       record "$rel" "$new_hash"
       merged_count=$((merged_count + 1))

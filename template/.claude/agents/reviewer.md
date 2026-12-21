@@ -94,7 +94,7 @@ Escribe `progress/review_<feature-name>.md` con esta estructura:
 ```markdown
 # review: <feature-name>
 Fecha: <timestamp>
-Veredicto: APROBADO / RECHAZADO
+Veredicto: <APROBADO o RECHAZADO>
 
 ## Checklist C2 — Estado coherente
 - [x] / [ ] Solo 1 feature in_progress (o hasta MAX_IN_PROGRESS de init.config.sh)
@@ -164,6 +164,10 @@ Veredicto: APROBADO / RECHAZADO
 <pegar el output>
 \`\`\`
 ```
+
+El informe lleva **una sola** línea `Veredicto:` y su valor es exactamente
+`APROBADO` o `RECHAZADO`. Un valor distinto («NO APROBADO», «APROBADO con
+reservas») o dos líneas de veredicto detienen la integración hasta que se aclare.
 
 Luego devuelve al leader:
 - Si aprobado: `"aprobado → progress/review_<feature-name>.md"`

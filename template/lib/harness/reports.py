@@ -3,10 +3,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import sys
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def require(condition):
@@ -183,7 +188,10 @@ def report_limit():
 
 
 def overflow(step):
-    raise SystemExit(f'{step}: se superó TEST_REPORT_MAX_KIB. Informe descartado.')
+    # Se escribe ya: una interrupción posterior no puede ocultar el motivo.
+    sys.stdout.flush()
+    print(f'{step}: se superó TEST_REPORT_MAX_KIB. Informe descartado.', file=sys.stderr, flush=True)
+    raise SystemExit(1)
 
 
 def cargo_lines(stream, limit, echo=False):
@@ -199,26 +207,137 @@ def cargo_lines(stream, limit, echo=False):
         yield line.decode('utf-8').rstrip('\r\n')
 
 
+# ── Procesos propios ──────────────────────────────────────────
+# Fuera del coordinador, cada suite va en su propia sesión: al fallar se
+# retira el grupo completo, también los hijos que el lanzador dejó atrás, y
+# nunca se envía una señal al grupo de la terminal. Bajo el supervisor
+# (HARNESS_SUPERVISED=1) los procesos siguen en su grupo para que él los
+# vigile, y el adaptador retira el árbol del lanzador que cancela.
+INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+CLEANUP_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
+# Sin waitid (macOS antes de Python 3.13) cada consulta ejecuta ps.
+PEEK = hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')
+PAUSE = 0.02 if PEEK else 0.1
+
+
+def interrupted(signum, frame):
+    # Una segunda señal no interrumpe la retirada de los procesos.
+    for sig in INTERRUPTIONS:
+        signal.signal(sig, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
+def spawn(args, **options):
+    isolated = os.environ.get('HARNESS_SUPERVISED') != '1'
+    child = subprocess.Popen(args, stdin=subprocess.DEVNULL, start_new_session=isolated, **options)
+    child.isolated = isolated
+    return child
+
+
+def processes():
+    """pid → (ppid, pgid, estado) de todos los procesos visibles."""
+    rows = subprocess.check_output(['/bin/ps', '-ax', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=',
+                                    '-o', 'stat='], timeout=10).splitlines()
+    table = {}
+    for row in rows:
+        fields = row.split()
+        if len(fields) >= 4:
+            table[int(fields[0])] = (int(fields[1]), int(fields[2]), fields[3])
+    if not table:
+        raise ValueError('no se pudo consultar la tabla de procesos')
+    return table
+
+
+def leader_running(child):
+    """El lanzador sigue vivo. No lo recoge: su identificador sigue reservado."""
+    if child.returncode is not None:
+        return False
+    if PEEK:
+        info = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        return not (info and info.si_pid)
+    state = processes().get(child.pid)
+    return bool(state) and not state[2].startswith(b'Z')
+
+
+def wait_leader(child):
+    while leader_running(child):
+        time.sleep(PAUSE)
+
+
+def stop_tree(child):
+    """Bajo el supervisor: el lanzador y sus descendientes, sin salir del grupo."""
+    group, me, known = os.getpgrp(), os.getpid(), set()
+
+    def living():
+        table = processes()
+        frontier = [child.pid, *known]
+        while frontier:
+            parent = frontier.pop()
+            for pid, (ppid, _, _) in table.items():
+                if ppid == parent and pid not in known:
+                    known.add(pid)
+                    frontier.append(pid)
+        alive = {pid for pid in known if pid != me and pid in table and table[pid][1] == group
+                 and not table[pid][2].startswith(b'Z')}
+        if leader_running(child):
+            alive.add(child.pid)
+        return alive
+
+    for sig, grace in ((signal.SIGTERM, 0.4), (signal.SIGKILL, 5)):
+        targets = living()
+        if not targets:
+            return
+        for pid in targets:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        until = time.monotonic() + grace
+        while living() and time.monotonic() < until:
+            time.sleep(0.05)
+    if living():
+        raise ValueError('quedan procesos de la prueba activos')
+
+
+def retire(child):
+    """Detiene lo que quede del lanzador y lo recoge. Se puede repetir."""
+    if child.returncode is not None:
+        return
+    # Una señal llega después de la retirada, nunca a mitad.
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPTIONS)
+    try:
+        try:
+            if child.isolated:
+                from supervisor import group_state, stop_group
+                if child.pid == os.getpgrp():
+                    raise ValueError('grupo de procesos inesperado')
+                if leader_running(child) or group_state(child.pid)[0]:
+                    stop_group(child.pid)
+            elif leader_running(child):
+                stop_tree(child)
+        except CLEANUP_ERRORS as exc:
+            # El motivo original del fallo sigue siendo el que se informa.
+            print('Aviso: no se pudo confirmar la retirada de los procesos de la prueba:', exc,
+                  file=sys.stderr, flush=True)
+            if child.poll() is None:
+                child.kill()
+        child.wait()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def check_exit(child):
-    code = child.wait()
+    wait_leader(child)
+    retire(child)
+    code = child.returncode
     if code:
         raise SystemExit(code if code > 0 else 128 - code)
 
 
-def cancel(child):
-    if child.poll() is None:
-        child.terminate()
-        try:
-            child.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
-
-
 def cargo_report(args, limit):
-    with subprocess.Popen(args, stdout=subprocess.PIPE) as child:
-        lines = cargo_lines(child.stdout, limit, echo=True)
+    with spawn(args, stdout=subprocess.PIPE) as child:
         try:
+            lines = cargo_lines(child.stdout, limit, echo=True)
             try:
                 report = cargo_junit(lines)
             except ValueError:
@@ -230,7 +349,7 @@ def cargo_report(args, limit):
             check_exit(child)
             return report
         finally:
-            cancel(child)
+            retire(child)
 
 
 def vitest_report(args, path, limit):
@@ -238,10 +357,10 @@ def vitest_report(args, path, limit):
     os.mkfifo(path, 0o600)
     raw = bytearray()
     with open(path, 'rb', buffering=0, opener=lambda p, f: os.open(p, f | os.O_NONBLOCK)) as stream:
-        with subprocess.Popen([*args, '--outputFile=' + str(path)]) as child:
+        with spawn([*args, '--outputFile=' + str(path)]) as child:
             try:
                 while True:
-                    done = child.poll() is not None
+                    done = not leader_running(child)
                     block = stream.read(min(65536, limit + 1 - len(raw)))
                     if block:
                         raw.extend(block)
@@ -250,10 +369,10 @@ def vitest_report(args, path, limit):
                     elif done:
                         break
                     else:
-                        time.sleep(0.02)
+                        time.sleep(PAUSE)
                 check_exit(child)
             finally:
-                cancel(child)
+                retire(child)
     require(path.is_fifo() and junit(raw) > 0)
     return xml(raw)
 
@@ -292,7 +411,16 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'mixed':
             directory, manifest, web_dir = sys.argv[2:]
-            mixed(directory, manifest, web_dir, report_limit())
+            for interruption in INTERRUPTIONS:
+                signal.signal(interruption, interrupted)
+            try:
+                mixed(directory, manifest, web_dir, report_limit())
+            finally:
+                # test-cargo-vitest cede su proceso: el temporal lo retira el adaptador.
+                for interruption in INTERRUPTIONS:
+                    signal.signal(interruption, signal.SIG_IGN)
+                if Path(directory).name.startswith('harness-mixed.'):
+                    shutil.rmtree(directory, ignore_errors=True)
             sys.exit(0)
         if sys.argv[1] == 'cargo-junit':
             limit = report_limit()

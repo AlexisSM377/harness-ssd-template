@@ -257,5 +257,112 @@ PY
   cp "$TMP_DIR/solo" test_demo.py
   if run_tap; then fail 'solo omisiones'; fi
   [ ! -e "$HARNESS_TEST_REPORT" ] || fail 'informe inválido' ;;
+M06)
+  # D. El proyecto ya tenía /lib/* antes de instalar 8dafd71: el bloque solo
+  # abría lib/harness/. Sin historial se reproduce el bloque exacto.
+  mkdir "$TMP_DIR/origen"
+  cd "$TMP_DIR/origen" || exit 1
+  git init -q
+  printf '/lib/*\n' >.gitignore
+  old=8dafd710b5e52faecf1aadf22d92944624227241
+  if git -C "$ROOT_DIR" cat-file -e "$old^{commit}" 2>/dev/null; then
+    mkdir "$TMP_DIR/old"
+    git -C "$ROOT_DIR" archive "$old" | tar -x -C "$TMP_DIR/old"
+    bash "$TMP_DIR/old/apply-template.sh" . demo >"$OUTPUT_FILE"
+  else
+    bash "$ROOT_DIR/apply-template.sh" . demo >"$OUTPUT_FILE"
+    {
+      printf '/lib/*\n\n# Harness SDD: solo los módulos distribuidos\n!/lib/harness/\n/lib/harness/*\n'
+      for name in artifacts dashboard limits providers reports routing statements subscriptions supervisor unittest_tap; do
+        echo "!/lib/harness/$name.py"
+      done
+    } >.gitignore
+  fi
+  git add -A && git commit -qm anterior
+  git clone -q --no-local . "$TMP_DIR/clon"
+  cd "$TMP_DIR/clon" || exit 1
+  [ "$(git ls-files lib/harness | wc -l | tr -d ' ')" = 10 ] || fail 'el clon debía tener diez módulos'
+  mkdir -p lib/app
+  touch lib/app/nuevo.py
+  upgrade() { bash "$ROOT_DIR/apply-template.sh" --upgrade "$@" . >"$OUTPUT_FILE" 2>&1; }
+  for round in 1 2; do
+    upgrade --strict --dry-run || fail "vista previa estricta $round"
+    assert_contains "$OUTPUT_FILE" 'solo abre lib/harness/'
+    refute_contains "$OUTPUT_FILE" 'Revisión manual'
+    [ -z "$(git status --porcelain)" ] || fail 'escritura en simulación'
+    upgrade --strict || fail "actualización estricta $round"
+    refute_contains "$OUTPUT_FILE" 'Revisión manual'
+    git add -A
+    git diff --cached --quiet || git commit -qm "actualización $round"
+  done
+  git check-ignore -q lib/app/nuevo.py || fail 'se perdió la exclusión del proyecto'
+  for file in "$ROOT_DIR"/template/lib/harness/*.py; do
+    git ls-files --error-unmatch "lib/harness/${file##*/}" >/dev/null || fail "falta ${file##*/} en Git"
+  done
+  # La misma regla detrás del encabezado vuelve a ocultar lib/harness/.
+  echo '/lib/*' >>.gitignore
+  if upgrade --strict --dry-run; then fail 'aceptó /lib/* detrás del bloque'; fi
+  assert_contains "$OUTPUT_FILE" 'Revisión manual'
+  git checkout -q -- .gitignore ;;
+M07)
+  # E. f4c60ac sobre un proyecto con lib/ en el .gitignore compartido. La
+  # vista previa estricta debe evaluar las mismas reglas finales que la
+  # actualización. Sin historial se reproduce el bloque de ocho módulos.
+  mkdir "$TMP_DIR/origen"
+  cd "$TMP_DIR/origen" || exit 1
+  git init -q
+  printf 'lib/\n' >.gitignore
+  old=f4c60ac38f3495afdb97171820e687d53d6af56e
+  if git -C "$ROOT_DIR" cat-file -e "$old^{commit}" 2>/dev/null; then
+    mkdir "$TMP_DIR/old"
+    git -C "$ROOT_DIR" archive "$old" | tar -x -C "$TMP_DIR/old"
+    bash "$TMP_DIR/old/apply-template.sh" . demo >"$OUTPUT_FILE"
+  else
+    bash "$ROOT_DIR/apply-template.sh" . demo >"$OUTPUT_FILE"
+    {
+      printf 'lib/\n\n# Harness SDD: solo los módulos distribuidos\n!/lib/\n/lib/*\n!/lib/harness/\n/lib/harness/*\n'
+      for name in artifacts limits providers reports routing statements subscriptions unittest_tap; do
+        echo "!/lib/harness/$name.py"
+      done
+    } >.gitignore
+    # f4c60ac no distribuía estos dos módulos.
+    rm lib/harness/dashboard.py lib/harness/supervisor.py
+    grep -v -e '^lib/harness/dashboard\.py' -e '^lib/harness/supervisor\.py' .claude/harness-manifest.tsv >"$TMP_DIR/manifest"
+    cp "$TMP_DIR/manifest" .claude/harness-manifest.tsv
+  fi
+  git add -A && git commit -qm anterior
+  git clone -q --no-local . "$TMP_DIR/clon"
+  cd "$TMP_DIR/clon" || exit 1
+  git ls-files lib/harness >"$TMP_DIR/before"
+  [ "$(wc -l <"$TMP_DIR/before" | tr -d ' ')" = 8 ] || fail 'el clon debía tener ocho módulos'
+  upgrade() { bash "$ROOT_DIR/apply-template.sh" --upgrade --repair-gitignore --strict "$@" . >"$OUTPUT_FILE" 2>&1; }
+  # Una exclusión que persiste tras las reglas finales hace fallar las dos modalidades.
+  cp -R "$TMP_DIR/clon" "$TMP_DIR/interna"
+  (
+    cd "$TMP_DIR/interna" || exit 1
+    printf 'harness/dashboard.py\n' >lib/.gitignore
+    for mode in --dry-run ''; do
+      if upgrade ${mode:+"$mode"}; then fail "${mode:-la actualización} ocultó la exclusión"; fi
+      assert_contains "$OUTPUT_FILE" 'No se pudo confirmar la inclusión de lib/harness/dashboard.py'
+    done
+  )
+  cp .gitignore "$TMP_DIR/ignore"
+  cp .git/index "$TMP_DIR/index"
+  upgrade --dry-run || fail 'la vista previa estricta no coincidió con la actualización'
+  cp "$OUTPUT_FILE" "$TMP_DIR/preview"
+  cmp .gitignore "$TMP_DIR/ignore" && cmp .git/index "$TMP_DIR/index" || fail 'la vista previa escribió'
+  [ -z "$(git status --porcelain)" ] || fail 'la vista previa cambió la copia'
+  upgrade || fail 'actualización estricta'
+  git add -A
+  git ls-files lib/harness >"$TMP_DIR/after"
+  [ "$(wc -l <"$TMP_DIR/after" | tr -d ' ')" = "$(find "$ROOT_DIR/template/lib/harness" -name '*.py' | wc -l | tr -d ' ')" ] ||
+    fail 'faltan módulos en Git'
+  # La vista previa anunció exactamente los módulos que pasaron a versionarse.
+  while IFS= read -r rel; do
+    grep -Fxq -- "!/$rel" "$TMP_DIR/preview" || fail "la vista previa omitió $rel"
+  done < <(LC_ALL=C comm -13 "$TMP_DIR/before" "$TMP_DIR/after")
+  mkdir -p lib/app
+  touch lib/app/nuevo.py
+  git check-ignore -q lib/app/nuevo.py || fail 'se perdió lib/ del proyecto' ;;
 *) fail "caso desconocido $1" ;;
 esac

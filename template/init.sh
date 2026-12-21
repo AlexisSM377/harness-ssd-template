@@ -177,6 +177,51 @@ step_hint() {
   esac
 }
 
+# Resumen de un paso fallido: primero la causa que informa el propio adaptador
+# (límite superado, informe descartado, pausa por recursos), después otras
+# líneas de error y al final la cola del registro, sin repetir líneas. No
+# cuentan como error los resúmenes positivos (test result: ok, «0 failed»).
+failure_summary() { # registro líneas_finales
+  awk -v keep="$2" '
+    function quiet(s, t) {
+      t = tolower(s)
+      if (t ~ /^test .* \.\.\. (ok|ignored)/ || t ~ /^test result: ok\./ || t ~ /^ok [0-9]/) return 1
+      if (s ~ /^[[:space:]]*(✓|✔|√)/ || s ~ /^[[:space:]]*PASS[[:space:]]/) return 1
+      return 0
+    }
+    function failing(s, t) {
+      t = tolower(s)
+      gsub(/(^|[^0-9])0 (failed|failing|failures|failure|errors|error)/, " ", t)
+      gsub(/(failed|failing|failures|failure|errors|error|fail)["=: ]+0([^0-9]|$)/, " ", t)
+      return t ~ /error|fail|assert/ || s ~ /✗|❌/
+    }
+    {
+      text[NR] = $0
+      if ($0 ~ /se superó [A-Z_]+|Informe (descartado|inválido)|Pausa por recursos|panicked at|command not found|Traceback \(most recent call last\)/) {
+        cause[++causes] = NR
+      } else if (!quiet($0) && failing($0)) {
+        other[++others] = NR
+      }
+    }
+    END {
+      first = NR - keep + 1
+      for (i = 1; i <= causes && shown < 8; i++) {
+        n = cause[i]
+        if (seen[text[n]]++) continue
+        printf "E    %d:%s\n", n, text[n]; printed[n] = 1; shown++
+      }
+      for (i = 1; i <= others && shown < 8; i++) {
+        n = other[i]
+        if (n >= first || seen[text[n]]++) continue
+        printf "E    %d:%s\n", n, text[n]; printed[n] = 1; shown++
+      }
+      for (n = (first > 1 ? first : 1); n <= NR; n++) {
+        if (!printed[n]) printf "T    %s\n", text[n]
+      }
+    }
+  ' "$1"
+}
+
 run_step_now() { # paso comando
   local log status codes
   if [ "${HARNESS_COMPACT:-0}" != 1 ]; then
@@ -204,10 +249,18 @@ run_step_now() { # paso comando
   fi
   record_worker_log "$log"
   if [ "$status" -ne 0 ]; then
-    echo "  $1 falló (exit ${status}, $(wc -l <"$log" | tr -d ' ') líneas). Líneas con error:"
-    grep -n -m 8 -iE 'error|fail|assert|✗|❌' "$log" | cut -c1-240 | redact | sed 's/^/    /' || true
+    local summary errors heading
+    summary="$(failure_summary "$log" 15 | cut -c1-245 | redact)" || summary=""
+    errors="$(sed -n 's/^E//p' <<<"$summary")"
+    heading="  $1 falló (exit ${status}, $(wc -l <"$log" | tr -d ' ') líneas)."
+    if [ -n "$errors" ]; then
+      echo "$heading Líneas con error:"
+      printf '%s\n' "$errors"
+    else
+      echo "$heading"
+    fi
     echo "  Final de la salida:"
-    tail -n 15 "$log" | cut -c1-240 | redact | sed 's/^/    /'
+    sed -n 's/^T//p' <<<"$summary"
     echo "  Registro local: ${log}"
     step_hint "$1"
     return "$status"

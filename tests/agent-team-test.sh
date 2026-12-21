@@ -137,8 +137,18 @@ elif [ "$role" = implementer ]; then
 else
   if [ "$f" = k ]; then echo ficticio >.env; fi
   [ "$how" != tramposo ] || echo cambio >>"src-$f.txt"
-  case "$how" in rechaza) v=RECHAZADO ;; confuso) v="APROBADO / RECHAZADO" ;; *) v=APROBADO ;; esac
-  printf '# review %s\n**Veredicto:** %s\n' "$(git rev-parse HEAD)" "$v" >"progress/review_$f.md"
+  case "$how" in
+    rechaza|contradice) v=RECHAZADO ;; confuso) v="APROBADO / RECHAZADO" ;; negativa) v="NO APROBADO" ;; *) v=APROBADO ;;
+  esac
+  if [ "$how" = plano ]; then
+    printf '# review %s\nVeredicto: %s\n' "$(git rev-parse HEAD)" "$v" >"progress/review_$f.md"
+  else
+    printf '# review %s\n**Veredicto:** %s\n' "$(git rev-parse HEAD)" "$v" >"progress/review_$f.md"
+  fi
+  # Dos campos que se contradicen: el primero aprueba y el segundo rechaza.
+  if [ "$how" = contradice ]; then
+    printf '# review %s\nVeredicto: APROBADO\n\nVeredicto: RECHAZADO\n' "$(git rev-parse HEAD)" >"progress/review_$f.md"
+  fi
   save "docs: revisa $f"
 fi
 AGENT
@@ -366,7 +376,7 @@ assert_contains "$OUTPUT_FILE" 'todavía no está terminada'
 team stop e && team start e codex || fail "start debía retomarla otra vez"
 team review e || fail "review falló"
 if team integrate e; then fail "un veredicto ambiguo no debía integrarse"; fi
-assert_contains "$OUTPUT_FILE" 'no tiene una línea «Veredicto'
+assert_contains "$OUTPUT_FILE" '«Veredicto: APROBADO / RECHAZADO»'
 # Con cambios sin guardar en lo que toca la integración, no se pisa nada
 team review e || fail "la segunda revisión falló"
 echo 'nota mía' >>STATUS.md
