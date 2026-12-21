@@ -217,18 +217,23 @@ for mode in libre con-limite exceso cargo combinado combinado-libre; do
   if [ "$mode" = libre ] || [ "$mode" = combinado-libre ]; then HARNESS_GUARD_OUTPUT=0; fi
   case "$mode" in combinado*) expected=1 ;; esac
   rc=0
+  # Mantener abierta la tubería sin que cat y el supervisor escriban
+  # en el mismo archivo. Con uutils se podía perder el diagnóstico.
   PATH="$tmp/c-bin:$PATH" FAIL_EARLY="$mode" TEST_REPORT_MAX_KIB=1 HARNESS_TEST_REPORT="$tmp/c-report" \
-    guard bash -o pipefail -c 'bash scripts/test-cargo-vitest api/Cargo.toml web | cat' >"$tmp/$mode" 2>&1 || rc=$?
-  [ "$rc" = "$expected" ] && [ ! -e "$tmp/c-report" ] || { cat "$tmp/$mode"; echo "FAIL: $mode rc=$rc"; exit 1; }
+    guard bash -o pipefail -c 'bash scripts/test-cargo-vitest api/Cargo.toml web | cat' >"$tmp/$mode.stdout" 2>"$tmp/$mode" || rc=$?
+  echo "Adaptador $mode, salida $rc (esperada $expected)"
+  cat "$tmp/$mode"
+  [ "$rc" = "$expected" ] && [ ! -e "$tmp/c-report" ] || { echo "FAIL: $mode rc=$rc o informe incompleto"; exit 1; }
   if [ "$expected" = 1 ]; then
     grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/$mode"
   else
     grep -Fq "$launcher falló (exit $expected). Informe descartado." "$tmp/$mode"
   fi
   if [ "$mode" = exceso ]; then grep -Fq TEAM_OUTPUT_LIMIT_MIB "$tmp/$mode"; fi
-  [ ! -e "$HARNESS_RUN_DIR/tardio" ] || exit 1
+  [ ! -e "$HARNESS_RUN_DIR/tardio" ] || { echo "FAIL: $mode escribió antes de volver"; exit 1; }
   sleep 1.1
-  [ ! -e "$HARNESS_RUN_DIR/tardio" ] && kill -0 "$foreign" || exit 1
+  [ ! -e "$HARNESS_RUN_DIR/tardio" ] || { echo "FAIL: $mode escribió después de volver"; exit 1; }
+  kill -0 "$foreign" || { echo "FAIL: $mode detuvo un proceso ajeno"; exit 1; }
 done
 echo 'PASS: se conservan las salidas 19 y 23 y se cancela el grupo huérfano'
 (

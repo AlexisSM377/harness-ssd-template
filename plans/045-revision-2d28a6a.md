@@ -6,6 +6,13 @@ macOS pasó las regresiones y falló en ShellCheck 0.12.0. En
 terminara el primer `grep`. Con `pipefail` esa carrera puede causar un error.
 Una sola lectura con `awk` comprueba el aviso de la ejecución esperada.
 
+En la [ejecución 29](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/50870220949)
+Ubuntu se detuvo en `operations-test.sh` tras E1. En Linux se reprodujo
+la pérdida intermitente del mensaje de Vitest al usar `cat` de uutils
+con la salida estándar y la de error dirigidas al mismo archivo. La prueba
+mantiene abierta la tubería y recoge cada flujo en un archivo distinto.
+El registro de CI identifica el escenario, el código y el diagnóstico.
+
 ## Pruebas de cierre
 
 | Caso | Resultado comprobado en Linux |
