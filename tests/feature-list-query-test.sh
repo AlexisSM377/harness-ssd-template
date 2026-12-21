@@ -60,6 +60,13 @@ if [ "${#runtimes[@]}" -eq 0 ]; then
   exit 0
 fi
 
+git init -q "$TMP_DIR"
+snapshot() {
+  git -C "$TMP_DIR" add feature_list.json
+  git -C "$TMP_DIR" -c user.name=Test -c user.email=test@example.invalid commit -qm lista
+  git -C "$TMP_DIR" rev-parse HEAD
+}
+
 for runtime in "${runtimes[@]}"; do
   write_valid_fixture
   run_query "$runtime" validate >"$OUTPUT_FILE" 2>&1 ||
@@ -74,6 +81,31 @@ for runtime in "${runtimes[@]}"; do
   active_output="$(run_query "$runtime" active | tr -d '\r')"
   [ "$active_output" = $'primera-feature|done\ntercera-feature|spec_ready' ] ||
     fail "$runtime no incluyó spec_ready entre las features con gate"
+
+  initial="$(snapshot)"
+  for status in pending in_progress 'done'; do
+    run_query "$runtime" set-status tercera-feature "$status"
+    target="$(snapshot)"
+    if run_query "$runtime" can-close tercera-feature "$initial" "$target" >"$OUTPUT_FILE" 2>&1; then
+      fail "$runtime permitió cerrar una tarea en $status"
+    fi
+    grep -Fq "$status" "$OUTPUT_FILE" || fail "$runtime no identificó el estado"
+  done
+  printf '%s\n' '[{"id":3,"name":"tercera-feature","status":"spec_ready","depends_on":["b","c"]},
+    {"id":4,"name":"b","status":"pending"},{"id":5,"name":"c","status":"in_progress"}]' >"$TMP_DIR/feature_list.json"
+  waiting="$(snapshot)"
+  run_query "$runtime" set-status b 'done'
+  run_query "$runtime" set-status c 'done'
+  ready="$(snapshot)"
+  if run_query "$runtime" can-close tercera-feature "$initial" "$waiting" >"$OUTPUT_FILE" 2>&1; then
+    fail "$runtime consultó el árbol actual en vez del commit seleccionado"
+  fi
+  grep -Fq 'depende de b, c' "$OUTPUT_FILE" || fail "$runtime omitió una dependencia"
+  run_query "$runtime" can-close tercera-feature "$initial" "$ready" || fail "$runtime bloqueó dependencias resueltas"
+  if run_query "$runtime" can-close primera-feature "$initial" "$ready" >"$OUTPUT_FILE" 2>&1; then
+    fail "$runtime permitió cerrar una tarea eliminada"
+  fi
+  grep -Fq 'ya no existe' "$OUTPUT_FILE" || fail "$runtime no explicó la eliminación"
 
   cat >"$TMP_DIR/feature_list.json" <<'JSON'
 [

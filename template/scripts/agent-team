@@ -784,13 +784,19 @@ worker_state() {
     local clarify="Se detiene la entrega: pide al revisor que lo aclare (bash scripts/agent-team review $f) o revísalo tú"
     case "$verdict" in
       APROBADO)
-        if reviewed_requirements "$f" "$path" >/dev/null 2>&1; then
-          STATE=aprobado
-        else
+        # Las copias activas no pasan por plan_lines. Comprobar la base
+        # antes de acreditar la revisión o preparar una integración.
+        local initial target="${3:-}" reason
+        initial="$(sget "$f" task_start)"
+        if ! reviewed_requirements "$f" "$path" >/dev/null 2>&1; then
           STATE=problema REASON="$f: los requisitos o su aprobación no coinciden con la versión revisada. Confirma la aprobación humana, sincroniza la copia y pide una nueva revisión"
+        elif ! reason="$(query "$ROOT" can-close "$f" "${initial:-$start}" "${target:-$(git rev-parse HEAD)}" 2>&1)"; then
+          STATE=problema REASON="Se detiene la entrega de $f. ${reason:-No se pudo comprobar la tarea en la base}"
+        else
+          STATE=aprobado
         fi ;;
       RECHAZADO) STATE=rechazado ;;
-      AUSENTE) STATE=problema INVALID_VERDICT=1 REASON="$report no tiene una línea «Veredicto: APROBADO» o «Veredicto: RECHAZADO». $clarify" ;;
+      AUSENTE) STATE=problema INVALID_VERDICT=1 REASON="$report no tiene un veredicto válido en la cabecera fuera de ejemplos y comentarios. $clarify" ;;
       VARIOS*) STATE=problema INVALID_VERDICT=1 REASON="$report tiene ${verdict#VARIOS } líneas «Veredicto»: debe haber una sola, con APROBADO o RECHAZADO. $clarify" ;;
       *) STATE=problema INVALID_VERDICT=1 REASON="$report dice «Veredicto: $(printf '%s' "${verdict#VALOR }" | tr -d '\000-\037')»: el valor debe ser exactamente APROBADO o RECHAZADO. $clarify" ;;
     esac
@@ -1054,7 +1060,7 @@ check_start_args() { # feature agente
 
 # Copia nueva (worktree) en su propia rama, con su estado anotado
 make_copy() { # feature rol
-  local f="$1" others base branch out path
+  local f="$1" others base branch out path initial
   [ ! -e "$WORK/cleanup/$f" ] || die "queda una copia pendiente de $f"
   require_capacity "$f"
   local reason
@@ -1070,7 +1076,9 @@ make_copy() { # feature rol
     die "herdr no pudo crear la copia de $f: $out"
   path="$(printf '%s' "$out" | json_get result.worktree.path)"
   [ -n "$path" ] && [ -d "$path" ] || die "herdr no dijo dónde creó la copia de $f: $out"
+  initial="$(git -C "$path" rev-parse HEAD)" || die "no se pudo identificar el inicio de $f"
   {
+    printf 'task_start=%s\n' "$initial"
     printf 'path=%s\nbranch=%s\nbase=%s\n' "$path" "$branch" "$base"
     printf 'workspace=%s\n' "$(printf '%s' "$out" | json_get result.workspace.workspace_id)"
     printf 'generation=%s\n' "$(cat "$WORK/session-id")"
@@ -1580,8 +1588,9 @@ cmd_integrate() {
   local output
   output="$(run_output "$f")" || die "salidas sin verificar"
   if is_spec "$f"; then integrate_spec "$f"; return 0; fi
-  worker_state "$f"
-  [ "$STATE" = aprobado ] || die "$f no está aprobada por el reviewer (está: $STATE${REASON:+, $REASON})"
+  target="$(git rev-parse HEAD)" || die "no se pudo leer HEAD"
+  worker_state "$f" "" "$target"
+  [ "$STATE" = aprobado ] || die "No se puede integrar $f ($STATE)${REASON:+. $REASON}"
   path="$(sget "$f" path)" branch="$(sget "$f" branch)" base="$(sget "$f" base)"
   [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] || die "la copia principal no está en la rama $base, de donde salió $f"
   local dirty
@@ -1591,7 +1600,7 @@ cmd_integrate() {
   feature_profile "$f"
   check_reviewer "$f" "$(sget "$f" rev_agent)"
   if git -C "$path" rev-parse -q --verify MERGE_HEAD >/dev/null; then die "hay una integración pendiente en $path"; fi
-  target="$(git rev-parse HEAD)" || die "no se pudo leer HEAD"
+  [ "$(git rev-parse HEAD)" = "$target" ] || die "$base avanzó mientras se comprobaba $f. Repite la integración"
   reviewed="$(git -C "$path" rev-parse HEAD)" || die "no se pudo leer la rama de $f"
   [ "$(git -C "$path" symbolic-ref -q HEAD)" = "refs/heads/$branch" ] || die "rama inesperada en $path"
   guard_merge "$ROOT" "$reviewed"

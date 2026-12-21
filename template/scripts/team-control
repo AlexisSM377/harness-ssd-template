@@ -112,11 +112,14 @@ review_verdict() { # informe
       # longitud y sin texto detrás. Una cerca abierta abarca hasta el final.
       marker = line
       depth = 0
-      while (sub(/^ *>/, "", marker)) depth++
+      # Cada cita admite un espacio opcional tras >. En una lista se
+      # consume solo el separador. Conservar la sangría del contenido
+      # antes de quitar las negritas o interpretar el campo.
+      while (marker !~ /^(    | *\t)/ && sub(/^ *> ?/, "", marker)) depth++
       if (width) {
         if (depth != quote) next
         match(marker, /^ */)
-        if (RLENGTH > 3 && RLENGTH != indent) next
+        if (RLENGTH > 3 + item && RLENGTH != indent) next
         marker = substr(marker, RLENGTH + 1)
         if (substr(marker, 1, 1) == fence && match(marker, /^(`+|~+)/) &&
             RLENGTH >= width && substr(marker, RLENGTH + 1) ~ /^[[:space:]]*$/) width = 0
@@ -142,19 +145,34 @@ review_verdict() { # informe
         if (tolower(rest) ~ /veredicto/) ambiguous = 1
         next
       }
-      match(marker, /^ *([-+*]|[0-9]+[.)])?[[:space:]]*/)
+      if (marker ~ /^[[:space:]]*$/) next
+      # En la continuación de un elemento, las cuatro columnas de
+      # código empiezan después de la sangría de la lista.
+      match(marker, /^ */)
+      if (depth != listDepth || RLENGTH < item) item = 0
+      marker = substr(marker, item + 1)
+      while (marker !~ /^(    | *\t)/) {
+        if (match(marker, /^ *([-+*]|[0-9]+[.)])[ \t]/)) {
+          item += RLENGTH
+          listDepth = depth
+          marker = substr(marker, RLENGTH + 1)
+        } else if (sub(/^ *> ?/, "", marker)) depth++
+        else break
+      }
+      match(marker, /^[[:space:]]*/)
       indent = RLENGTH
-      marker = substr(marker, indent + 1)
-      if (match(marker, /^(`+|~+)/) && RLENGTH >= 3) {
+      content = substr(marker, indent + 1)
+      if (match(content, /^(`+|~+)/) && RLENGTH >= 3) {
         quote = depth
-        fence = substr(marker, 1, 1)
+        fence = substr(content, 1, 1)
         width = RLENGTH
         next
       }
-      if (line ~ /^(    | *\t)/ || line ~ /^[[:space:]]*$/) next
+      if (marker ~ /^(    | *\t)/ || content == "") next
       if (line ~ /^# [Rr]eview([: ]|$)/ || line ~ /^Fecha:/) next
+      line = content
       gsub(/[*_`]/, "", line)
-      sub(/^[[:space:]]*([>#+-][[:space:]]*)*/, "", line)
+      sub(/^#+[[:space:]]*/, "", line)
       if (tolower(substr(line, 1, 9)) != "veredicto") {body = 1; next}
       rest = substr(line, 10)
       sub(/^[[:space:]]*/, "", rest)

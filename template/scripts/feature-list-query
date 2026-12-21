@@ -5,8 +5,21 @@ operation="${1:-}"
 shift || true
 
 if [ -z "$operation" ]; then
-  printf 'Uso: %s <validate|count|first|active|plan|set-status> [argumentos]\n' "$0" >&2
+  printf 'Uso: %s <validate|count|first|active|plan|can-close|set-status> [argumentos]\n' "$0" >&2
   exit 2
+fi
+
+# can-close <nombre> <commit inicial> <commit base>. Leer las dos versiones
+# inmutables sin cambiar el índice ni confiar en la copia del implementador.
+if [ "$operation" = can-close ]; then
+  [ "$#" = 3 ] && [[ "$2" =~ ^[0-9a-f]{40,64}$ && "$3" =~ ^[0-9a-f]{40,64}$ ]] ||
+    { echo 'Faltan el nombre y los commits de inicio y cierre' >&2; exit 2; }
+  snapshot="$(mktemp -d)"
+  snapshot="$(cd "$snapshot" && pwd -P)"
+  trap 'rm -f "$snapshot/initial.json" "$snapshot/feature_list.json"; rmdir "$snapshot"' EXIT
+  git cat-file blob "$2:./feature_list.json" >"$snapshot/initial.json"
+  git cat-file blob "$3:./feature_list.json" >"$snapshot/feature_list.json"
+  cd "$snapshot"
 fi
 
 runtime="${HARNESS_JSON_RUNTIME:-}"
@@ -35,7 +48,7 @@ const args = process.argv.slice(3);
 const allowedStatuses = new Set(['pending', 'spec_ready', 'in_progress', 'done']);
 
 function fail(message) {
-  console.error(`feature_list.json inválido: ${message}`);
+  console.error(operation === 'can-close' ? message : `feature_list.json inválido: ${message}`);
   process.exit(1);
 }
 
@@ -137,6 +150,17 @@ switch (operation) {
     ].join('|')));
     break;
   }
+  case 'can-close': {
+    const [name] = args;
+    const original = JSON.parse(fs.readFileSync('initial.json', 'utf8')).find(item => item.name === name);
+    const current = byName.get(name);
+    if (!current) fail(`${name} ya no existe en la base`);
+    if (!original || original.id !== current.id) fail(`cambió la identidad de ${name}`);
+    if (current.status !== 'spec_ready') fail(`${name} está en ${current.status}, se requiere spec_ready`);
+    const waiting = (current.depends_on || []).filter(dep => byName.get(dep).status !== 'done');
+    if (waiting.length) fail(`${name} depende de ${waiting.join(', ')} sin finalizar`);
+    break;
+  }
   case 'set-status': {
     const [name, status] = args;
     if (!byName.has(name)) fail(`no existe la feature ${name}`);
@@ -166,7 +190,7 @@ allowed_statuses = {"pending", "spec_ready", "in_progress", "done"}
 
 
 def fail(message):
-    print(f"feature_list.json inválido: {message}", file=sys.stderr)
+    print(message if operation == "can-close" else f"feature_list.json inválido: {message}", file=sys.stderr)
     raise SystemExit(1)
 
 
@@ -265,6 +289,20 @@ elif operation == "plan":
             "\t".join(item.translate(unsafe) for item in feature.get("depends_on", [])),
             "\t".join(item.translate(unsafe) for item in feature.get("files_affected", [])),
         ]))
+elif operation == "can-close":
+    name = args[0]
+    with open("initial.json", encoding="utf-8") as source:
+        original = next((item for item in json.load(source) if item["name"] == name), None)
+    current = by_name.get(name)
+    if current is None:
+        fail(f"{name} ya no existe en la base")
+    if original is None or original["id"] != current["id"]:
+        fail(f"cambió la identidad de {name}")
+    if current["status"] != "spec_ready":
+        fail(f'{name} está en {current["status"]}, se requiere spec_ready')
+    waiting = [dep for dep in current.get("depends_on", []) if by_name[dep]["status"] != "done"]
+    if waiting:
+        fail(f"{name} depende de {', '.join(waiting)} sin finalizar")
 elif operation == "set-status":
     name, status = args
     if name not in by_name:

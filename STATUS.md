@@ -8,6 +8,12 @@
 
 ---
 
+## Auditoría sobre `ac1db54`
+
+La [revisión del cierre de tareas activas](plans/046-revision-ac1db54.md)
+compara siete escenarios en las dos rutas de entrega y comprueba la
+reanudación sin reservas duplicadas.
+
 ## Auditoría sobre `2d28a6a`
 
 La [revisión de cierre y diagnóstico](plans/045-revision-2d28a6a.md)

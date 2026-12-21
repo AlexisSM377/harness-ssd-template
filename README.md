@@ -18,6 +18,10 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `ac1db54`](plans/046-revision-ac1db54.md) cubre las decisiones
+contradictorias en listas, el código dentro de citas y la verificación de la
+tarea y sus dependencias antes de integrar, tanto manualmente como con `team run`.
+
 La [revisión de `2d28a6a`](plans/045-revision-2d28a6a.md) vincula cada
 veredicto a los requisitos aprobados, protege la cabecera del informe y
 conserva el diagnóstico al cancelar pruebas. También cubre la actualización

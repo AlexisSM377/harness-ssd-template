@@ -76,8 +76,19 @@ Si el autor de una especificación se bloquea, resuelve el motivo de
 El revisor escribe una sola línea `Veredicto: APROBADO` o
 `Veredicto: RECHAZADO` en la cabecera del informe, antes del análisis.
 Se admiten el título `# review: <tarea>`, la fecha y las negritas.
-El coordinador ignora los ejemplos de código sangrados o delimitados y
-los comentarios HTML. Ante un informe ambiguo, pide aclaración y detiene la entrega.
+El coordinador ignora los ejemplos de código sangrados o delimitados,
+también dentro de citas y listas, y los comentarios HTML. Otro campo de
+veredicto en el cuerpo, incluso en una lista numerada, detiene la entrega.
+Si el revisor aclara el informe en su copia, puede volver a intentarse el
+cierre con la misma ronda. Pedir otro turno con `team review` consume una reserva.
+
+Tanto `team integrate <tarea> --strict` como `team run` consultan el commit
+base antes de preparar el cierre. La tarea debe conservar su nombre e
+identificador, seguir en `spec_ready` en la base y tener todas sus dependencias
+en `done`. El estado `in_progress` del agente pertenece a su propia copia.
+Si la tarea volvió a `pending`, confirma con el equipo que deba reanudarse.
+Si falta una dependencia, el aviso indica cuál. Una vez resuelta en la base,
+repite la integración con la revisión vigente. Conserva la copia del agente.
 
 La revisión queda vinculada a la versión completa de `requirements.md`,
 incluida la aprobación humana. Si los requisitos cambian, guarda la nueva

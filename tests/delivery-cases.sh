@@ -8,7 +8,11 @@ case "$1" in
 esac
 case "$1" in
 A[0-9]*)
-  # Tarea con prueba de Python que pasa. Solo cambia el texto del veredicto.
+  # Full con revisión simulada. Cada ruta arranca en un proyecto nuevo.
+  scenario="${1%-run}"
+  close_task() {
+    if [ "$1" = "$scenario" ]; then team integrate a --strict; else team run; fi
+  }
   mkdir cases
   printf 'import unittest\nclass Demo(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n' >cases/test_demo.py
   cat >>init.config.sh <<'CONFIG'
@@ -16,30 +20,48 @@ HARNESS_PROFILE=full
 TEAM_TRACK_USAGE=1
 INSTALL_CMD=true
 BUILD_CMD=true
-TEST_CMD='python3 -I lib/harness/unittest_tap.py discover -s cases'
+TEST_CMD='touch "$FAKE/probado" && python3 -I lib/harness/unittest_tap.py discover -s cases'
 LINT_CMD=true
 TYPECHECK_CMD=true
 FORMAT_CMD=true
 AUDIT_CMD=true
 CONFIG
   budget 100
-  case "$1" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;;
-    A7) how=sangria ;; A8) how=comentario ;; A9) how=lista ;; *) how=plano ;; esac
+  case "$scenario" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;;
+    A7) how=sangria ;; A8) how=comentario ;; A9) how=lista ;;
+    A10) how=cita ;; A11) how=numerada ;; *) how=plano ;; esac
   echo "$how" >"$FAKE/plan/a-reviewer"
   team start a claude && team review a codex || fail 'revisión inicial'
+  case "$scenario" in
+    A12) features '[{"id":1,"name":"a","status":"pending"}]' ;;
+    A13) features '[{"id":1,"name":"a","status":"spec_ready","depends_on":["b"]},{"id":2,"name":"b","status":"pending"}]' ;;
+    A14) features '[{"id":1,"name":"a","status":"spec_ready"},{"id":2,"name":"b","status":"pending"}]' ;;
+    A15) features '[{"id":9,"name":"a","status":"spec_ready"}]' ;;
+  esac
+  case "$scenario" in A1[2-5]) git commit -qm coordinación -- feature_list.json STATUS.md ;; esac
   base="$(git rev-parse HEAD)"
+  tip="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
   team status || fail 'status'
   cp "$OUTPUT_FILE" "$FAKE/status"
   impl="$(sed -n 's/^implementation_round=//p' "$state")"
   rc=0
-  team integrate a --strict || rc=$?
-  if [ "$1" = A4 ]; then
+  close_task "$1" || rc=$?
+  [ "$(wc -l <"$ledger")" -eq 2 ] && [ "$(wc -l <"$FAKE/turnos")" -eq 2 ] || fail 'se duplicó el trabajo'
+  if [ "$scenario" = A4 ] || [ "$scenario" = A14 ]; then
     [ "$rc" = 0 ] && [ -f src-a.txt ] || fail 'un veredicto válido sin formato no se integró'
     grep -q '^ok' ".agent-team/usage/$impl/outcome.tsv" || fail 'faltó el éxito de la implementación'
     assert_contains .agent-team/history.tsv "$(printf '\ta\t')"
+    if [ "$scenario" = A14 ]; then
+      [ "$(bash scripts/feature-list-query first pending name)" = b ] || fail 'se perdió el cambio ajeno'
+    fi
     exit 0
   fi
-  [ "$rc" = 1 ] || fail "integrate debía salir con 1 (salió con $rc)"
+  expected=1
+  if [ "$scenario" != "$1" ]; then expected=3; fi
+  [ "$rc" = "$expected" ] || fail "$1 debía salir con $expected (salió con $rc)"
+  [ ! -e "$FAKE/probado" ] || fail 'se probaron cambios sin autorización de cierre'
+  [ "$(git -C "$TMP_COPIES/a" rev-parse HEAD)" = "$tip" ] &&
+    git -C "$TMP_COPIES/a" diff --quiet HEAD -- feature_list.json STATUS.md || fail 'se preparó un candidato'
   [ "$(git rev-parse HEAD)" = "$base" ] && [ ! -f src-a.txt ] || fail 'cambió la base'
   [ ! -s .agent-team/history.tsv ] || fail 'se registró una entrega'
   if grep -qs '^ok' ".agent-team/usage/$impl/outcome.tsv"; then fail 'se registró una implementación exitosa'; fi
@@ -50,18 +72,40 @@ CONFIG
     exit 0
   fi
   assert_contains "$FAKE/status" 'problema'
-  case "$1" in
+  case "$scenario" in
     A1) assert_contains "$OUTPUT_FILE" '«Veredicto: NO APROBADO»' ;;
-    A2) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
+    A2|A11) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
+    A10) assert_contains "$OUTPUT_FILE" 'cabecera' ;;
+    A12) assert_contains "$OUTPUT_FILE" 'pending' ;;
+    A13) assert_contains "$OUTPUT_FILE" 'depende de b' ;;
+    A15) assert_contains "$OUTPUT_FILE" 'identidad' ;;
   esac
   assert_contains "$OUTPUT_FILE" 'Se detiene la entrega'
   # Ni éxito ni ronda nueva sin el humano.
   if grep -qs . .agent-team/usage/round.*/outcome.tsv; then fail 'se registró un resultado ambiguo'; fi
-  rc=0
-  team run || rc=$?
-  [ "$rc" = 3 ] || fail "run debía esperar al humano (salió con $rc)"
-  counts 2 0
-  [ "$(git rev-parse HEAD)" = "$base" ] || fail 'run integró un veredicto ambiguo' ;;
+  case "$scenario" in
+    A10|A11)
+      printf '**Veredicto:** APROBADO\n' >"$TMP_COPIES/a/progress/review_a.md"
+      git -C "$TMP_COPIES/a" commit -qm aclaración -- progress/review_a.md ;;
+    A13)
+      features '[{"id":1,"name":"a","status":"spec_ready","depends_on":["b"]},{"id":2,"name":"b","status":"done"}]'
+      printf '| R1 | cases/test_demo.py::test_ok | %s |\n' "$base" >specs/b/traceability.md
+      git commit -qm dependencia -- feature_list.json STATUS.md specs/b/traceability.md ;;
+    *)
+      if [ "$scenario" = "$1" ]; then
+        rc=0
+        team run || rc=$?
+        [ "$rc" = 3 ] || fail "run debía esperar al humano (salió con $rc)"
+        counts 2 0
+        [ "$(git rev-parse HEAD)" = "$base" ] || fail 'run integró una tarea bloqueada'
+      fi
+      exit 0 ;;
+  esac
+  close_task "$1" || fail 'no se reanudó el cierre'
+  [ -f src-a.txt ] && [ -f "$FAKE/probado" ] && [ "$(wc -l <"$ledger")" -eq 2 ] &&
+    [ "$(wc -l <"$FAKE/turnos")" -eq 2 ] && [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] ||
+    fail 'reanudación incompleta o duplicada'
+  ;;
 B[0-9]*)
   # Claude y Codex aprobados. OpenCode está instalado, pero desmarcado.
   refute_contains "$PROFILE" '| [x] | opencode |'
