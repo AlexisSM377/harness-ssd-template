@@ -103,6 +103,20 @@ recover_delivery() {
 # aprueban, y dos campos, aunque coincidan, piden aclaración.
 review_verdict() { # informe
   awk '
+    # Un literal se cierra con una secuencia de la misma longitud.
+    # Solo un delimitador fuera de esos literales abre un comentario.
+    function comment_at(s,   offset,ticks) {
+      while (match(s, /`+|<!--/)) {
+        if (substr(s, RSTART, 1) == "<") {
+          if (!ticks) return offset + RSTART
+        } else if (!ticks) ticks = RLENGTH
+        else if (ticks == RLENGTH) ticks = 0
+        offset += RSTART + RLENGTH - 1
+        s = substr(s, RSTART + RLENGTH)
+      }
+      if (ticks) ambiguous = 1
+      return 0
+    }
     # Una aprobación debe encabezar el informe. Se admite el título y
     # la fecha del formato anterior. Un rechazo explícito siempre bloquea.
     {
@@ -127,14 +141,14 @@ review_verdict() { # informe
       }
       # No unir fragmentos a los lados de un comentario para crear un campo.
       # Si hay texto visible en la misma línea, ya empezó el cuerpo.
-      if (comment || index(line, "<!--")) {
+      if (comment || (marker !~ /^(    | *\t)/ && index(line, "<!--") && comment_at(line))) {
         rest = line
-        while (comment || index(rest, "<!--")) {
+        while (comment || (opening = comment_at(rest))) {
           if (!comment) {
-            prefix = substr(rest, 1, index(rest, "<!--") - 1)
+            prefix = substr(rest, 1, opening - 1)
             if (prefix ~ /[^[:space:]]/) body = 1
             if (tolower(prefix) ~ /veredicto/) ambiguous = 1
-            rest = substr(rest, index(rest, "<!--") + 4)
+            rest = substr(rest, opening + 4)
           }
           comment = 1
           if (!index(rest, "-->")) next
@@ -169,6 +183,8 @@ review_verdict() { # informe
         next
       }
       if (marker ~ /^(    | *\t)/ || content == "") next
+      unchecked = item && content ~ /^\[ \][ \t]+/
+      if (item) sub(/^\[[ xX]\][ \t]+/, "", content)
       if (line ~ /^# [Rr]eview([: ]|$)/ || line ~ /^Fecha:/) next
       line = content
       gsub(/[*_`]/, "", line)
@@ -181,13 +197,13 @@ review_verdict() { # informe
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
       sub(/[.]$/, "", value)
       fields++
-      outside = body
+      outside = body || unchecked
       last = value
     }
     END {
       if (fields == 0) print "AUSENTE"
       else if (fields > 1) print "VARIOS " fields
-      else if (toupper(last) == "APROBADO" && (outside || ambiguous)) print "AUSENTE"
+      else if (toupper(last) == "APROBADO" && (outside || ambiguous || comment)) print "AUSENTE"
       else if (toupper(last) == "APROBADO" || toupper(last) == "RECHAZADO") print toupper(last)
       else print "VALOR " substr(last, 1, 80)
     }

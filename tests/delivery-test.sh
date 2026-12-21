@@ -3,7 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 if [ "$#" = 0 ]; then
   set -- A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15 \
-    A1-run A5-run A10-run A11-run A12-run A13-run A14-run \
+    A1-run A5-run A10-run A11-run A12-run A13-run A14-run A16 A16-run A17 A17-run \
+    E11 E11-run E11-empty E11-hook E11-manual E11-amend E12 E12-reject E12-id E12-dep E12-resume \
+    E10-cause E10-cause-same E10-generic E10-xml \
     E8 E8-race E9 E9-sub E10 E10-same E10-empty E6 E6-sub E7 E7-sub B1 B2 E2 E2-sub E4 E4-sub E4-history
 fi
 for id in "$@"; do

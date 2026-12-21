@@ -154,7 +154,7 @@ def launcher_failure(failures):
     message = failures.read(2)
     if not message:
         return None
-    if len(message) != 2 or message[:1] not in (b'C', b'P', b'R', b'V', b'D') or not message[1]:
+    if len(message) != 2 or message[:1] not in (b'C', b'P', b'I', b'R', b'V', b'D') or not message[1]:
         raise ValueError('aviso del adaptador inválido')
     kind, code = message[:1], message[1]
     if kind in (b'C', b'P'):

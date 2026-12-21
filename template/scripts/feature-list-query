@@ -5,7 +5,7 @@ operation="${1:-}"
 shift || true
 
 if [ -z "$operation" ]; then
-  printf 'Uso: %s <validate|count|first|active|plan|can-close|set-status> [argumentos]\n' "$0" >&2
+  printf 'Uso: %s <validate|count|first|active|plan|can-close|set-status|migrate-ids> [argumentos]\n' "$0" >&2
   exit 2
 fi
 
@@ -23,6 +23,8 @@ if [ "$operation" = can-close ]; then
 fi
 
 runtime="${HARNESS_JSON_RUNTIME:-}"
+# Solo para la propuesta de migración. Python conserva enteros de precisión arbitraria.
+if [ "$operation" = migrate-ids ]; then runtime=python3; fi
 if [ -z "$runtime" ]; then
   if command -v node >/dev/null 2>&1; then
     runtime="node"
@@ -68,8 +70,8 @@ features.forEach((feature, index) => {
   if (!feature || typeof feature !== 'object' || Array.isArray(feature)) {
     fail(`${label} debe ser un objeto`);
   }
-  if (typeof feature.id !== 'number' || !Number.isFinite(feature.id)) {
-    fail(`${label}.id debe ser un número`);
+  if (!Number.isSafeInteger(feature.id)) {
+    fail(`${label}.id debe ser un entero seguro (±9007199254740991). Revisa migrate-ids`);
   }
   if (ids.has(feature.id)) fail(`id duplicado: ${feature.id}`);
   ids.add(feature.id);
@@ -155,7 +157,7 @@ switch (operation) {
     const original = JSON.parse(fs.readFileSync('initial.json', 'utf8')).find(item => item.name === name);
     const current = byName.get(name);
     if (!current) fail(`${name} ya no existe en la base`);
-    if (!original || original.id !== current.id) fail(`cambió la identidad de ${name}`);
+    if (!original || !Number.isSafeInteger(original.id) || original.id !== current.id) fail(`cambió la identidad de ${name}`);
     if (current.status !== 'spec_ready') fail(`${name} está en ${current.status}, se requiere spec_ready`);
     const waiting = (current.depends_on || []).filter(dep => byName.get(dep).status !== 'done');
     if (waiting.length) fail(`${name} depende de ${waiting.join(', ')} sin finalizar`);
@@ -181,7 +183,6 @@ JS
     }
     python3 - "$operation" "$@" <<'PY'
 import json
-import math
 import sys
 
 operation = sys.argv[1]
@@ -203,6 +204,13 @@ except (OSError, json.JSONDecodeError) as error:
 if not isinstance(features, list):
     fail("la raíz debe ser un array")
 
+max_id = 2**53 - 1
+
+
+def safe_id(value):
+    return (type(value) is int or (type(value) is float and value.is_integer())) and abs(value) <= max_id
+
+
 ids = set()
 names = set()
 for index, feature in enumerate(features, start=1):
@@ -210,12 +218,8 @@ for index, feature in enumerate(features, start=1):
     if not isinstance(feature, dict):
         fail(f"{label} debe ser un objeto")
     feature_id = feature.get("id")
-    if (
-        not isinstance(feature_id, (int, float))
-        or isinstance(feature_id, bool)
-        or not math.isfinite(feature_id)
-    ):
-        fail(f"{label}.id debe ser un número")
+    if not safe_id(feature_id) and not (operation == "migrate-ids" and type(feature_id) is int):
+        fail(f"{label}.id debe ser un entero seguro (±9007199254740991). Revisa migrate-ids")
     if feature_id in ids:
         fail(f"id duplicado: {feature_id}")
     ids.add(feature_id)
@@ -264,6 +268,20 @@ for feature in features:
 
 if operation == "validate":
     pass
+elif operation == "migrate-ids":
+    # Conservar los IDs válidos, incluidos los que aparecen más adelante.
+    available = 1
+    for feature in features:
+        if safe_id(feature["id"]):
+            continue
+        if "external_id" in feature:
+            fail(f'{feature["name"]} ya tiene external_id. Revisa la correspondencia manualmente')
+        while available in ids:
+            available += 1
+        feature["external_id"] = str(feature["id"])
+        feature["id"] = available
+        ids.add(available)
+    print(json.dumps(features, ensure_ascii=False, indent=2, allow_nan=False))
 elif operation == "count":
     status = args[0]
     print(len(features) if status == "all" else sum(
@@ -296,7 +314,7 @@ elif operation == "can-close":
     current = by_name.get(name)
     if current is None:
         fail(f"{name} ya no existe en la base")
-    if original is None or original["id"] != current["id"]:
+    if original is None or not safe_id(original["id"]) or original["id"] != current["id"]:
         fail(f"cambió la identidad de {name}")
     if current["status"] != "spec_ready":
         fail(f'{name} está en {current["status"]}, se requiere spec_ready')

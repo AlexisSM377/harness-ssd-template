@@ -46,7 +46,8 @@ Cada elemento del array es un objeto con estos campos:
 
 | Campo | Tipo | Obligatorio | Significado |
 |---|---|---|---|
-| `id` | number | sí | Identificador único, estable, no se reutiliza |
+| `id` | entero | sí | Único y estable, entre −9007199254740991 y 9007199254740991 inclusive |
+| `external_id` | string | no | Identificador del sistema de origen, conservado como texto |
 | `name` | string | sí | Slug usado como nombre de carpeta en `specs/<name>/` |
 | `status` | string | sí | Uno de: `pending`, `spec_ready`, `in_progress`, `done` |
 | `priority` | string | no | Valor libre (ej: `P1`/`P2`/`P3` o `alta`/`media`/`baja`) — elegir una convención por proyecto y mantenerla |
@@ -54,6 +55,22 @@ Cada elemento del array es un objeto con estos campos:
 | `acceptance_criteria` | string[] | no | Lista de criterios en lenguaje natural; `spec_author` los traduce a requisitos EARS |
 | `files_affected` | string[] | no | Rutas o módulos que probablemente toque la feature; pista para `explorer`/`spec_author`, no una restricción dura. `scripts/agent-team` la usa para no dar a la vez dos features que tocan lo mismo |
 | `depends_on` | string[] | no | `name` de las features que tienen que estar `done` antes de empezar esta. `init.sh` rechaza nombres que no existen y ciclos |
+
+Si importaste identificadores enteros fuera del rango seguro de JavaScript,
+genera una propuesta con Python 3 desde la raíz del proyecto. Guarda la
+salida en otro archivo para evitar truncar el original.
+
+```bash
+bash scripts/feature-list-query migrate-ids > feature_list.propuesta.json
+git diff --no-index feature_list.json feature_list.propuesta.json
+```
+
+La propuesta asigna a cada entero fuera de rango el primer entero positivo
+libre y conserva todos sus dígitos en `external_id`. Si esa clave ya existe
+en la tarea afectada, el comando se detiene. Revisa las referencias externas
+y las tareas activas antes de sustituir el archivo. Tras aceptar los cambios,
+ejecuta `bash scripts/feature-list-query validate`. Las copias abiertas con
+otra identidad necesitan una nueva revisión.
 
 Ejemplo:
 

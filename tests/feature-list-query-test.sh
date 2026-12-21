@@ -107,6 +107,23 @@ for runtime in "${runtimes[@]}"; do
   fi
   grep -Fq 'ya no existe' "$OUTPUT_FILE" || fail "$runtime no explicó la eliminación"
 
+  for id in 9007199254740992 9007199254740993 -9007199254740992 1.5; do
+    printf '[{"id":%s,"name":"a","status":"spec_ready"}]\n' "$id" >"$TMP_DIR/feature_list.json"
+    cp "$TMP_DIR/feature_list.json" "$TMP_DIR/original"
+    if run_query "$runtime" set-status a 'done' >"$OUTPUT_FILE" 2>&1; then fail "$runtime aceptó $id"; fi
+    cmp "$TMP_DIR/original" "$TMP_DIR/feature_list.json" || fail "$runtime reescribió $id"
+    case "$id" in
+      9007199254740992) old_id="$(snapshot)" ;;
+      9007199254740993) new_id="$(snapshot)" ;;
+    esac
+  done
+  if run_query "$runtime" can-close a "$old_id" "$new_id" >"$OUTPUT_FILE" 2>&1; then fail "$runtime confundió dos ids"; fi
+  echo '[{"id":9007199254740991,"name":"a","status":"spec_ready"}]' >"$TMP_DIR/feature_list.json"
+  safe="$(snapshot)"
+  run_query "$runtime" can-close a "$safe" "$safe" || fail "$runtime bloqueó el límite seguro"
+  run_query "$runtime" set-status a 'done'
+  [ "$(run_query "$runtime" first 'done' id)" = 9007199254740991 ] || fail "$runtime cambió el límite seguro"
+
   cat >"$TMP_DIR/feature_list.json" <<'JSON'
 [
   {"id": 1, "name": "primera", "status": "pending"},
@@ -120,6 +137,25 @@ JSON
   grep -Eq 'id duplicado|status no es válido' "$OUTPUT_FILE" ||
     fail "$runtime no explicó el error de schema"
 done
+
+if command -v python3 >/dev/null 2>&1; then
+  cat >"$TMP_DIR/feature_list.json" <<'JSON'
+[{"id":9007199254740992,"name":"a","status":"pending"},
+ {"id":9007199254740993,"name":"b","status":"pending","depends_on":["a"]},
+ {"id":1,"name":"c","status":"pending"}]
+JSON
+  cp "$TMP_DIR/feature_list.json" "$TMP_DIR/original"
+  run_query python3 migrate-ids >"$TMP_DIR/propuesta.json"
+  cmp "$TMP_DIR/original" "$TMP_DIR/feature_list.json" || fail 'la migración cambió el original'
+  python3 - "$TMP_DIR/propuesta.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    a, b, c = json.load(source)
+assert [a["id"], b["id"], c["id"]] == [2, 3, 1]
+assert [a["external_id"], b["external_id"]] == ["9007199254740992", "9007199254740993"]
+assert b["depends_on"] == ["a"]
+PY
+fi
 
 printf 'PASS: consultas y schema de feature_list.json verificados con %s\n' \
   "${runtimes[*]}"

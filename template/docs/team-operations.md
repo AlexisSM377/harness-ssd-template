@@ -78,7 +78,9 @@ El revisor escribe una sola línea `Veredicto: APROBADO` o
 Se admiten el título `# review: <tarea>`, la fecha y las negritas.
 El coordinador ignora los ejemplos de código sangrados o delimitados,
 también dentro de citas y listas, y los comentarios HTML. Otro campo de
-veredicto en el cuerpo, incluso en una lista numerada, detiene la entrega.
+veredicto en el cuerpo, incluso en una lista numerada o una casilla de
+tareas, detiene la entrega. El texto `<!--` dentro de código en línea
+no abre un comentario. Un comentario sin cerrar requiere aclaración.
 Si el revisor aclara el informe en su copia, puede volver a intentarse el
 cierre con la misma ronda. Pedir otro turno con `team review` consume una reserva.
 
@@ -89,6 +91,17 @@ en `done`. El estado `in_progress` del agente pertenece a su propia copia.
 Si la tarea volvió a `pending`, confirma con el equipo que deba reanudarse.
 Si falta una dependencia, el aviso indica cuál. Una vez resuelta en la base,
 repite la integración con la revisión vigente. Conserva la copia del agente.
+
+El coordinador también verifica la identidad, el estado y las dependencias
+antes de reservar una implementación, revisión, corrección o reanudación.
+Los borradores de `team specs` siguen su propio flujo.
+
+Si la base avanza durante las pruebas, el coordinador deshace el cierre
+que preparó en la copia cuando puede identificarlo y sigue intacto.
+Repite `team integrate <tarea> --strict` o, en modo automático, `team run`
+para probar de nuevo el conjunto con la base actual.
+Si hubo cambios manuales o hay dudas sobre el commit,
+inspecciona `git status`, `git diff` y `git log` en la copia conservada.
 
 La revisión queda vinculada a la versión completa de `requirements.md`,
 incluida la aprobación humana. Si los requisitos cambian, guarda la nueva
@@ -287,13 +300,16 @@ hasta terminar las comprobaciones y el envío de señales. En integración esto
 detiene la entrega sin enviar una ronda correctiva. Revisa el registro de
 la copia y el espacio disponible antes de reintentar.
 
-Si Cargo o pnpm fallan o el informe supera `TEST_REPORT_MAX_KIB`, el adaptador
-avisa al supervisor para cancelar los procesos de prueba. Se conserva la primera
+Si Cargo o pnpm fallan, un informe es inválido o se supera `TEST_REPORT_MAX_KIB`
+en una etapa o al combinar el JUnit, el adaptador avisa al supervisor para
+cancelar los procesos de prueba. Se conserva la primera
 causa y se informa por separado de cualquier exceso de disco detectado al cerrar.
 En modo compacto, la captura se ejecuta fuera del grupo cancelado y dispone
 de hasta tres segundos para publicar el registro y su resumen. Con un registro
 incompleto o un fallo del lanzador sin diagnóstico, revisa la ejecución antes
-de pedir otra corrección.
+de pedir otra corrección. Para decidir si el fallo se repite se comparan
+el nombre de la prueba y la causa disponible. El aviso genérico `ELIFECYCLE`
+por sí solo requiere revisión humana.
 
 | Opción en `init.config.sh` | Efecto |
 |---|---|

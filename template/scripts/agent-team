@@ -516,6 +516,15 @@ recover_launch() {
   die "$f: lanzamiento incierto en $pane. Concilia $pending con Herdr y rounds.tsv antes de repetirlo"
 }
 
+# La identidad se fija al crear la copia. Las rondas antiguas conservan
+# el commit de inicio del turno como referencia.
+task_eligible() {
+  local f="$1" target="$2" initial
+  initial="$(sget "$f" task_start)"
+  [ -n "$initial" ] || initial="$(sget "$f" start)"
+  query "$ROOT" can-close "$f" "$initial" "$target"
+}
+
 launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS reviewed_spec=""
   path="$(sget "$f" path)"
@@ -573,6 +582,14 @@ launch() { # feature rol agente motivo
   grep -Fxq -- "$kind" <<<"$(team_agents)" ||
     die "$f: '${kind:-ninguno}' no está en el equipo aprobado ($(team_agents | tr '\n' ' ')). Elige un agente marcado en $PROFILE"
   if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
+  if [ "$role" != spec_author ]; then
+    local target eligibility
+    target="$(git rev-parse HEAD)" || die "no se pudo leer la base de $f"
+    eligibility="$(task_eligible "$f" "$target" 2>&1)" || die "$f sin nueva reserva. $eligibility"
+    [ "$(git symbolic-ref -q --short HEAD)" = "$(sget "$f" base)" ] &&
+      git diff --quiet "$target" -- feature_list.json ||
+      die "$f sin nueva reserva. Confirma la rama y guarda feature_list.json antes de continuar"
+  fi
   if [ -z "$request" ]; then
     usage="$(team_budget check "$f" 2>&1)" || die "$usage"
     tmp="$(mktemp "$WORK/round.XXXXXXXX")" || die "no se pudo identificar la ronda"
@@ -786,11 +803,10 @@ worker_state() {
       APROBADO)
         # Las copias activas no pasan por plan_lines. Comprobar la base
         # antes de acreditar la revisión o preparar una integración.
-        local initial target="${3:-}" reason
-        initial="$(sget "$f" task_start)"
+        local target="${3:-}" reason
         if ! reviewed_requirements "$f" "$path" >/dev/null 2>&1; then
           STATE=problema REASON="$f: los requisitos o su aprobación no coinciden con la versión revisada. Confirma la aprobación humana, sincroniza la copia y pide una nueva revisión"
-        elif ! reason="$(query "$ROOT" can-close "$f" "${initial:-$start}" "${target:-$(git rev-parse HEAD)}" 2>&1)"; then
+        elif ! reason="$(task_eligible "$f" "${target:-$(git rev-parse HEAD)}" 2>&1)"; then
           STATE=problema REASON="Se detiene la entrega de $f. ${reason:-No se pudo comprobar la tarea en la base}"
         else
           STATE=aprobado
@@ -1535,9 +1551,9 @@ failure_signature() {
   awk -v code="$1" '
     BEGIN {print code}
     /Registro incompleto:/ {incomplete=1}
-    /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {launcher=1; next}
+    /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {next}
     /falló \(exit/ {print $1; detail=1; next}
-    /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; next}
+    /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; diagnostic=1; next}
     /Registro local:/ {detail=0}
     detail && /^    / {
       sub(/^ +([0-9]+:)?[[:space:]]*/, "")
@@ -1545,14 +1561,16 @@ failure_signature() {
       gsub(/[[:space:]]+/, " ")
       sub(/ $/, "")
       if ($0=="" || $0 ~ /^test result: ok[.]|^test .* [.]?[.][.] (ok|ignored)|^running [0-9]+ tests?$/) next
-      if (!first) first=$0
-      if (tolower($0) ~ /fail|not ok|✗|❌/ && !seen[$0]++) {print; found=1}
-      if (!assertion && tolower($0) ~ /assert|error/) assertion=$0
+      msg=tolower($0)
+      if (msg ~ /elifecycle|^test failed[.]? see above|^command failed with exit code/) next
+      # Un nombre de prueba y su causa son complementarios. Conservar
+      # ambos incluso si otro mensaje también contiene «failed».
+      if (msg ~ /fail|not ok|✗|❌|assert|error|panicked at|command not found|informe (inválido|descartado)/ && !seen[$0]++) {
+        print
+        diagnostic=1
+      }
     }
-    END {
-      if (incomplete || (launcher && !first)) exit 1
-      if (!found) print (assertion ? assertion : first)
-    }
+    END {if (incomplete || !diagnostic) exit 1}
   ' "$2" | git hash-object --stdin
 }
 
@@ -1575,6 +1593,34 @@ approved_requirements() {
     cmp -s "$req" "$path/$req" &&
     bash scripts/validate-feature-gates "$f" spec_ready &&
     (cd "$path" && bash "$ROOT/scripts/validate-feature-gates" "$f" spec_ready)
+}
+
+# El candidato ya pasó por write-tree. Si la base avanza, solo deshacer
+# lo preparado por esta integración. Nunca eximir archivos del revisor.
+check_closing_base() {
+  local f="$1" path="$2" target="$3" reviewed="$4" tree="$5" merged="$6" candidate="${7:-}"
+  local parents="$reviewed" base branch
+  base="$(sget "$f" base)" branch="$(sget "$f" branch)"
+  if [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] && [ "$(git rev-parse HEAD)" = "$target" ]; then
+    return 0
+  fi
+  if [ "$merged" = true ]; then parents="$parents $target"; fi
+  if [ -n "$candidate" ] && [ "$candidate" != "$reviewed" ]; then
+    # Un hook puede enmendar el commit sin cambiar su árbol ni sus padres.
+    # Si falta el historial local tampoco es seguro deshacer el cierre.
+    [ "$(git -C "$path" show -s --format='%T %P' "$candidate")" = "$tree $parents" ] &&
+      [ "$(git -C "$path" rev-parse -q --verify 'HEAD@{1}')" = "$reviewed" ] ||
+      die "$base avanzó y no se pudo confirmar el commit de cierre de $f. Se conserva $path"
+  fi
+  [ "$(git -C "$path" symbolic-ref -q HEAD)" = "refs/heads/$branch" ] &&
+    [ "$(git -C "$path" rev-parse HEAD)" = "${candidate:-$reviewed}" ] &&
+    [ "$(git -C "$path" write-tree)" = "$tree" ] && git -C "$path" diff --quiet &&
+    git -C "$path" reset -q --merge "$reviewed" ||
+    die "$base avanzó y el candidato cambió. Revisa los cambios conservados en $path"
+  if [ "$command_name" = run ]; then
+    die "$base avanzó mientras se probaba $f. Repite bash scripts/agent-team run"
+  fi
+  die "$base avanzó mientras se probaba $f. Repite bash scripts/agent-team integrate $f --strict"
 }
 
 # Une la rama con la base en la copia del agente, prueba ahí el resultado y,
@@ -1661,6 +1707,7 @@ cmd_integrate() {
     git -C "$path" reset -q --merge "$reviewed" || die "revisa la copia en $path"
     die "$f: cambiaron los requisitos durante las pruebas. Confirma la aprobación y pide una nueva revisión"
   fi
+  check_closing_base "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
   if [ "$code" -ne 0 ]; then
     git -C "$path" reset -q --merge "$reviewed" || die "revisa la copia en $path"
     [ "$code" != 75 ] || die "$f: pausa por recursos. Comprueba team resources y el registro antes de reintentar"
@@ -1682,11 +1729,11 @@ cmd_integrate() {
   [ "$(git rev-parse "$candidate^{tree}")" = "$tree" ] &&
     git merge-base --is-ancestor "$target" "$candidate" ||
     die "el commit de cierre no corresponde al candidato probado"
-  [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] || die "cambió la rama principal"
+  check_closing_base "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate"
   guard_merge "$ROOT" "$candidate"
-  [ "$(git rev-parse HEAD)" = "$target" ] || die "$base avanzó mientras se probaba $f: repite bash scripts/agent-team integrate $f"
   reviewed_requirements "$f" "$path" ||
     die "$f: cambiaron los requisitos antes de integrar. Confirma la aprobación y pide una nueva revisión"
+  check_closing_base "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate"
   sset "$f" delivery "$candidate"
   if ! git merge -q --no-overwrite-ignore --no-ff -m "feat: integra $f (implementa $(sget "$f" impl_agent), revisa $(sget "$f" rev_agent))" "$candidate" >"$WORK/merge.log" 2>&1; then
     die "no se pudo integrar $f en $base, seguramente por cambios tuyos sin commit: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"

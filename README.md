@@ -18,6 +18,11 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `7b33048`](plans/047-revision-7b33048.md) cubre las casillas
+y los comentarios en los veredictos, los reintentos sobre una base nueva,
+las reservas de tareas retiradas y los fallos de prueba. Incluye una
+[migración opcional de identificadores](template/docs/specs.md#schema-de-una-entrada-en-feature_listjson).
+
 La [revisión de `ac1db54`](plans/046-revision-ac1db54.md) cubre las decisiones
 contradictorias en listas, el código dentro de citas y la verificación de la
 tarea y sus dependencias antes de integrar, tanto manualmente como con `team run`.

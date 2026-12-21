@@ -8,6 +8,13 @@
 
 ---
 
+## Auditoría sobre `7b33048`
+
+La [revisión de veredictos, reintentos y reservas](plans/047-revision-7b33048.md)
+documenta seis correcciones y sus pruebas de regresión. Los proyectos con
+identificadores enteros fuera del rango seguro pueden generar una propuesta
+de migración sin modificar el archivo original.
+
 ## Auditoría sobre `ac1db54`
 
 La [revisión del cierre de tareas activas](plans/046-revision-ac1db54.md)

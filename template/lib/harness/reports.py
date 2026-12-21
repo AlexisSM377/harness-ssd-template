@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+REPORT_ERRORS = (ET.ParseError, ValueError, KeyError, OSError, RecursionError)
 
 
 def require(condition):
@@ -196,13 +197,16 @@ def notify_failure(sender, code):
             print('No se pudo avisar al supervisor:', exc, file=sys.stderr, flush=True)
 
 
-def overflow(step):
+def discard_report(step, reason):
     # Se escribe ya: una interrupción posterior no puede ocultar el motivo.
     sys.stdout.flush()
-    print(f'{step}: se superó TEST_REPORT_MAX_KIB. Informe descartado.', file=sys.stderr, flush=True)
-    if step in ('Cargo', 'Vitest'):
-        notify_failure(b'R' if step == 'Cargo' else b'V', 1)
+    print(f'{step}: {reason}. Informe descartado.', file=sys.stderr, flush=True)
+    notify_failure(b'I', 1)
     raise SystemExit(1)
+
+
+def overflow(step):
+    discard_report(step, 'se superó TEST_REPORT_MAX_KIB')
 
 
 def cargo_lines(stream, limit, child=None):
@@ -417,12 +421,20 @@ def mixed(directory, manifest, web_dir, limit):
     cargo = ['cargo', 'test', '--locked', '--manifest-path', manifest,
              '--color', 'never', '--', '--format', 'pretty', '--color', 'never']
     web = ['pnpm', '--dir', web_dir, 'test', '--reporter=junit']
-    cargo_suite = cargo_report(cargo, limit)
-    web_suite = vitest_report(web, Path(directory)/'vitest.xml', limit)
-    root = ET.Element('testsuites')
-    ET.SubElement(root, 'testsuites', name='cargo').append(cargo_suite)
-    ET.SubElement(root, 'testsuites', name='vitest').append(web_suite)
-    write_junit(root, limit)
+    # Un lanzador que salió con cero también puede dejar hijos activos.
+    # La validación y la publicación siguen siendo parte de la prueba.
+    step = 'Cargo'
+    try:
+        cargo_suite = cargo_report(cargo, limit)
+        step = 'Vitest'
+        web_suite = vitest_report(web, Path(directory)/'vitest.xml', limit)
+        step = 'JUnit combinado'
+        root = ET.Element('testsuites')
+        ET.SubElement(root, 'testsuites', name='cargo').append(cargo_suite)
+        ET.SubElement(root, 'testsuites', name='vitest').append(web_suite)
+        write_junit(root, limit)
+    except REPORT_ERRORS:
+        discard_report(step, 'Informe inválido, incompleto o sin casos aprobados')
 
 
 def merge_junit(paths):
@@ -470,5 +482,5 @@ if __name__ == '__main__':
         count = validator(Path(sys.argv[2]).read_bytes())
         require(count > 0)
         print(count)
-    except (ET.ParseError, ValueError, KeyError, OSError, RecursionError):
+    except REPORT_ERRORS:
         sys.exit('Informe inválido, incompleto o sin casos aprobados')

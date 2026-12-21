@@ -37,12 +37,19 @@ C02)
   team integrate a --strict || fail 'entrega confirmada'
   [ "$(find .agent-team/usage -name billed.json | wc -l)" -eq 2 ] || fail 'faltó la conciliación automática'
   [ -f src-a.txt ] || fail 'no integró' ;;
-C03)
-  echo "TEST_CMD=false" >>init.config.sh
+C03|C05)
+  if [ "$1" = C03 ]; then echo "TEST_CMD='echo FAIL demo; exit 1'" >>init.config.sh
+  else echo "TEST_CMD=false" >>init.config.sh; fi
   budget 150
   team start a claude && team review a codex || fail 'revisión inicial'
   rc=0
   team integrate a --strict || rc=$?
+  if [ "$1" = C05 ]; then
+    [ "$rc" = 1 ] && [ ! -f src-a.txt ] || fail 'reintento sin diagnóstico'
+    assert_contains "$OUTPUT_FILE" 'Diagnóstico insuficiente'
+    counts 2 0
+    exit 0
+  fi
   [ "$rc" = 3 ] && [ ! -f src-a.txt ] || fail 'cierre falso en modo estricto'
   counts 3 1 ;;
 C04)

@@ -29,7 +29,7 @@ CONFIG
   budget 100
   case "$scenario" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;;
     A7) how=sangria ;; A8) how=comentario ;; A9) how=lista ;;
-    A10) how=cita ;; A11) how=numerada ;; *) how=plano ;; esac
+    A10) how=cita ;; A11) how=numerada ;; A16) how=casilla ;; A17) how=literal ;; *) how=plano ;; esac
   echo "$how" >"$FAKE/plan/a-reviewer"
   team start a claude && team review a codex || fail 'revisión inicial'
   case "$scenario" in
@@ -74,7 +74,7 @@ CONFIG
   assert_contains "$FAKE/status" 'problema'
   case "$scenario" in
     A1) assert_contains "$OUTPUT_FILE" '«Veredicto: NO APROBADO»' ;;
-    A2|A11) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
+    A2|A11|A16|A17) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
     A10) assert_contains "$OUTPUT_FILE" 'cabecera' ;;
     A12) assert_contains "$OUTPUT_FILE" 'pending' ;;
     A13) assert_contains "$OUTPUT_FILE" 'depende de b' ;;
@@ -84,7 +84,7 @@ CONFIG
   # Ni éxito ni ronda nueva sin el humano.
   if grep -qs . .agent-team/usage/round.*/outcome.tsv; then fail 'se registró un resultado ambiguo'; fi
   case "$scenario" in
-    A10|A11)
+    A10|A11|A16|A17)
       printf '**Veredicto:** APROBADO\n' >"$TMP_COPIES/a/progress/review_a.md"
       git -C "$TMP_COPIES/a" commit -qm aclaración -- progress/review_a.md ;;
     A13)
@@ -133,6 +133,96 @@ B[0-9]*)
   [ "$(awk '{n+=$6} END{print n}' "$ledger")" = 100 ] || fail 'reserva de más'
   team fix a claude || fail 'la corrección con claude debía arrancar'
   counts 3 1 ;;
+E11*)
+  # Una sola actualización externa durante TEST_CMD o en el hook de cierre.
+  export MAIN_COPY="$PWD" RACE_MODE="$1"
+  cat >"$FAKE/advance" <<'SH'
+set -eu
+mkdir "$FAKE/once" 2>/dev/null || exit 0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+if [ "$RACE_MODE" != E11-empty ]; then
+  echo independiente >"$MAIN_COPY/notes.txt"
+  git -C "$MAIN_COPY" add notes.txt
+fi
+git -C "$MAIN_COPY" -c core.hooksPath=/dev/null commit --allow-empty -qm externo
+if [ "$RACE_MODE" = E11-manual ]; then echo manual >>src-a.txt; fi
+if [ "$RACE_MODE" = E11-amend ]; then git -c core.hooksPath=/dev/null commit --amend -qm manual; fi
+SH
+  cat >"$FAKE/test-base" <<'SH'
+set -eu
+git rev-parse HEAD >>"$FAKE/test-runs"
+case "$RACE_MODE" in E11|E11-run|E11-empty) bash "$FAKE/advance" ;; esac
+if [ "$(wc -l <"$FAKE/test-runs")" -gt 1 ] && [ "$RACE_MODE" != E11-empty ]; then
+  grep -qx independiente notes.txt
+fi
+SH
+  cat >>init.config.sh <<'CONFIG'
+TEST_CMD='bash "$FAKE/test-base"'
+CONFIG
+  budget 300
+  team start a claude && team review a codex || fail 'revisión inicial'
+  reviewed="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
+  case "$1" in
+    E11-hook|E11-manual|E11-amend)
+      git commit -qm anterior --allow-empty
+      mkdir "$FAKE/hooks"
+      printf '%s\n' '#!/bin/sh' 'bash "$FAKE/advance"' >"$FAKE/hooks/post-commit"
+      chmod +x "$FAKE/hooks/post-commit"
+      git config core.hooksPath "$FAKE/hooks" ;;
+  esac
+  rc=0 expected=1
+  retry=(integrate a --strict)
+  if [ "$1" = E11-run ]; then retry=(run); expected=3; fi
+  team "${retry[@]}" || rc=$?
+  [ "$rc" = "$expected" ] && [ ! -e src-a.txt ] && [ ! -s .agent-team/history.tsv ] || fail 'cierre sobre la base anterior'
+  counts 2 0
+  if [ "$1" = E11-amend ]; then
+    assert_contains "$OUTPUT_FILE" 'no se pudo confirmar el commit'
+    [ "$(git -C "$TMP_COPIES/a" log -1 --format=%s)" = manual ] || fail 'se deshizo la enmienda manual'
+    exit 0
+  fi
+  if [ "$1" = E11-manual ]; then
+    assert_contains "$TMP_COPIES/a/src-a.txt" manual
+    if team integrate a --strict; then fail 'se integró un cambio manual'; fi
+    assert_contains "$TMP_COPIES/a/src-a.txt" manual
+    counts 2 0
+    exit 0
+  fi
+  assert_contains "$OUTPUT_FILE" 'avanzó'
+  [ "$(git -C "$TMP_COPIES/a" rev-parse HEAD)" = "$reviewed" ] || fail 'quedó el cierre del coordinador'
+  assert_contains "$OUTPUT_FILE" "Repite bash scripts/agent-team ${retry[*]}"
+  team "${retry[@]}" || fail 'no se pudo repetir la prueba sobre la base nueva'
+  [ "$1" = E11-empty ] || assert_contains notes.txt independiente
+  [ -f src-a.txt ] && [ "$(wc -l <"$FAKE/test-runs")" -eq 2 ] &&
+    [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] && [ "$(wc -l <"$ledger")" -eq 2 ] || fail 'reintento incorrecto' ;;
+E12*)
+  budget 300
+  team start a claude || fail inicio
+  rounds=1 reason=pending
+  if [ "$1" = E12-reject ]; then
+    echo rechaza >"$FAKE/plan/a-reviewer"
+    team review a codex || fail revisión
+    rounds=2
+  fi
+  if [ "$1" = E12-resume ]; then team stop a || fail pausa; fi
+  case "$1" in
+    E12-id) features '[{"id":9,"name":"a","status":"spec_ready"}]'; reason=identidad ;;
+    E12-dep) features '[{"id":1,"name":"a","status":"spec_ready","depends_on":["b"]},{"id":2,"name":"b","status":"pending"}]'; reason='depende de b' ;;
+    *) features '[{"id":1,"name":"a","status":"pending"}]' ;;
+  esac
+  git commit -qm retirada -- feature_list.json STATUS.md
+  rc=0
+  if [ "$1" = E12-resume ]; then
+    team start a claude || rc=$?
+    [ "$rc" = 1 ] || fail 'se reanudó una tarea retirada'
+  else
+    team run || rc=$?
+    [ "$rc" = 3 ] || fail 'run debía esperar'
+  fi
+  assert_contains "$OUTPUT_FILE" "$reason"
+  counts "$rounds" 0
+  [ "$(awk '{n+=$6} END{print n}' "$ledger")" -eq "$((rounds * 50))" ] || fail 'reserva adicional'
+  [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] || fail 'entrega indebida' ;;
 E10*)
   touch comun.txt
   # Full supervisado. Un hijo retiene stdout hasta que lo retire el supervisor.
@@ -145,7 +235,13 @@ SH
   cat >"$TMP_DIR/bin/pnpm" <<'SH'
 #!/bin/sh
 (trap '' TERM; sleep 0.8; touch "$FAKE/late") &
-[ ! -s "$FAKE/case" ] || echo "FAIL assertion-$(cat "$FAKE/case")"
+case "$CAUSE_MODE" in
+  E10-xml) printf '<testsuite><testcase' >"${5#--outputFile=}"; exit 0 ;;
+  E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
+  E10-generic) ;;
+  *) [ ! -s "$FAKE/case" ] || echo "FAIL assertion-$(cat "$FAKE/case")" ;;
+esac
+case "$CAUSE_MODE" in E10-cause*|E10-generic) echo 'ELIFECYCLE Test failed. See above for more details.' ;; esac
 exit 19
 SH
   chmod +x "$TMP_DIR/bin/cargo" "$TMP_DIR/bin/pnpm"
@@ -164,9 +260,10 @@ CONFIG
   budget 300
   echo MAX_FIX_ROUNDS=3 >>init.config.sh
   touch "$FAKE/case"
+  export CAUSE_MODE="$1"
   team start a claude || fail inicio
   second=beta
-  if [ "$1" = E10-same ]; then second=alpha; fi
+  case "$1" in *-same) second=alpha ;; esac
   for name in alpha "$second"; do
     team review a codex || fail revisión
     echo "$name" >"$FAKE/case"
@@ -176,26 +273,34 @@ CONFIG
     rc=0
     team integrate a --strict || rc=$?
     log="$TMP_COPIES/a/.agent-team/init.log"
-    assert_contains "$log" 'exit 19'
     refute_contains "$out" 'assertion-anterior'
     refute_contains "$log" 'assertion-anterior'
-    if [ "$1" = E10-empty ]; then
+    if [ "$1" = E10-xml ]; then
+      assert_contains "$log" 'Vitest: Informe inválido'
+      refute_contains "$log" 'Pausa por recursos'
+      [ "$rc" = 3 ] || fail 'fallo de XML sin diagnóstico'
+      counts 3 1
+      break
+    fi
+    assert_contains "$log" 'exit 19'
+    if [ "$1" = E10-empty ] || [ "$1" = E10-generic ]; then
       [ "$rc" = 1 ] || fail 'no debía corregir sin diagnóstico'
       assert_contains "$OUTPUT_FILE" 'Diagnóstico insuficiente'
       counts 2 0
       break
     fi
-    assert_contains "$log" "FAIL assertion-$name"
-    assert_contains "$out" "FAIL assertion-$name"
+    case "$1" in E10-cause*) cause="AssertionError: $name" ;; *) cause="FAIL assertion-$name" ;; esac
+    assert_contains "$log" "$cause"
+    assert_contains "$out" "$cause"
     if [ "$(wc -l <"$ledger")" -eq 4 ]; then
-      [ "$1" = E10-same ] && [ "$rc" = 1 ] || fail 'comparación incorrecta'
+      [[ "$1" = *-same ]] && [ "$rc" = 1 ] || fail 'comparación incorrecta'
       assert_contains "$OUTPUT_FILE" 'falla igual'
       counts 4 1
     else
       [ "$rc" = 3 ] || fail 'faltó una corrección'
     fi
   done
-  case "$1" in E10) counts 5 2 ;; E10-same) counts 4 1 ;; esac
+  case "$1" in E10|E10-cause) counts 5 2 ;; *-same) counts 4 1 ;; esac
   sleep 1
   [ ! -e "$FAKE/late" ] || fail 'escritura tardía' ;;
 E8-race)

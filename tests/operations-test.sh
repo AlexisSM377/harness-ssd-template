@@ -173,8 +173,9 @@ echo 'PASS: E1'
 mkdir "$tmp/c-bin" "$tmp/c-late"
 cat >"$tmp/c-bin/cargo" <<'BASH'
 #!/usr/bin/env bash
-if [ "${FAIL_EARLY:-}" = cargo ]; then
+if [ "${FAIL_EARLY:-}" = cargo ] || [ "${FAIL_EARLY:-}" = cargo-invalido ]; then
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
+  if [ "$FAIL_EARLY" = cargo-invalido ]; then echo 'running 1 test'; exit 0; fi
   exit 23
 fi
 printf 'running 1 test\ntest demo::suma ... ok\n'
@@ -185,9 +186,12 @@ cat >"$tmp/c-bin/pnpm" <<'BASH'
 if [ -n "${FAIL_EARLY:-}" ]; then
   case "$FAIL_EARLY" in
     combinado*) head -c 4096 /dev/zero >"${5#--outputFile=}" ;;
+    truncado) printf '<testsuite><testcase' >"${5#--outputFile=}" ;;
+    suma) printf '<testsuite><testcase name="%0800d"/></testsuite>' 1 >"${5#--outputFile=}" ;;
   esac
   if [ "$FAIL_EARLY" = exceso ]; then head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/inicial"; fi
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
+  case "$FAIL_EARLY" in truncado|suma) exit 0 ;; esac
   exit 19
 fi
 (trap '' TERM; sleep 1; head -c 4096 /dev/zero >"$LATE/tardio") &
@@ -209,13 +213,13 @@ PATH="$tmp/c-bin:$PATH" LATE="$tmp/c-late" TEST_REPORT_MAX_KIB=8 HARNESS_TEST_RE
 grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/c-supervised"
 no_late_write 'bajo el supervisor'
 # El lanzador sale antes que su hijo. La tubería mantiene al líder vivo.
-for mode in libre con-limite exceso cargo combinado combinado-libre; do
+for mode in libre con-limite exceso cargo combinado combinado-libre truncado suma cargo-invalido; do
   expected=19 launcher=pnpm
   if [ "$mode" = cargo ]; then expected=23 launcher=cargo; fi
   id="$(new_inventory "$mode")"
   export HARNESS_RUN_DIR="$WORK/runs/$id/output" HARNESS_GUARD_OUTPUT=1
   if [ "$mode" = libre ] || [ "$mode" = combinado-libre ]; then HARNESS_GUARD_OUTPUT=0; fi
-  case "$mode" in combinado*) expected=1 ;; esac
+  case "$mode" in combinado*|truncado|suma|cargo-invalido) expected=1 ;; esac
   rc=0
   # Mantener abierta la tubería sin que cat y el supervisor escriban
   # en el mismo archivo. Con uutils se podía perder el diagnóstico.
@@ -224,11 +228,13 @@ for mode in libre con-limite exceso cargo combinado combinado-libre; do
   echo "Adaptador $mode, salida $rc (esperada $expected)"
   cat "$tmp/$mode"
   [ "$rc" = "$expected" ] && [ ! -e "$tmp/c-report" ] || { echo "FAIL: $mode rc=$rc o informe incompleto"; exit 1; }
-  if [ "$expected" = 1 ]; then
-    grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/$mode"
-  else
-    grep -Fq "$launcher falló (exit $expected). Informe descartado." "$tmp/$mode"
-  fi
+  case "$mode" in
+    truncado) grep -Fq 'Vitest: Informe inválido' "$tmp/$mode" ;;
+    cargo-invalido) grep -Fq 'Cargo: Informe inválido' "$tmp/$mode" ;;
+    suma) grep -Fq 'JUnit combinado: se superó TEST_REPORT_MAX_KIB' "$tmp/$mode" ;;
+    combinado*) grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/$mode" ;;
+    *) grep -Fq "$launcher falló (exit $expected). Informe descartado." "$tmp/$mode" ;;
+  esac
   if [ "$mode" = exceso ]; then grep -Fq TEAM_OUTPUT_LIMIT_MIB "$tmp/$mode"; fi
   [ ! -e "$HARNESS_RUN_DIR/tardio" ] || { echo "FAIL: $mode escribió antes de volver"; exit 1; }
   sleep 1.1
