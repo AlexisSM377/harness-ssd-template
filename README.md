@@ -18,7 +18,12 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
-Esta revisión sobre `48f26cc` corrige la [auditoría A–E](plans/043-auditoria-a-e.md).
+La [revisión de `b50c4ce`](plans/044-revision-b50c4ce.md) cubre los ejemplos
+de Markdown, la aprobación humana al retomar una tarea, las correcciones
+repetidas y la cancelación de procesos. También verifica la vista previa en
+monorepos, el uso de disco y la memoria del resumen de errores.
+
+Se mantienen las protecciones de la [auditoría A–E](plans/043-auditoria-a-e.md).
 Un veredicto que no sea exactamente `APROBADO` o `RECHAZADO`, o que aparezca
 dos veces, detiene la integración. Ningún rol arranca con un agente fuera del
 equipo aprobado. El adaptador de Cargo y Vitest retira sus procesos al fallar.

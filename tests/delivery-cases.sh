@@ -23,7 +23,7 @@ FORMAT_CMD=true
 AUDIT_CMD=true
 CONFIG
   budget 100
-  case "$1" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; *) how=plano ;; esac
+  case "$1" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;; *) how=plano ;; esac
   echo "$how" >"$FAKE/plan/a-reviewer"
   team start a claude && team review a codex || fail 'revisión inicial'
   base="$(git rev-parse HEAD)"
@@ -43,7 +43,7 @@ CONFIG
   [ ! -s .agent-team/history.tsv ] || fail 'se registró una entrega'
   if grep -qs '^ok' ".agent-team/usage/$impl/outcome.tsv"; then fail 'se registró una implementación exitosa'; fi
   counts 2 0
-  if [ "$1" = A3 ]; then
+  if [ "$1" = A3 ] || [ "$1" = A6 ]; then
     assert_contains "$FAKE/status" 'rechazado'
     grep -q '^failed' ".agent-team/usage/$impl/outcome.tsv" || fail 'faltó el rechazo'
     exit 0
@@ -88,6 +88,59 @@ B[0-9]*)
   [ "$(awk '{n+=$6} END{print n}' "$ledger")" = 100 ] || fail 'reserva de más'
   team fix a claude || fail 'la corrección con claude debía arrancar'
   counts 3 1 ;;
+E6*)
+  features '[{"id":1,"name":"s1","status":"pending"}]'
+  state=.agent-team/state/s1
+  echo HARNESS_PROFILE=full >>init.config.sh
+  budget 200
+  echo atascado >"$FAKE/plan/s1-spec_author"
+  rc=0
+  team specs s1 || rc=$?
+  [ "$rc" = 3 ] || fail "specs debía esperar al humano (salió con $rc)"
+  cp "$state" "$FAKE/before"
+  if team fix s1 claude; then fail 'se convirtió al autor en implementador'; fi
+  assert_contains "$OUTPUT_FILE" 'team specs s1'
+  cmp "$FAKE/before" "$state" || fail 'cambió la fase'
+  counts 1 0
+  assert_contains "$state" role=spec_author
+  assert_contains "$TMP_COPIES/s1/.agent-team/bloqueo.md" 'La spec se contradice'
+  [ ! -e "$TMP_COPIES/s1/src-s1.txt" ] || fail 'implementación sin aprobación'
+  rm "$TMP_COPIES/s1/.agent-team/bloqueo.md"
+  team specs s1 || fail 'no se pudo retomar el borrador'
+  if team start s1 claude; then fail 'se aceptó un borrador'; fi
+  approve specs/s1/requirements.md approved
+  features '[{"id":1,"name":"s1","status":"spec_ready"}]'
+  git add -A && git commit -qm aprobada
+  team start s1 claude || fail 'no arrancó tras la aprobación'
+  [ -f "$TMP_COPIES/s1/src-s1.txt" ] || fail 'sin implementación' ;;
+E7*)
+  budget 250
+  echo MAX_FIX_ROUNDS=3 >>init.config.sh
+  echo rechaza >"$FAKE/plan/a-reviewer"
+  team start a claude && team review a codex || fail 'revisión inicial'
+  # Si se retira la aprobación entre la revisión y el nuevo turno, se para.
+  cp specs/a/requirements.md "$FAKE/approved"
+  sed 's/status: approved/status: draft/' "$FAKE/approved" >specs/a/requirements.md
+  if team fix a claude; then fail 'se ignoró la autorización retirada'; fi
+  counts 2 0
+  cp "$FAKE/approved" specs/a/requirements.md
+  echo trabaja >"$FAKE/plan/a-implementer"
+  team fix a claude || fail 'primera corrección'
+  cp "$state" "$FAKE/before"
+  : >"$FAKE/log"
+  team fix a claude || fail 'repetición'
+  assert_contains "$OUTPUT_FILE" p3
+  touch "$FAKE/no-reply"
+  if team fix a claude; then fail 'se ignoró la incertidumbre'; fi
+  rm "$FAKE/no-reply"
+  git -C "$TMP_COPIES/a" commit --allow-empty -qm otra-version
+  if team fix a claude; then fail 'se ignoró un cambio de versión'; fi
+  cmp "$FAKE/before" "$state" || fail 'cambió el turno'
+  counts 3 1
+  refute_contains "$FAKE/log" 'tab close'
+  refute_contains "$FAKE/log" 'tab create'
+  [ "$(awk '{n+=$6} END{print n}' "$ledger")" = 150 ] || fail 'saldo duplicado'
+  [ ! -e ".agent-team/usage/$(tail -1 "$ledger" | cut -f1)/outcome.tsv" ] || fail 'ronda cerrada' ;;
 E2*)
   if [ "$1" = E2-sub ]; then echo HARNESS_PROFILE=full >>init.config.sh; fi
   budget 200

@@ -196,27 +196,32 @@ failure_summary() { # registro líneas_finales
       return t ~ /error|fail|assert/ || s ~ /✗|❌/
     }
     {
-      text[NR] = $0
+      # La cola es circular. Cada categoría solo necesita sus primeras
+      # ocho líneas distintas, incluso si el registro contiene millones.
+      tail[NR % keep] = $0
+      if (causes == 8 || $0 == previous || $0 in seen) next
+      previous = $0
       if ($0 ~ /se superó [A-Z_]+|Informe (descartado|inválido)|Pausa por recursos|panicked at|command not found|Traceback \(most recent call last\)/) {
         cause[++causes] = NR
-      } else if (!quiet($0) && failing($0)) {
+      } else if (others < 8 && !quiet($0) && failing($0)) {
         other[++others] = NR
-      }
+      } else next
+      text[NR] = $0
+      seen[$0] = 1
     }
     END {
       first = NR - keep + 1
-      for (i = 1; i <= causes && shown < 8; i++) {
+      for (i = 1; i <= causes; i++) {
         n = cause[i]
-        if (seen[text[n]]++) continue
-        printf "E    %d:%s\n", n, text[n]; printed[n] = 1; shown++
+        printf "E    %d:%s\n", n, text[n]; printed[n] = 1
       }
-      for (i = 1; i <= others && shown < 8; i++) {
+      for (i = 1; i <= others && i + causes <= 8; i++) {
         n = other[i]
-        if (n >= first || seen[text[n]]++) continue
-        printf "E    %d:%s\n", n, text[n]; printed[n] = 1; shown++
+        if (n >= first) break
+        printf "E    %d:%s\n", n, text[n]
       }
       for (n = (first > 1 ? first : 1); n <= NR; n++) {
-        if (!printed[n]) printf "T    %s\n", text[n]
+        if (!printed[n]) printf "T    %s\n", tail[n % keep]
       }
     }
   ' "$1"

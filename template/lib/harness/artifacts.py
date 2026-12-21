@@ -1,6 +1,7 @@
 """Salidas desechables registradas al crearlas. El borrado requiere Linux."""
 import argparse
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -75,6 +76,38 @@ def active_output(label):
     return directory, output
 
 
+BUILD_ATTRIBUTE = 'user.harness.build'
+
+
+def mark_build(path):
+    # Linux puede reciclar el inodo inmediatamente tras rmdir. La marca
+    # desaparece con el directorio y no añade archivos a la compilación.
+    if sys.platform == 'linux' and hasattr(os, 'setxattr'):
+        token = os.urandom(16).hex()
+        try:
+            os.setxattr(path, BUILD_ATTRIBUTE, token.encode(), follow_symlinks=False)
+            return token
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTSUP, errno.EPERM, errno.EACCES):
+                raise
+    return None
+
+
+def verify_build(path, record, cleaning=False):
+    owned(record)
+    stamp, *marks = record.read_text().splitlines()
+    message = 'cambió el directorio del adaptador ' + path.name
+    require(identity(owned(path, True)) == stamp, message)
+    if marks:
+        try:
+            token = os.getxattr(path, BUILD_ATTRIBUTE, follow_symlinks=False)
+        except (OSError, AttributeError) as exc:
+            raise ValueError(message) from exc
+        require(len(marks) == 1 and marks[0].encode() == token, message)
+    elif cleaning:
+        raise ValueError('sin marca de identidad del adaptador ' + path.name)
+
+
 def build_dir(label):
     """Inventario de directorios por adaptador, sin autorizar su borrado."""
     directory, output = active_output(label)
@@ -83,14 +116,15 @@ def build_dir(label):
     owned(adapters, True)
     path, record = output / label, adapters / label
     if os.path.lexists(record):
-        owned(record)
-        require(identity(owned(path, True)) == record.read_text().rstrip(),
-                'cambió el directorio del adaptador')
+        verify_build(path, record)
     else:
         # mkdir exclusivo. Ni siquiera se adopta un directorio vacío.
         path.mkdir(mode=0o700)
+        token = mark_build(path)
         with record.open('x') as stream:
             print(identity(owned(path, True)), file=stream)
+            if token:
+                print(token, file=stream)
     print(path)
 
 
@@ -123,18 +157,30 @@ def closed_run(directory, cutoff):
     return output
 
 
-def allocated(path):
-    """Bytes asignados bajo una carpeta, sin seguir enlaces."""
+def allocated(path, seen, shared):
+    """Bloques del volumen de la carpeta. Un inodo enlazado solo cuenta una vez."""
     def stop(error):
         raise error
-    total = path.lstat().st_blocks * 512
+
+    root_info = path.lstat()
+    total = root_info.st_blocks * 512
     for root, dirs, files in os.walk(path, onerror=stop):
         for name in dirs + files:
-            total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            info = os.lstat(os.path.join(root, name))
+            if info.st_dev != root_info.st_dev:
+                if name in dirs:
+                    dirs.remove(name)
+                continue
+            if info.st_nlink > 1 and not stat.S_ISDIR(info.st_mode):
+                key = (info.st_dev, info.st_ino)
+                if key in seen or key in shared:
+                    continue
+                seen.add(key)
+            total += info.st_blocks * 512
     return total
 
 
-def build_dirs(directory, output):
+def build_dirs(directory, output, seen, shared):
     """Carpetas registradas por --build-dir. Se conservan para revisión manual,
     pero no impiden retirar los archivos registrados por --store."""
     adapters = directory / 'adapters'
@@ -145,20 +191,17 @@ def build_dirs(directory, output):
     for label in sorted(os.listdir(adapters)):
         require(LABEL.fullmatch(label), 'registro de adaptador inválido')
         record = adapters / label
-        owned(record)
         path = output / label
-        if not os.path.lexists(path):
-            continue
-        require(identity(owned(path, True)) == record.read_text().rstrip(),
-                'cambió el directorio del adaptador ' + label)
-        found[label] = allocated(path)
+        require(os.path.lexists(path), 'falta el directorio del adaptador ' + label)
+        verify_build(path, record)
+        found[label] = allocated(path, seen, shared)
     return found
 
 
-def review(directory, args):
+def review(directory, args, seen, shared):
     cutoff = time.time() - args.older_hours * 3600
     output = closed_run(directory, cutoff)
-    builds = build_dirs(directory, output)
+    builds = build_dirs(directory, output, seen, shared)
     records = directory / 'records'
     names = set(os.listdir(output)) - set(builds)
     if not names:
@@ -192,6 +235,8 @@ def review(directory, args):
             verified[name] = (file, saved)
             size += info.st_blocks * 512
         require(size >= args.min_kib * 1024, 'por debajo del tamaño mínimo')
+        for label in builds:
+            verify_build(output / label, directory / 'adapters' / label, cleaning=True)
         if not args.apply:
             return 'candidata', size, builds
         closed_run(directory, cutoff)
@@ -209,10 +254,18 @@ def main():
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--store', metavar='ETIQUETA')
     target.add_argument('--build-dir', metavar='ADAPTADOR')
+    target.add_argument('--verify-build', type=Path, metavar='CARPETA')
     parser.add_argument('--older-hours', type=int, default=168)
     parser.add_argument('--min-kib', type=int, default=0)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    if args.verify_build is not None:
+        path = args.verify_build
+        require(not args.apply and LABEL.fullmatch(path.name), 'carpeta inválida')
+        _, _, output = inspect_run(path.parent.parent)
+        require(path.parent == output, 'carpeta ajena')
+        verify_build(path, path.parent.parent / 'adapters' / path.name)
+        return
     if args.build_dir is not None:
         require(not args.apply, 'opciones incompatibles')
         build_dir(args.build_dir)
@@ -227,9 +280,13 @@ def main():
     if hasattr(signal, 'SIGIO'):
         signal.signal(signal.SIGIO, signal.SIG_IGN)
     total = kept = 0
+    shared = set()
     for directory in sorted(base.glob('run.*')):
         try:
-            reason, size, builds = review(directory, args)
+            # Un inventario rechazado no consume los inodos de otros informes.
+            seen = set()
+            reason, size, builds = review(directory, args, seen, shared)
+            shared.update(seen)
             total += size
             kept += sum(builds.values())
             line = f'{directory.name}: {reason}, {size} bytes'

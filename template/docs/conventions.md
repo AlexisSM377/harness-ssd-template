@@ -106,3 +106,7 @@ requisitos de `specs/<feature>/requirements.md` que ese commit satisface.
 ## Variables de entorno
 
 <!-- Lista de variables requeridas por el proyecto, sin valores reales. -->
+
+`HARNESS_FAILURE_FD` es interno. El supervisor lo asigna al descriptor de
+escritura de una tubería para recibir el código de fallo de Cargo o pnpm.
+El proyecto no necesita configurarlo.

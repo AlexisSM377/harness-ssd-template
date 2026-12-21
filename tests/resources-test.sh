@@ -92,17 +92,29 @@ if [ "$(uname -s)" = Linux ] && command -v lsof >/dev/null && python3 -c 'import
     head -c 4096 /dev/zero | HARNESS_RUN_DIR="$dir/output" python3 -I lib/harness/artifacts.py --store salida >"$tmp/$task"
     if [ "$task" = con-cargo ]; then
       build="$(HARNESS_RUN_DIR="$dir/output" python3 -I lib/harness/artifacts.py --build-dir cargo)"
-      echo objeto >"$build/lib.rlib"
+      head -c 1048576 /dev/zero >"$build/lib.rlib"
+      ln "$build/lib.rlib" "$build/otro.rlib"
+      other="$(adapter vitest)"
+      ln "$build/lib.rlib" "$other/cache"
+      team inventory >"$tmp/links"
+      kib="$(du -skx "$build" | awk '{print $1}')"
+      grep -Fq "adaptador cargo · $kib KiB" "$tmp/links"
+      # du por carpeta incluye el archivo en ambas. El total lo atribuye
+      # a Cargo y solo añade los bloques del segundo directorio.
+      extra="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_blocks*512)' "$other")"
+      expected="$((kib * 1024 + extra)) bytes (cargo $((kib * 1024)), vitest $extra)"
     fi
     rm "$WORK/state/$task"
     mkdir "$dir/closed"
   done
   team artifacts --older-hours 0 >"$tmp/split-preview"
   grep -q "^$(basename "$(dirname "$(dirname "$(cat "$tmp/con-cargo")")")"): candidata, [1-9][0-9]* bytes · compilación conservada: [1-9][0-9]* bytes (cargo [1-9]" "$tmp/split-preview"
+  grep -Fq "compilación conservada: $expected" "$tmp/split-preview" || { cat "$tmp/split-preview"; exit 1; }
   team artifacts --older-hours 0 --apply >"$tmp/split"
   cat "$tmp/split"
   [ ! -e "$(cat "$tmp/solo-store")" ] && [ ! -e "$(cat "$tmp/con-cargo")" ] || exit 1
-  [ -s "$build/lib.rlib" ] || exit 1
+  [ -s "$build/lib.rlib" ] && [ "$build/lib.rlib" -ef "$other/cache" ] && [ "$build/lib.rlib" -ef "$build/otro.rlib" ] || exit 1
+  grep -Fq "compilación conservada: $expected" "$tmp/split"
   grep -Eq '^Retirados: (8192|[1-9][0-9]{4,}) bytes asignados$' "$tmp/split"
   grep -Eq '^Compilación conservada para revisión manual: [1-9][0-9]* bytes asignados$' "$tmp/split"
   # Una carpeta de compilación sustituida sigue protegiendo toda la ejecución.
@@ -111,11 +123,19 @@ if [ "$(uname -s)" = Linux ] && command -v lsof >/dev/null && python3 -c 'import
   printf 'run=%s\n' "$id" >"$WORK/state/sustituida"
   echo dato | HARNESS_RUN_DIR="$dir/output" python3 -I lib/harness/artifacts.py --store salida >"$tmp/sustituida"
   build="$(HARNESS_RUN_DIR="$dir/output" python3 -I lib/harness/artifacts.py --build-dir cmake)"
+  # ext4 puede devolver el mismo inodo. Simular esa coincidencia también
+  # en tmpfs para verificar que se comprueba la marca de creación.
   rmdir "$build" && mkdir "$build"
+  record="$dir/adapters/cmake"
+  { disk_identity "$build"; tail -n +2 "$record"; } >"$tmp/reused"
+  cp "$tmp/reused" "$record"
+  if adapter cmake 2>/dev/null; then echo 'FAIL: reutilizó la carpeta sustituida'; exit 1; fi
+  team inventory >"$tmp/check-id"
+  grep -A1 "^$id " "$tmp/check-id" | grep -Fq 'directorio de adaptador sin verificar'
   rm "$WORK/state/sustituida"
   mkdir "$dir/closed"
   team artifacts --older-hours 0 --apply >"$tmp/replaced"
-  grep -q "^$id: se conserva (cambió el directorio del adaptador cmake)" "$tmp/replaced"
+  grep -q "^$id: se conserva (cambió el directorio del adaptador cmake)" "$tmp/replaced" || { cat "$tmp/replaced"; exit 1; }
   [ -f "$(cat "$tmp/sustituida")" ] || exit 1
   echo 'PASS: desechables retirados y compilación conservada por separado'
 fi

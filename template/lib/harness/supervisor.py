@@ -130,16 +130,42 @@ def supervise(command):
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupt)
-    env = dict(os.environ, HARNESS_SUPERVISED='1')
-    child = subprocess.Popen(command, env=env, start_new_session=True)
+    # El adaptador puede estar dentro de una tubería de init.sh. El líder
+    # no terminará mientras un huérfano mantenga abierta la salida.
+    reader, writer = os.pipe()
+    with os.fdopen(reader, 'rb', buffering=0) as failures:
+        try:
+            os.set_blocking(reader, False)
+            env = dict(os.environ, HARNESS_SUPERVISED='1', HARNESS_FAILURE_FD=str(writer))
+            child = subprocess.Popen(command, env=env, start_new_session=True, pass_fds=(writer,))
+        finally:
+            os.close(writer)
+        return watch(child, monitor, failures, lambda: interrupted)
+
+
+def launcher_failure(failures):
+    message = failures.read(2)
+    if not message:
+        return None
+    if len(message) != 2 or message[:1] not in (b'C', b'P') or not message[1]:
+        raise ValueError('aviso del adaptador inválido')
+    name = 'cargo' if message[:1] == b'C' else 'pnpm'
+    print(f'{name} falló (exit {message[1]}). Informe descartado.', file=sys.stderr, flush=True)
+    return message[1]
+
+
+def watch(child, monitor, failures, interruption):
     complete = False
     try:
         sample_at = time.monotonic() + 1
         can_peek = hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')
         leader_done = False
         while True:
-            if interrupted:
-                return 128 + interrupted
+            if interruption():
+                return 128 + interruption()
+            failure = launcher_failure(failures)
+            if failure:
+                break
             # WNOWAIT evita recoger al líder. Sin waitid, ps también
             # distingue su salida de la de los demás miembros del grupo.
             if can_peek and not leader_done:
@@ -158,11 +184,13 @@ def supervise(command):
                 monitor.sample()
                 sample_at = time.monotonic() + 1
             time.sleep(0.05 if not leader_done else 0.1)
-        monitor.sample()
-        complete = True
+        failure = failure or launcher_failure(failures)
+        complete = not failure
     except RESOURCE_ERRORS as exc:
         print('Pausa por recursos:', exc, file=sys.stderr, flush=True)
-        return 75
+        failure = launcher_failure(failures)
+        if not failure:
+            return 75
     finally:
         # Nunca enviar una señal después de wait(). Hasta entonces el sistema
         # no puede reutilizar el identificador del líder de nuestra sesión.
@@ -171,6 +199,16 @@ def supervise(command):
                 stop_group(child.pid)
         finally:
             code = child.wait()
+    # Muestreo final después de cancelar. Un exceso adicional no sustituye
+    # el código que ya comunicó el lanzador.
+    try:
+        monitor.sample()
+    except RESOURCE_ERRORS as exc:
+        print('Pausa por recursos:', exc, file=sys.stderr, flush=True)
+        if not failure:
+            return 75
+    if failure:
+        return failure
     return code if code >= 0 else 128 - code
 
 

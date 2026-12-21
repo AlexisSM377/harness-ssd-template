@@ -364,5 +364,51 @@ M07)
   mkdir -p lib/app
   touch lib/app/nuevo.py
   git check-ignore -q lib/app/nuevo.py || fail 'se perdió lib/ del proyecto' ;;
+M08|M09)
+  # Un monorepo conserva el prefijo del índice y las reglas de sus antecesores.
+  repo="$TMP_DIR/monorepo"
+  mkdir -p "$repo/apps/api"
+  git init -q "$repo"
+  cd "$repo/apps/api" || exit 1
+  bash "$ROOT_DIR/apply-template.sh" . demo >"$OUTPUT_FILE"
+  if [ "$1" = M08 ]; then
+    module=lib/harness/dashboard.py
+    rm "$module"
+    grep -v '^lib/harness/dashboard\.py' .claude/harness-manifest.tsv >"$TMP_DIR/manifest"
+    cp "$TMP_DIR/manifest" .claude/harness-manifest.tsv
+    echo "/apps/api/$module" >"$repo/.git/info/exclude"
+    # Un módulo ya versionado no debe verse afectado por la regla superior.
+    echo '/api/lib/harness/limits.py' >../.gitignore
+    git add -f lib/harness/limits.py
+  else
+    module=lib/harness/reports.py
+    : >"$module"
+  fi
+  git add -A && git commit -qm anterior
+  strict_pair() {
+    local mode rc
+    cp "$repo/.git/index" "$TMP_DIR/index"
+    cp -R . "$TMP_DIR/snapshot"
+    for mode in --dry-run ''; do
+      rc=0
+      bash "$ROOT_DIR/apply-template.sh" --upgrade --strict ${mode:+"$mode"} . >"$OUTPUT_FILE" 2>&1 || rc=$?
+      [ "$rc" = "$1" ] || fail "strict $mode devolvió $rc en lugar de $1"
+      if [ "$rc" = 1 ]; then assert_contains "$OUTPUT_FILE" "$module"; fi
+      if [ -n "$mode" ]; then
+        cmp "$repo/.git/index" "$TMP_DIR/index" && diff -qr . "$TMP_DIR/snapshot" || fail 'la vista previa escribió'
+        rm -rf "$TMP_DIR/snapshot"
+      fi
+    done
+  }
+  strict_pair 1
+  if [ "$1" = M08 ]; then
+    : >"$repo/.git/info/exclude"
+    echo "/api/$module" >>../.gitignore
+    strict_pair 1
+    echo '/api/lib/harness/limits.py' >../.gitignore
+  else
+    cp "$ROOT_DIR/template/$module" "$module"
+  fi
+  strict_pair 0 ;;
 *) fail "caso desconocido $1" ;;
 esac

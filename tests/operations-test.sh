@@ -173,11 +173,20 @@ echo 'PASS: E1'
 mkdir "$tmp/c-bin" "$tmp/c-late"
 cat >"$tmp/c-bin/cargo" <<'BASH'
 #!/usr/bin/env bash
+if [ "${FAIL_EARLY:-}" = cargo ]; then
+  (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
+  exit 23
+fi
 printf 'running 1 test\ntest demo::suma ... ok\n'
 echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
 BASH
 cat >"$tmp/c-bin/pnpm" <<'BASH'
 #!/usr/bin/env bash
+if [ -n "${FAIL_EARLY:-}" ]; then
+  if [ "$FAIL_EARLY" = exceso ]; then head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/inicial"; fi
+  (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
+  exit 19
+fi
 (trap '' TERM; sleep 1; head -c 4096 /dev/zero >"$LATE/tardio") &
 python3 -c 'print("<testsuite><testcase name=\""+"a"*17000+"\"/></testsuite>")' >"${5#--outputFile=}"
 wait
@@ -196,6 +205,24 @@ PATH="$tmp/c-bin:$PATH" LATE="$tmp/c-late" TEST_REPORT_MAX_KIB=8 HARNESS_TEST_RE
 [ "$rc" = 1 ] && [ ! -e "$tmp/c-report" ] || { echo "FAIL: supervisado rc=$rc"; exit 1; }
 grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/c-supervised"
 no_late_write 'bajo el supervisor'
+# El lanzador sale antes que su hijo. La tubería mantiene al líder vivo.
+for mode in libre con-limite exceso cargo; do
+  expected=19 launcher=pnpm
+  if [ "$mode" = cargo ]; then expected=23 launcher=cargo; fi
+  id="$(new_inventory "$mode")"
+  export HARNESS_RUN_DIR="$WORK/runs/$id/output" HARNESS_GUARD_OUTPUT=1
+  if [ "$mode" = libre ]; then HARNESS_GUARD_OUTPUT=0; fi
+  rc=0
+  PATH="$tmp/c-bin:$PATH" FAIL_EARLY="$mode" HARNESS_TEST_REPORT="$tmp/c-report" \
+    guard bash -o pipefail -c 'bash scripts/test-cargo-vitest api/Cargo.toml web | cat' >"$tmp/$mode" 2>&1 || rc=$?
+  [ "$rc" = "$expected" ] && [ ! -e "$tmp/c-report" ] || { cat "$tmp/$mode"; echo "FAIL: $mode rc=$rc"; exit 1; }
+  grep -Fq "$launcher falló (exit $expected). Informe descartado." "$tmp/$mode"
+  if [ "$mode" = exceso ]; then grep -Fq TEAM_OUTPUT_LIMIT_MIB "$tmp/$mode"; fi
+  [ ! -e "$HARNESS_RUN_DIR/tardio" ] || exit 1
+  sleep 1.1
+  [ ! -e "$HARNESS_RUN_DIR/tardio" ] && kill -0 "$foreign" || exit 1
+done
+echo 'PASS: se conservan las salidas 19 y 23 y se cancela el grupo huérfano'
 (
   unset HARNESS_RUN_DIR HARNESS_GUARD_MIN HARNESS_GUARD_TREE HARNESS_GUARD_OUTPUT HARNESS_GUARD_LEARN CI HARNESS_FRESH
   git init -q "$tmp/limite"
@@ -221,4 +248,27 @@ CONFIG
   echo "Resumen del fallo: $(wc -c <"$tmp/c-brief") bytes"
 )
 no_late_write 'fuera del equipo'
+# Registro casi lleno, con muchos errores repetidos o solo el último.
+(
+  cd "$tmp/limite"
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=full
+LOG_MAX_KIB=4096
+INSTALL_CMD=true
+BUILD_CMD=true
+TEST_CMD='cat carga; exit 17'
+CONFIG
+  for line in 'ERROR 00001' 'PASS  00001'; do
+    python3 -c 'import sys; print((sys.argv[1]+"\n")*349523+"ERROR demo")' "$line" >carga
+    rc=0
+    bash scripts/harness check --brief --fresh >"$tmp/summary" 2>&1 || rc=$?
+    [ "$rc" = 17 ] && [ "$(grep -c 'ERROR demo' "$tmp/summary")" = 1 ] || { cat "$tmp/summary"; exit 1; }
+    cmp carga .harness-logs/test.log
+    if [ "$line" = 'ERROR 00001' ]; then
+      grep -q '    1:ERROR 00001' "$tmp/summary"
+      [ "$(grep -c 'ERROR 00001' "$tmp/summary")" = 15 ] || exit 1
+    fi
+  done
+)
+echo 'PASS: cola del registro, último error y salida 17'
 echo 'PASS: C dentro y fuera del equipo, con la causa al principio del resumen'

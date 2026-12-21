@@ -149,6 +149,10 @@ else
   if [ "$how" = contradice ]; then
     printf '# review %s\nVeredicto: APROBADO\n\nVeredicto: RECHAZADO\n' "$(git rev-parse HEAD)" >"progress/review_$f.md"
   fi
+  if [ "$how" = ejemplo ] || [ "$how" = ejemplo-rechazo ]; then
+    printf '## Ejemplo de formato\n```text\nVeredicto: APROBADO\n```\n\nRechazo el cambio. Falta cubrir el caso de error.\n' >"progress/review_$f.md"
+    [ "$how" != ejemplo-rechazo ] || echo 'Veredicto: RECHAZADO' >>"progress/review_$f.md"
+  fi
   save "docs: revisa $f"
 fi
 AGENT

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import sys
@@ -194,17 +195,33 @@ def overflow(step):
     raise SystemExit(1)
 
 
-def cargo_lines(stream, limit, echo=False):
+def cargo_lines(stream, limit, child=None):
+    # Un nieto puede heredar stdout y mantener la tubería abierta tras
+    # fallar Cargo. Esperar datos solo mientras el lanzador continúe.
+    pending = bytearray()
+    if child:
+        os.set_blocking(stream.fileno(), False)
     while True:
-        line = stream.readline(limit + 1)
-        if not line:
+        block = stream.readline(limit + 1)
+        if not block:
+            if child and child.returncode is None:
+                if leader_running(child):
+                    select.select([stream], [], [], PAUSE)
+                else:
+                    check_exit(child)
+                continue  # drenar los últimos bytes recibidos al salir
+            if pending:
+                yield pending.decode('utf-8').rstrip('\r\n')
             return
-        limit -= len(line)
+        limit -= len(block)
         if limit < 0:
             overflow('Cargo')
-        if echo:
-            sys.stdout.buffer.write(line)
-        yield line.decode('utf-8').rstrip('\r\n')
+        if child:
+            sys.stdout.buffer.write(block)
+        pending.extend(block)
+        if block.endswith(b'\n'):
+            yield pending.decode('utf-8').rstrip('\r\n')
+            pending.clear()
 
 
 # ── Procesos propios ──────────────────────────────────────────
@@ -331,13 +348,24 @@ def check_exit(child):
     retire(child)
     code = child.returncode
     if code:
-        raise SystemExit(code if code > 0 else 128 - code)
+        code = code if code > 0 else 128 - code
+        # El padre ya salió y sus hijos pueden haberse reparentado. Solo
+        # el supervisor conserva la identidad del grupo hasta recogerlo.
+        if not child.isolated and 'HARNESS_FAILURE_FD' in os.environ:
+            # Dos bytes en una sola escritura. El supervisor publica la
+            # causa incluso si tiene que detener la tubería del registro.
+            try:
+                sender = b'C' if child.args[0] == 'cargo' else b'P'
+                os.write(int(os.environ['HARNESS_FAILURE_FD']), sender + bytes([code]))
+            except (OSError, ValueError) as exc:
+                print('No se pudo avisar al supervisor:', exc, file=sys.stderr, flush=True)
+        raise SystemExit(code)
 
 
 def cargo_report(args, limit):
     with spawn(args, stdout=subprocess.PIPE) as child:
         try:
-            lines = cargo_lines(child.stdout, limit, echo=True)
+            lines = cargo_lines(child.stdout, limit, child)
             try:
                 report = cargo_junit(lines)
             except ValueError:

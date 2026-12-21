@@ -45,7 +45,11 @@ emit() {
   if command -v node >/dev/null 2>&1; then
     node -e 'const m = require("fs").readFileSync(0, "utf8").trim(); process.stdout.write(JSON.stringify({hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: "Formato (harness): " + m}}));'
   else
-    python3 -I -c 'import json, sys; m = sys.stdin.read().strip(); sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "Formato (harness): " + m}}))'
+    python3 -I -c '
+import json, sys
+message = "Formato (harness): " + sys.stdin.read().strip()
+output = {"hookEventName": "PostToolUse", "additionalContext": message}
+json.dump({"hookSpecificOutput": output}, sys.stdout, ensure_ascii=False, separators=(",", ":"))'
   fi
 }
 

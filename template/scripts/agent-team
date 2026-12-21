@@ -516,6 +516,15 @@ recover_launch() {
 launch() { # feature rol agente motivo
   local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
   path="$(sget "$f" path)"
+  # También al reanudar una copia o relevar al implementador.
+  if [ "$role" = implementer ]; then
+    ! is_spec "$f" || die "$f sigue en especificación. Retoma el borrador con bash scripts/harness team specs $f"
+    bash scripts/validate-feature-gates "$f" spec_ready &&
+      git ls-files --error-unmatch -- "specs/$f/requirements.md" >/dev/null &&
+      git diff --quiet HEAD -- "specs/$f/requirements.md" &&
+      cmp -s "specs/$f/requirements.md" "$path/specs/$f/requirements.md" ||
+      die "$f: confirma y guarda la aprobación humana de la misma spec en ambas copias"
+  fi
   require_capacity "$f" "$path"
   guard_policy || die "revisa los límites de disco"
   feature_profile "$f"
@@ -1404,10 +1413,42 @@ cmd_review() {
   launch "$f" reviewer "$kind" nueva "" "" "${2:-}"
 }
 
+# fix manual no es un relevo. Solo run puede confirmar que el turno se
+# perdió o se paró. Consultar el panel no altera la ronda ni su resultado.
+existing_fix() {
+  local f="$1" kind="$2" path pane agent status id
+  path="$(sget "$f" path)" pane="$(sget "$f" pane)" agent="$(sget "$f" agent)"
+  id="$(sget "$f" launch_id)"
+  load_session
+  [ -n "$pane" ] && [ -n "$agent" ] && [ -n "$id" ] &&
+    [ "$id" = "$(sget "$f" implementation_round)" ] && [ "$(sget "$f" fixes)" -gt 0 ] &&
+    [ -z "$(sget "$f" stopped)" ] && same_session "$(sget "$f" generation)" &&
+    [ -d "$path" ] && [ ! -L "$path" ] &&
+    [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
+    [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ] &&
+    [ "$(head_of "$f")" = "$(sget "$f" start)" ] &&
+    workspace_matches "$(sget "$f" workspace)" "$path" &&
+    status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" ||
+    die "$f: concilia la implementación antes de corregir. Consulta team status"
+  case "$status" in
+    working|blocked)
+      [ -z "$kind" ] || [ "$kind" = "$agent" ] || die "$f ya tiene una corrección de $agent en $pane"
+      say "$f: corrección en curso por $agent, panel $pane, ronda $(sget "$f" round)" ;;
+    *) die "$f: concilia el panel $pane. Consulta team status antes de corregir" ;;
+  esac
+}
+
 cmd_fix() { # feature agente motivo
   local f="$1" kind="${2:-}" why="${3:-correcciones}" fixes
   require_active "$f"
   check_start_args "$f" "$kind"
+  if is_spec "$f" && [ "$why" != relevo ]; then
+    die "$f sigue en especificación. Resuelve el bloqueo y retoma el borrador con bash scripts/harness team specs $f"
+  fi
+  if [ "$why" = correcciones ] && [ "$(sget "$f" role)" = implementer ]; then
+    existing_fix "$f" "$kind"
+    return 0
+  fi
   fixes=$(($(sget "$f" fixes) + 1))
   # Cada ronda es un agente más gastando cuota: el humano fija el tope
   MAX_FIXES="$(config_value MAX_FIX_ROUNDS)"
@@ -1907,7 +1948,7 @@ case "$command_name" in
     for arg in "$@"; do
       case "$arg" in
         --apply) team_lock; break ;;
-        --store*|--build-dir*) die "el adaptador registra sus propias salidas" ;;
+        --store*|--build-dir*|--verify-build*) die "el adaptador registra sus propias salidas" ;;
       esac
     done ;;
   cleanup)

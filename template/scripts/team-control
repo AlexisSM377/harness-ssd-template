@@ -106,6 +106,26 @@ review_verdict() { # informe
     {
       line = $0
       sub(/\r$/, "", line)
+      # Una cerca solo se cierra con el mismo signo, al menos la misma
+      # longitud y sin texto detrás. Una cerca abierta abarca hasta el final.
+      marker = line
+      depth = 0
+      while (sub(/^ *>/, "", marker)) depth++
+      if (width) {
+        # Una cita o un bloque indentado dentro del ejemplo no lo cierra.
+        if (depth != quote || marker ~ /^    /) next
+        sub(/^ */, "", marker)
+        if (substr(marker, 1, 1) == fence && match(marker, /^(`+|~+)/) &&
+            RLENGTH >= width && substr(marker, RLENGTH + 1) ~ /^[[:space:]]*$/) width = 0
+        next
+      }
+      sub(/^[[:space:]]*([-+*]|[0-9]+[.)])?[[:space:]]*/, "", marker)
+      if (match(marker, /^(`+|~+)/) && RLENGTH >= 3) {
+        quote = depth
+        fence = substr(marker, 1, 1)
+        width = RLENGTH
+        next
+      }
       gsub(/[*_`]/, "", line)
       sub(/^[[:space:]]*([>#+-][[:space:]]*)*/, "", line)
       if (tolower(substr(line, 1, 9)) != "veredicto") next

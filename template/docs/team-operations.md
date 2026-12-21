@@ -62,6 +62,22 @@ Si no puede confirmar la copia, la sesión o el panel, consulta
 `bash scripts/agent-team status` y comprueba la actividad en Herdr antes
 de reintentar. Una pausa deliberada se reanuda con `start`.
 
+Antes de repetir una corrección, consulta `bash scripts/harness team status`.
+Si la misma ronda sigue trabajando sobre la misma versión, `team fix`
+muestra el panel existente y conserva su reserva. Ante un cambio de versión
+o una respuesta incierta, comprueba la copia y el panel antes de continuar.
+
+Si el autor de una especificación se bloquea, resuelve el motivo de
+`.agent-team/bloqueo.md` en su copia, retira ese aviso al resolverlo y usa
+`bash scripts/harness team specs <tarea>` para seguir con el borrador.
+`team fix` no cambia la fase de especificación. Para implementar, el archivo
+`requirements.md` aprobado y guardado en Git debe coincidir en ambas copias.
+
+El revisor escribe una sola línea `Veredicto: APROBADO` o
+`Veredicto: RECHAZADO` fuera de los bloques de código Markdown. Un ejemplo
+entre acentos graves o virgulillas se ignora. Sin un veredicto válido,
+el coordinador solicita aclaración y detiene la entrega.
+
 Vuelve a ejecutar `bash scripts/agent-team run`. Si se estaban preparando
 especificaciones, repite `bash scripts/agent-team specs --all` o la selección
 original. No se instala ningún servicio de arranque al iniciar el sistema.
@@ -202,6 +218,16 @@ desechables de la misma ejecución. Una carpeta de adaptador sustituida, un
 enlace o un archivo desconocido como `.env` impiden retirar el conjunto. Las
 ejecuciones activas también se conservan.
 
+En Linux, el adaptador marca sus carpetas con el atributo extendido
+`user.harness.build`. Así detecta sustituciones aunque el sistema reutilice
+el inodo. Si el volumen no admite esta marca o la carpeta es anterior a la
+actualización, se conserva la ejecución para revisión manual.
+
+`team inventory` mide cada carpeta por separado con `du`. En el total de
+`team artifacts`, si varios nombres apuntan al mismo archivo, sus bloques se
+atribuyen una sola vez al primer adaptador encontrado por orden de ejecución
+y etiqueta. El espacio de compilación conservado no se suma al liberable.
+
 ### Supervisar recursos
 
 Desde la copia principal, abre otra terminal y ejecuta
@@ -236,6 +262,11 @@ Usa `/bin/ps` para comprobar el grupo y conserva el identificador del líder
 hasta terminar las comprobaciones y el envío de señales. En integración esto
 detiene la entrega sin enviar una ronda correctiva. Revisa el registro de
 la copia y el espacio disponible antes de reintentar.
+
+Si Cargo o pnpm salen con error mientras quedan hijos en el grupo, el
+adaptador avisa al supervisor por una tubería interna. El supervisor
+cancela el grupo, registra el fallo del lanzador y devuelve su código.
+Un exceso de disco detectado al cerrar se informa por separado.
 
 | Opción en `init.config.sh` | Efecto |
 |---|---|

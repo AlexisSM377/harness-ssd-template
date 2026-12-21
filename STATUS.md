@@ -8,6 +8,12 @@
 
 ---
 
+## Auditoría sobre `b50c4ce`
+
+La [revisión de entrega y recursos](plans/044-revision-b50c4ce.md) incluye
+el fallo de Ubuntu al reutilizarse un inodo en ext4, los seis casos de la
+auditoría y las mediciones de memoria en Linux.
+
 ## Auditoría sobre `48f26cc`
 
 La [revisión A–E](plans/043-auditoria-a-e.md) cubre el veredicto completo y

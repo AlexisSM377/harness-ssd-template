@@ -598,24 +598,39 @@ PYIGNORE
 # Vista de reglas para la simulación: el .gitignore resultante en un directorio
 # temporal, evaluado con el índice y las exclusiones privadas reales.
 rule_view() { # .gitignore resultante
-  local view="$WORK_DIR/view" gitdir sub
+  local view="$WORK_DIR/view" gitdir sub top prefix project parent
   gitdir="$(git -C "$DEST_DIR" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  top="$(git -C "$DEST_DIR" rev-parse --show-toplevel)" || return 1
+  prefix="$(git -C "$DEST_DIR" rev-parse --show-prefix)" || return 1
   rm -rf "$view"
-  mkdir -p "$view/lib/harness"
+  project="$view/${prefix%/}"
+  mkdir -p "$project/lib/harness"
+  # El índice y las exclusiones privadas se refieren a la raíz de Git.
+  # Copiar también las reglas heredadas, sin seguir enlaces simbólicos.
+  parent="${prefix%/}"
+  while [ -n "$parent" ]; do
+    case "$parent" in */*) parent="${parent%/*}" ;; *) parent="" ;; esac
+    if [ -f "$top/$parent/.gitignore" ] && [ ! -L "$top/$parent/.gitignore" ]; then
+      cp "$top/$parent/.gitignore" "$view/$parent/.gitignore" || return 1
+    fi
+  done
   for sub in lib lib/harness scripts; do
     if [ -f "$DEST_DIR/$sub/.gitignore" ]; then
       safe_path "$sub/.gitignore" || return 1
-      mkdir -p "$view/$sub"
-      cp "$DEST_DIR/$sub/.gitignore" "$view/$sub/.gitignore"
+      mkdir -p "$project/$sub"
+      cp "$DEST_DIR/$sub/.gitignore" "$project/$sub/.gitignore"
     fi
   done
-  cp "$1" "$view/.gitignore"
-  ignore_repo=(git -C "$view" --git-dir="$gitdir" --work-tree="$view")
+  cp "$1" "$project/.gitignore"
+  ignore_repo=(git -C "$project" --git-dir="$gitdir" --work-tree="$view")
 }
 
 # Simulación: recordar lo que la actualización escribiría en <ruta>.
 plan_write() { # contenido ruta
-  if [ "$2" = .gitignore ]; then cp "$1" "$PLANNED_IGNORE"; fi
+  case "$2" in
+    .gitignore) cp "$1" "$PLANNED_IGNORE" ;;
+    lib/harness/*.py) cp "$1" "$WORK_DIR/planned-${2##*/}" ;;
+  esac
   if cmp -s "$1" "$TEMPLATE_DIR/$2"; then printf '%s\n' "$2" >>"$PLANNED_PATHS"; fi
 }
 
@@ -1097,7 +1112,11 @@ if [ "$upgrade" = true ]; then
   if [ "$strict" = true ]; then
     for file in "$TEMPLATE_DIR"/lib/harness/*.py; do
       rel="lib/harness/${file##*/}"
-      if grep -Fxq "$rel" "$DELETED_PATHS" || { [ "$dry_run" = false ] && [ ! -s "$DEST_DIR/$rel" ]; }; then
+      expected="$DEST_DIR/$rel"
+      if [ "$dry_run" = true ] && [ -f "$WORK_DIR/planned-${rel##*/}" ]; then
+        expected="$WORK_DIR/planned-${rel##*/}"
+      fi
+      if [ ! -s "$expected" ]; then
         echo "Instalación incompleta. Falta $rel." >&2
         exit 1
       fi

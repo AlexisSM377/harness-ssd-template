@@ -85,7 +85,7 @@ cmd_inventory() {
         label="${file##*/}"
         if [[ "$label" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$ ]] &&
            [ -d "$path/$label" ] && [ ! -L "$path/$label" ] &&
-           [ "$(disk_identity "$path/$label")" = "$(cat "$file")" ]; then
+           python3 -I "$ROOT/lib/harness/artifacts.py" --verify-build "$path/$label" 2>/dev/null; then
           printf '  adaptador %s · %s KiB · conservación manual\n' "$label" "$(allocated_kib "$path/$label")"
         else
           say "  directorio de adaptador sin verificar, se conserva"
