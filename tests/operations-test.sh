@@ -183,6 +183,9 @@ BASH
 cat >"$tmp/c-bin/pnpm" <<'BASH'
 #!/usr/bin/env bash
 if [ -n "${FAIL_EARLY:-}" ]; then
+  case "$FAIL_EARLY" in
+    combinado*) head -c 4096 /dev/zero >"${5#--outputFile=}" ;;
+  esac
   if [ "$FAIL_EARLY" = exceso ]; then head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/inicial"; fi
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
   exit 19
@@ -206,17 +209,22 @@ PATH="$tmp/c-bin:$PATH" LATE="$tmp/c-late" TEST_REPORT_MAX_KIB=8 HARNESS_TEST_RE
 grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/c-supervised"
 no_late_write 'bajo el supervisor'
 # El lanzador sale antes que su hijo. La tubería mantiene al líder vivo.
-for mode in libre con-limite exceso cargo; do
+for mode in libre con-limite exceso cargo combinado combinado-libre; do
   expected=19 launcher=pnpm
   if [ "$mode" = cargo ]; then expected=23 launcher=cargo; fi
   id="$(new_inventory "$mode")"
   export HARNESS_RUN_DIR="$WORK/runs/$id/output" HARNESS_GUARD_OUTPUT=1
-  if [ "$mode" = libre ]; then HARNESS_GUARD_OUTPUT=0; fi
+  if [ "$mode" = libre ] || [ "$mode" = combinado-libre ]; then HARNESS_GUARD_OUTPUT=0; fi
+  case "$mode" in combinado*) expected=1 ;; esac
   rc=0
-  PATH="$tmp/c-bin:$PATH" FAIL_EARLY="$mode" HARNESS_TEST_REPORT="$tmp/c-report" \
+  PATH="$tmp/c-bin:$PATH" FAIL_EARLY="$mode" TEST_REPORT_MAX_KIB=1 HARNESS_TEST_REPORT="$tmp/c-report" \
     guard bash -o pipefail -c 'bash scripts/test-cargo-vitest api/Cargo.toml web | cat' >"$tmp/$mode" 2>&1 || rc=$?
   [ "$rc" = "$expected" ] && [ ! -e "$tmp/c-report" ] || { cat "$tmp/$mode"; echo "FAIL: $mode rc=$rc"; exit 1; }
-  grep -Fq "$launcher falló (exit $expected). Informe descartado." "$tmp/$mode"
+  if [ "$expected" = 1 ]; then
+    grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/$mode"
+  else
+    grep -Fq "$launcher falló (exit $expected). Informe descartado." "$tmp/$mode"
+  fi
   if [ "$mode" = exceso ]; then grep -Fq TEAM_OUTPUT_LIMIT_MIB "$tmp/$mode"; fi
   [ ! -e "$HARNESS_RUN_DIR/tardio" ] || exit 1
   sleep 1.1

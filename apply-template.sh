@@ -687,7 +687,7 @@ legacy_ignore() {
   echo "Revisa el diff antes de usar --upgrade --repair-gitignore. Comprueba los archivos que pasarían a ser visibles."
   diff -U0 "$WORK_DIR/ignore.before" "$candidate" || [ "$?" = 1 ] || return 1
   if [ "$repair_gitignore" = false ]; then
-    [ "$strict" = false ] || [ "$dry_run" = true ]
+    [ "$strict" = false ]
     return
   fi
   if [ "$dry_run" = true ]; then
@@ -915,11 +915,11 @@ while IFS= read -r entry; do
       echo "FUSIONADO: $rel conserva tus cambios y suma los de la plantilla (revísalo: git diff -- $rel)"
     else
       [ "$CLASHES" -gt 0 ] || cp "$rendered" "$WORK_DIR/merged"
+      if [ -e "$dest.harness-new" ] && ! cmp -s "$WORK_DIR/merged" "$dest.harness-new"; then
+        echo "Se conserva $rel.harness-new. Resuelve la propuesta anterior antes de volver a actualizar." >&2
+        exit 1
+      fi
       if [ "$dry_run" = false ]; then
-        if [ -e "$dest.harness-new" ] && ! cmp -s "$WORK_DIR/merged" "$dest.harness-new"; then
-          echo "Se conserva $rel.harness-new. Resuelve la propuesta anterior antes de volver a actualizar." >&2
-          exit 1
-        fi
         write_file "$WORK_DIR/merged" "$dest.harness-new"
       fi
       record "$rel" "$new_hash"

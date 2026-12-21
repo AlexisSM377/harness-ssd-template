@@ -18,6 +18,11 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `2d28a6a`](plans/045-revision-2d28a6a.md) vincula cada
+veredicto a los requisitos aprobados, protege la cabecera del informe y
+conserva el diagnóstico al cancelar pruebas. También cubre la actualización
+estricta, la reapertura manual y el inventario de adaptadores.
+
 La [revisión de `b50c4ce`](plans/044-revision-b50c4ce.md) cubre los ejemplos
 de Markdown, la aprobación humana al retomar una tarea, las correcciones
 repetidas y la cancelación de procesos. También verifica la vista previa en

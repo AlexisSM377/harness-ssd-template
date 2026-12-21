@@ -74,9 +74,22 @@ Si el autor de una especificación se bloquea, resuelve el motivo de
 `requirements.md` aprobado y guardado en Git debe coincidir en ambas copias.
 
 El revisor escribe una sola línea `Veredicto: APROBADO` o
-`Veredicto: RECHAZADO` fuera de los bloques de código Markdown. Un ejemplo
-entre acentos graves o virgulillas se ignora. Sin un veredicto válido,
-el coordinador solicita aclaración y detiene la entrega.
+`Veredicto: RECHAZADO` en la cabecera del informe, antes del análisis.
+Se admiten el título `# review: <tarea>`, la fecha y las negritas.
+El coordinador ignora los ejemplos de código sangrados o delimitados y
+los comentarios HTML. Ante un informe ambiguo, pide aclaración y detiene la entrega.
+
+La revisión queda vinculada a la versión completa de `requirements.md`,
+incluida la aprobación humana. Si los requisitos cambian, guarda la nueva
+aprobación en Git y sincroniza el archivo en la copia del agente cuando
+su panel esté inactivo. Comprueba el diff de la copia. Si solo cambiaron
+los requisitos y el informe desde que comenzó la revisión, pide otra con
+`bash scripts/harness team review <tarea>`. El coordinador vuelve a validar
+ambas copias antes del cierre y de integrar.
+
+Tras una aprobación, `team fix` abre manualmente otra ronda de implementación.
+Consume una reserva y exige otra revisión. La reapertura queda en el registro
+de eventos y conserva el historial del autor anterior sin atribuirle un rechazo.
 
 Vuelve a ejecutar `bash scripts/agent-team run`. Si se estaban preparando
 especificaciones, repite `bash scripts/agent-team specs --all` o la selección
@@ -263,10 +276,13 @@ hasta terminar las comprobaciones y el envío de señales. En integración esto
 detiene la entrega sin enviar una ronda correctiva. Revisa el registro de
 la copia y el espacio disponible antes de reintentar.
 
-Si Cargo o pnpm salen con error mientras quedan hijos en el grupo, el
-adaptador avisa al supervisor por una tubería interna. El supervisor
-cancela el grupo, registra el fallo del lanzador y devuelve su código.
-Un exceso de disco detectado al cerrar se informa por separado.
+Si Cargo o pnpm fallan o el informe supera `TEST_REPORT_MAX_KIB`, el adaptador
+avisa al supervisor para cancelar los procesos de prueba. Se conserva la primera
+causa y se informa por separado de cualquier exceso de disco detectado al cerrar.
+En modo compacto, la captura se ejecuta fuera del grupo cancelado y dispone
+de hasta tres segundos para publicar el registro y su resumen. Con un registro
+incompleto o un fallo del lanzador sin diagnóstico, revisa la ejecución antes
+de pedir otra corrección.
 
 | Opción en `init.config.sh` | Efecto |
 |---|---|

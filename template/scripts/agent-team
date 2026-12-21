@@ -424,6 +424,8 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
     if [ "$role" = implementer ]; then
       printf '2. Implementa solo `%s`, con su spec aprobada de `specs/%s/`.\n' "$f" "$f"
       case "$why" in
+        reapertura)
+          printf '   **Reapertura manual tras la aprobación.** Revisa el informe en `progress/review_%s.md` y el trabajo anterior. Si falta concretar el cambio, deja un bloqueo. Se requiere una nueva revisión.\n' "$f" ;;
         correcciones)
           printf '   **Ya está hecha, pero el reviewer la rechazó.** Corrige lo que dice\n   `progress/review_%s.md` y nada más, y actualiza tu informe.\n' "$f" ;;
         integracion)
@@ -451,7 +453,7 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
     else
       printf '2. Revisa `%s` contra `specs/%s/` y `CHECKPOINTS.md`. La implementó otro\n' "$f" "$f"
       printf '   agente (%s). Sus cambios: `git diff %s...HEAD`.\n' "$(sget "$f" impl_agent)" "$base"
-      printf '3. Verifica independientemente con `bash scripts/harness check --fresh --brief`. No cambies código. Escribe `progress/review_%s.md` con una sola línea\n' "$f"
+      printf '3. Verifica independientemente con `bash scripts/harness check --fresh --brief`. No cambies código. En la cabecera de `progress/review_%s.md`, antes del análisis y fuera de ejemplos o comentarios, escribe una sola línea\n' "$f"
       printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO`, sin más texto en ella (otro valor o dos líneas\n'
       printf '   detienen la entrega), y haz commit solo de ese archivo.\n'
       printf '   En C2, `progress/current.md` lo lleva el leader: N/A.\n\n'
@@ -473,20 +475,21 @@ coordination_list() {
 
 # El estado visible cambia de una vez, después de acreditar el arranque.
 confirm_launch() {
-  local f="$1" previous next
+  local f="$1" previous next reason
   previous="$(sget "$f" role)"
   next="$(sed -n 's/^role=//p' "$WORK/launch-$f")"
+  reason="$(sed -n 's/^launch_reason=//p' "$WORK/launch-$f")"
   # El implementador espera el veredicto y la integración. Un relevo
   # confirmado cierra la ronda sustituida sin modificar resultados previos.
-  if [ "$previous" = reviewer ] && [ "$next" = implementer ]; then
+  if [ "$previous" = reviewer ] && [ "$next" = implementer ] && [ "$reason" != reapertura ]; then
     round_outcome "$(sget "$f" implementation_round)" failed
   fi
-  if [ "$previous" = "$next" ] || [ "$previous" = reviewer ]; then
+  if [ "$reason" != requisitos ] && { [ "$previous" = "$next" ] || [ "$previous" = reviewer ]; }; then
     round_outcome "$(sget "$f" launch_id)" failed
   fi
   mv "$WORK/launch-$f" "$WORK/state/$f" || die "no se pudo confirmar la ronda de $f"
   metric "$f" "agente:$(sget "$f" role)" 0 0 0
-  event "$f: $(sget "$f" agent) empieza como $(sget "$f" role)"
+  event "$f: $(sget "$f" agent) empieza como $(sget "$f" role)${reason:+ ($reason)}"
 }
 
 recover_launch() {
@@ -514,8 +517,14 @@ recover_launch() {
 }
 
 launch() { # feature rol agente motivo
-  local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS
+  local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS reviewed_spec=""
   path="$(sget "$f" path)"
+  if [ "$role" = reviewer ]; then
+    reviewed_spec="$(git -C "$path" rev-parse --verify "HEAD:specs/$f/requirements.md")" ||
+      die "$f: faltan los requisitos que debe revisar el agente"
+    approved_requirements "$f" "$path" "$reviewed_spec" ||
+      die "$f: confirma y guarda la aprobación humana de la misma spec en ambas copias antes de revisar"
+  fi
   # También al reanudar una copia o relevar al implementador.
   if [ "$role" = implementer ]; then
     ! is_spec "$f" || die "$f sigue en especificación. Retoma el borrador con bash scripts/harness team specs $f"
@@ -629,10 +638,11 @@ launch() { # feature rol agente motivo
   # Antes de este rename se puede reutilizar la reserva. Después, solo
   # confirmar el panel existente, nunca enviar otro start a ciegas.
   {
-    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|requested_model|implementation_round|implementers)=' "$WORK/state/$f" |
+    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|requested_model|implementation_round|implementers|launch_reason|reviewed_spec)=' "$WORK/state/$f" |
       grep -v "^$author_key=" &&
     printf 'role=%s\nagent=%s\nround=%s\npane=%s\ntab=%s\nstart=%s\n' "$role" "$kind" "$round" "$pane" "$newtab" "$start" &&
     printf 'fixes=%s\nfail_signature=%s\nlaunch_id=%s\nimplementers=%s\n' "$fixes" "$signature" "$request" "$authors" &&
+    printf 'launch_reason=%s\nreviewed_spec=%s\n' "$why" "$reviewed_spec" &&
     printf 'implementation_round=%s\n' "$impl_id" &&
     printf 'requested_model=%s\n' "$model" &&
     printf 'generation=%s\n' "$(cat "$WORK/session-id" 2>/dev/null || true)" &&
@@ -773,7 +783,12 @@ worker_state() {
     # otra ronda sin que lo decida el humano.
     local clarify="Se detiene la entrega: pide al revisor que lo aclare (bash scripts/agent-team review $f) o revísalo tú"
     case "$verdict" in
-      APROBADO) STATE=aprobado ;;
+      APROBADO)
+        if reviewed_requirements "$f" "$path" >/dev/null 2>&1; then
+          STATE=aprobado
+        else
+          STATE=problema REASON="$f: los requisitos o su aprobación no coinciden con la versión revisada. Confirma la aprobación humana, sincroniza la copia y pide una nueva revisión"
+        fi ;;
       RECHAZADO) STATE=rechazado ;;
       AUSENTE) STATE=problema INVALID_VERDICT=1 REASON="$report no tiene una línea «Veredicto: APROBADO» o «Veredicto: RECHAZADO». $clarify" ;;
       VARIOS*) STATE=problema INVALID_VERDICT=1 REASON="$report tiene ${verdict#VARIOS } líneas «Veredicto»: debe haber una sola, con APROBADO o RECHAZADO. $clarify" ;;
@@ -1355,7 +1370,7 @@ check_reviewer() {
 # Devuelve éxito si ya hay una revisión utilizable. Una respuesta dudosa
 # detiene la solicitud antes de reservar, cerrar una pestaña o elegir modelo.
 existing_review() {
-  local f="$1" kind="$2" path pane status agent start
+  local f="$1" kind="$2" path pane status agent start req="specs/$1/requirements.md" changes dirty
   path="$(sget "$f" path)" pane="$(sget "$f" pane)" agent="$(sget "$f" agent)" start="$(sget "$f" start)"
   [ -n "$pane" ] && [ -n "$agent" ] && [ -n "$start" ] && [ -d "$path" ] && [ ! -L "$path" ] &&
     [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
@@ -1375,7 +1390,6 @@ existing_review() {
     die "$f: concilia el panel $pane antes de repetir la revisión"
   case "$status" in
     working|blocked)
-      local dirty
       dirty="$(git -C "$path" status --porcelain --untracked-files=all)" &&
         [ "$(head_of "$f")" = "$start" ] && [ -z "$dirty" ] ||
         die "$f: cambió la copia durante la revisión. Concilia el panel $pane"
@@ -1386,7 +1400,17 @@ existing_review() {
       worker_state "$f"
       case "$STATE" in
         aprobado|rechazado) say "$f ya tiene veredicto: $STATE"; return 0 ;;
-        problema) # Solo se puede repetir un informe ya entregado y ambiguo.
+        problema)
+          # Solo el humano puede pedir una revisión tras sincronizar la
+          # nueva aprobación. No aceptar otros cambios del revisor.
+          if [ "$command_name" = review ] && [ ! -f "$path/.agent-team/bloqueo.md" ] &&
+             changes="$(git -C "$path" diff --no-renames --name-only "$start" HEAD |
+               awk -v report="$(report_of "$f")" '$0 != report')" &&
+             [ "$changes" = "$req" ] &&
+             dirty="$(git -C "$path" status --porcelain --untracked-files=all)" && [ -z "$dirty" ]; then
+            review_reason=requisitos
+            return 1
+          fi
           if [ "$INVALID_VERDICT" = 1 ]; then return 1; fi ;;
       esac ;;
   esac
@@ -1394,7 +1418,7 @@ existing_review() {
 }
 
 cmd_review() {
-  local f="$1" kind="${2:-}"
+  local f="$1" kind="${2:-}" review_reason=nueva
   require_active "$f"
   ! is_spec "$f" || die "$f está en fase de spec: la revisa y aprueba el humano"
   ensure_session
@@ -1410,7 +1434,7 @@ cmd_review() {
     kind="$(pick_agent "$(implementers "$f")")"
     if [ "$kind" = "$(sget "$f" impl_agent)" ]; then kind="$(pick_agent "$kind")"; fi
   fi
-  launch "$f" reviewer "$kind" nueva "" "" "${2:-}"
+  launch "$f" reviewer "$kind" "$review_reason" "" "" "${2:-}"
 }
 
 # fix manual no es un relevo. Solo run puede confirmar que el turno se
@@ -1459,7 +1483,8 @@ cmd_fix() { # feature agente motivo
   if [ "$command_name" = fix ] && [ "$(sget "$f" role)" = reviewer ]; then
     worker_state "$f" retry
     case "$STATE" in
-      aprobado|rechazado) ;;
+      aprobado) why=reapertura ;;
+      rechazado) ;;
       *) die "$f: se necesita un veredicto antes de corregir" ;;
     esac
   fi
@@ -1501,6 +1526,8 @@ sync_status_count() { # copia
 failure_signature() {
   awk -v code="$1" '
     BEGIN {print code}
+    /Registro incompleto:/ {incomplete=1}
+    /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {launcher=1; next}
     /falló \(exit/ {print $1; detail=1; next}
     /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; next}
     /Registro local:/ {detail=0}
@@ -1509,13 +1536,37 @@ failure_signature() {
       gsub(/[0-9]+([.][0-9]+)? *(ms|s)([ )]|$)/, "", $0)
       gsub(/[[:space:]]+/, " ")
       sub(/ $/, "")
-      if ($0=="") next
+      if ($0=="" || $0 ~ /^test result: ok[.]|^test .* [.]?[.][.] (ok|ignored)|^running [0-9]+ tests?$/) next
       if (!first) first=$0
       if (tolower($0) ~ /fail|not ok|✗|❌/ && !seen[$0]++) {print; found=1}
       if (!assertion && tolower($0) ~ /assert|error/) assertion=$0
     }
-    END {if (!found) print (assertion ? assertion : first)}
+    END {
+      if (incomplete || (launcher && !first)) exit 1
+      if (!found) print (assertion ? assertion : first)
+    }
   ' "$2" | git hash-object --stdin
+}
+
+# El blob incluye los requisitos, el estado y la aprobación. Para rondas
+# anteriores se recupera del commit inmutable de inicio de la revisión.
+reviewed_requirements() {
+  local f="$1" path="$2" req="specs/$1/requirements.md" start blob saved
+  start="$(sget "$f" start)" saved="$(sget "$f" reviewed_spec)"
+  blob="$(git rev-parse --verify "$start:$req")" || return 1
+  [ "${saved:-$blob}" = "$blob" ] && approved_requirements "$f" "$path" "$blob"
+}
+
+approved_requirements() {
+  local f="$1" path="$2" blob="$3" req="specs/$1/requirements.md"
+  [ "$(git rev-parse --verify "HEAD:$req")" = "$blob" ] &&
+    [ "$(git -C "$path" rev-parse --verify "HEAD:$req")" = "$blob" ] &&
+    [ "$(git rev-parse --verify ":$req")" = "$blob" ] &&
+    [ "$(git -C "$path" rev-parse --verify ":$req")" = "$blob" ] &&
+    git diff --quiet -- "$req" && git -C "$path" diff --quiet -- "$req" &&
+    cmp -s "$req" "$path/$req" &&
+    bash scripts/validate-feature-gates "$f" spec_ready &&
+    (cd "$path" && bash "$ROOT/scripts/validate-feature-gates" "$f" spec_ready)
 }
 
 # Une la rama con la base en la copia del agente, prueba ahí el resultado y,
@@ -1571,6 +1622,8 @@ cmd_integrate() {
     cmd_fix "$f" "" integracion
     return 0
   fi
+  reviewed_requirements "$f" "$path" ||
+    die "$f: cambiaron los requisitos o la aprobación al preparar el candidato. Revisa la copia antes de cerrar"
   query "$path" set-status "$f" 'done' || die "no se pudo marcar $f como done"
   sync_status_count "$path" || die "falló la actualización de STATUS.md"
   git -C "$path" add -- feature_list.json STATUS.md || die "no se pudo preparar el candidato"
@@ -1595,6 +1648,10 @@ cmd_integrate() {
     [ "$(git -C "$path" write-tree)" = "$tree" ] &&
     git -C "$path" diff --quiet ||
     die "el candidato cambió durante las pruebas. Se conservan los cambios en $path"
+  if ! reviewed_requirements "$f" "$path"; then
+    git -C "$path" reset -q --merge "$reviewed" || die "revisa la copia en $path"
+    die "$f: cambiaron los requisitos durante las pruebas. Confirma la aprobación y pide una nueva revisión"
+  fi
   if [ "$code" -ne 0 ]; then
     git -C "$path" reset -q --merge "$reviewed" || die "revisa la copia en $path"
     [ "$code" != 75 ] || die "$f: pausa por recursos. Comprueba team resources y el registro antes de reintentar"
@@ -1602,7 +1659,7 @@ cmd_integrate() {
     event "$f: ./init.sh falla unido a $base"
     # El mismo fallo otra vez, sin nada nuevo que lo explique: otra ronda de
     # agente gastaría cuota para nada. Lo mira el humano
-    signature="$(failure_signature "$code" "$path/.agent-team/init.log")" || die "no se pudo identificar el fallo"
+    signature="$(failure_signature "$code" "$path/.agent-team/init.log")" || die "Diagnóstico insuficiente. Revisa el registro actual de $f antes de pedir otra corrección"
     if [ "$signature" = "$(sget "$f" fail_signature)" ]; then
       die "$f: ./init.sh falla igual que en la ronda anterior (exit $code). No se relanza: mira $path/.agent-team/init.log"
     fi
@@ -1619,6 +1676,8 @@ cmd_integrate() {
   [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] || die "cambió la rama principal"
   guard_merge "$ROOT" "$candidate"
   [ "$(git rev-parse HEAD)" = "$target" ] || die "$base avanzó mientras se probaba $f: repite bash scripts/agent-team integrate $f"
+  reviewed_requirements "$f" "$path" ||
+    die "$f: cambiaron los requisitos antes de integrar. Confirma la aprobación y pide una nueva revisión"
   sset "$f" delivery "$candidate"
   if ! git merge -q --no-overwrite-ignore --no-ff -m "feat: integra $f (implementa $(sget "$f" impl_agent), revisa $(sget "$f" rev_agent))" "$candidate" >"$WORK/merge.log" 2>&1; then
     die "no se pudo integrar $f en $base, seguramente por cambios tuyos sin commit: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
@@ -1948,7 +2007,7 @@ case "$command_name" in
     for arg in "$@"; do
       case "$arg" in
         --apply) team_lock; break ;;
-        --store*|--build-dir*|--verify-build*) die "el adaptador registra sus propias salidas" ;;
+        --store*|--build-dir*|--verify-build*|--verified-builds*) die "el adaptador registra sus propias salidas" ;;
       esac
     done ;;
   cleanup)

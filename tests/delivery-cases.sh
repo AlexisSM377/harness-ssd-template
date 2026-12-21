@@ -23,7 +23,8 @@ FORMAT_CMD=true
 AUDIT_CMD=true
 CONFIG
   budget 100
-  case "$1" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;; *) how=plano ;; esac
+  case "$1" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;;
+    A7) how=sangria ;; A8) how=comentario ;; A9) how=lista ;; *) how=plano ;; esac
   echo "$how" >"$FAKE/plan/a-reviewer"
   team start a claude && team review a codex || fail 'revisión inicial'
   base="$(git rev-parse HEAD)"
@@ -43,7 +44,7 @@ CONFIG
   [ ! -s .agent-team/history.tsv ] || fail 'se registró una entrega'
   if grep -qs '^ok' ".agent-team/usage/$impl/outcome.tsv"; then fail 'se registró una implementación exitosa'; fi
   counts 2 0
-  if [ "$1" = A3 ] || [ "$1" = A6 ]; then
+  if [ "$1" = A3 ] || [ "$1" = A6 ] || [ "$1" = A9 ]; then
     assert_contains "$FAKE/status" 'rechazado'
     grep -q '^failed' ".agent-team/usage/$impl/outcome.tsv" || fail 'faltó el rechazo'
     exit 0
@@ -88,6 +89,130 @@ B[0-9]*)
   [ "$(awk '{n+=$6} END{print n}' "$ledger")" = 100 ] || fail 'reserva de más'
   team fix a claude || fail 'la corrección con claude debía arrancar'
   counts 3 1 ;;
+E10*)
+  touch comun.txt
+  # Full supervisado. Un hijo retiene stdout hasta que lo retire el supervisor.
+  cat >"$TMP_DIR/bin/cargo" <<'SH'
+#!/bin/sh
+echo 'running 1 test'
+echo 'test demo ... ok'
+echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
+SH
+  cat >"$TMP_DIR/bin/pnpm" <<'SH'
+#!/bin/sh
+(trap '' TERM; sleep 0.8; touch "$FAKE/late") &
+[ ! -s "$FAKE/case" ] || echo "FAIL assertion-$(cat "$FAKE/case")"
+exit 19
+SH
+  chmod +x "$TMP_DIR/bin/cargo" "$TMP_DIR/bin/pnpm"
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=full
+TEAM_OUTPUT_LIMIT_MIB=1
+INSTALL_CMD=true
+BUILD_CMD=true
+TEST_CMD='bash scripts/test-cargo-vitest api/Cargo.toml web'
+TEST_REPORT_FORMAT=junit
+LINT_CMD=true
+TYPECHECK_CMD=true
+FORMAT_CMD=true
+AUDIT_CMD=true
+CONFIG
+  budget 300
+  echo MAX_FIX_ROUNDS=3 >>init.config.sh
+  touch "$FAKE/case"
+  team start a claude || fail inicio
+  second=beta
+  if [ "$1" = E10-same ]; then second=alpha; fi
+  for name in alpha "$second"; do
+    team review a codex || fail revisión
+    echo "$name" >"$FAKE/case"
+    if [ "$1" = E10-empty ]; then : >"$FAKE/case"; fi
+    out="$TMP_COPIES/a/.harness-logs/test.log"
+    echo 'FAIL assertion-anterior' >"$out"
+    rc=0
+    team integrate a --strict || rc=$?
+    log="$TMP_COPIES/a/.agent-team/init.log"
+    assert_contains "$log" 'exit 19'
+    refute_contains "$out" 'assertion-anterior'
+    refute_contains "$log" 'assertion-anterior'
+    if [ "$1" = E10-empty ]; then
+      [ "$rc" = 1 ] || fail 'no debía corregir sin diagnóstico'
+      assert_contains "$OUTPUT_FILE" 'Diagnóstico insuficiente'
+      counts 2 0
+      break
+    fi
+    assert_contains "$log" "FAIL assertion-$name"
+    assert_contains "$out" "FAIL assertion-$name"
+    if [ "$(wc -l <"$ledger")" -eq 4 ]; then
+      [ "$1" = E10-same ] && [ "$rc" = 1 ] || fail 'comparación incorrecta'
+      assert_contains "$OUTPUT_FILE" 'falla igual'
+      counts 4 1
+    else
+      [ "$rc" = 3 ] || fail 'faltó una corrección'
+    fi
+  done
+  case "$1" in E10) counts 5 2 ;; E10-same) counts 4 1 ;; esac
+  sleep 1
+  [ ! -e "$FAKE/late" ] || fail 'escritura tardía' ;;
+E8-race)
+  export MAIN_REQ="$PWD/specs/a/requirements.md"
+  cat >>init.config.sh <<'CONFIG'
+TEST_CMD='echo cambio >>"$MAIN_REQ"'
+CONFIG
+  budget 200
+  team start a claude && team review a codex || fail 'revisión de R1'
+  base="$(git rev-parse HEAD)"
+  rc=0
+  team integrate a --strict || rc=$?
+  [ "$rc" = 1 ] || fail 'integró un requisito alterado durante las pruebas'
+  assert_contains "$OUTPUT_FILE" 'cambiaron los requisitos durante las pruebas'
+  [ "$(git rev-parse HEAD)" = "$base" ] && [ ! -e src-a.txt ] && [ ! -s .agent-team/history.tsv ] || fail 'entrega indebida'
+  git -C "$TMP_COPIES/a" diff --exit-code HEAD -- feature_list.json || fail 'cierre indebido'
+  counts 2 0 ;;
+E8)
+  budget 200
+  team start a claude && team review a codex || fail 'revisión de R1'
+  req=specs/a/requirements.md
+  cp "$req" "$FAKE/original"
+  cp "$state" "$FAKE/before"
+  for mode in local caducada renovada; do
+    case "$mode" in
+      local) sed 's/status: approved/status: draft/' "$FAKE/original" >"$req" ;;
+      caducada) sed 's/SHALL y/SHALL z/' "$FAKE/original" >"$req"
+        git commit -qm requisitos -- "$req" ;;
+      renovada) sed 's/SHALL y/SHALL z/; s/2026-12-16/2026-12-21/' "$FAKE/original" >"$req"
+        git commit -qm aprobacion -- "$req"
+        bash scripts/validate-feature-gates a spec_ready || fail 'la nueva aprobación debía ser válida' ;;
+    esac
+    base="$(git rev-parse HEAD)"
+    rc=0
+    team integrate a --strict || rc=$?
+    [ "$rc" = 1 ] || fail "integración de requisitos distintos ($mode)"
+    assert_contains "$OUTPUT_FILE" 'versión revisada'
+    [ "$(git rev-parse HEAD)" = "$base" ] && [ ! -e src-a.txt ] && [ ! -s .agent-team/history.tsv ] || fail 'entrega indebida'
+    cmp "$FAKE/before" "$state" || fail 'se cambió la ronda'
+    counts 2 0
+  done
+  if grep -qs . .agent-team/usage/round.*/outcome.tsv; then fail 'éxito indebido'; fi
+  rc=0
+  team run || rc=$?
+  [ "$rc" = 3 ] || fail 'run debía esperar otra revisión'
+  counts 2 0
+  git -C "$TMP_COPIES/a" merge -q --no-edit main
+  team review a codex || fail 'faltó la nueva revisión explícita'
+  counts 3 0
+  team integrate a --strict || fail 'no integró la versión revisada'
+  [ -f src-a.txt ] && assert_contains "$req" 'SHALL z' || fail 'versión incorrecta' ;;
+E9*)
+  budget 200
+  team start a claude && team review a codex || fail 'revisión inicial'
+  impl="$(sed -n 's/^implementation_round=//p' "$state")"
+  team fix a claude || fail 'reapertura'
+  counts 3 1
+  assert_contains "$FAKE/encargo-a-implementer" 'Reapertura manual'
+  refute_contains "$FAKE/encargo-a-implementer" 'rechazó'
+  assert_contains "$state" 'launch_reason=reapertura'
+  [ ! -e ".agent-team/usage/$impl/outcome.tsv" ] || fail 'se imputó un resultado al autor anterior' ;;
 E6*)
   features '[{"id":1,"name":"s1","status":"pending"}]'
   state=.agent-team/state/s1

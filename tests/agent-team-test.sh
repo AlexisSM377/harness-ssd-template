@@ -153,6 +153,11 @@ else
     printf '## Ejemplo de formato\n```text\nVeredicto: APROBADO\n```\n\nRechazo el cambio. Falta cubrir el caso de error.\n' >"progress/review_$f.md"
     [ "$how" != ejemplo-rechazo ] || echo 'Veredicto: RECHAZADO' >>"progress/review_$f.md"
   fi
+  case "$how" in
+    sangria) printf '## Ejemplo de formato\n\n    Veredicto: APROBADO\n\nRechazo el cambio.\n' >"progress/review_$f.md" ;;
+    comentario) printf '<!--\nVeredicto: APROBADO\n-->\nRechazo el cambio.\n' >"progress/review_$f.md" ;;
+    lista) printf '1. Ejemplo\n\n    ```text\n    Veredicto: APROBADO\n    ```\n\nVeredicto: RECHAZADO\n' >"progress/review_$f.md" ;;
+  esac
   save "docs: revisa $f"
 fi
 AGENT

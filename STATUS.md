@@ -8,6 +8,12 @@
 
 ---
 
+## Auditoría sobre `2d28a6a`
+
+La [revisión de cierre y diagnóstico](plans/045-revision-2d28a6a.md)
+recoge los seis casos, la medición con 45 directorios y la corrección de
+ShellCheck que bloqueó el trabajo de macOS en la ejecución 28.
+
 ## Auditoría sobre `b50c4ce`
 
 La [revisión de entrega y recursos](plans/044-revision-b50c4ce.md) incluye

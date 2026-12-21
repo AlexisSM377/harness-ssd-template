@@ -42,7 +42,7 @@ allocated_kib() {
 }
 
 cmd_inventory() {
-  local file f path reason dir run identity created age now size label
+  local file f path reason dir run identity created age now size label verified="" checked=0
   now="$(date +%s)"
   say "Vista previa en KiB. Se conservan todas las rutas."
   for file in "$WORK"/state/* "$WORK"/cleanup/*; do
@@ -80,12 +80,18 @@ cmd_inventory() {
     fi
     printf '%s %s %s KiB · %s h · %s · uid:dispositivo:inode=%s · %q\n' "$run" "$f" "$size" "$age" "$reason" "$identity" "$path"
     if [ -d "$dir/adapters" ] && [ ! -L "$dir/adapters" ]; then
+      if [ "$checked" = 0 ]; then
+        # Solo claves validadas (ejecución y etiqueta), una por línea.
+        # Si falla la lectura se descarta también cualquier salida parcial.
+        verified="$(python3 -I "$ROOT/lib/harness/artifacts.py" --verified-builds 2>/dev/null)" || verified=""
+        checked=1
+      fi
       for file in "$dir"/adapters/*; do
         [ -f "$file" ] && [ ! -L "$file" ] || continue
         label="${file##*/}"
         if [[ "$label" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$ ]] &&
            [ -d "$path/$label" ] && [ ! -L "$path/$label" ] &&
-           python3 -I "$ROOT/lib/harness/artifacts.py" --verify-build "$path/$label" 2>/dev/null; then
+           [[ $'\n'"$verified"$'\n' == *$'\n'"$run $label"$'\n'* ]]; then
           printf '  adaptador %s · %s KiB · conservación manual\n' "$label" "$(allocated_kib "$path/$label")"
         else
           say "  directorio de adaptador sin verificar, se conserva"

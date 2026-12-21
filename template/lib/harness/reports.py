@@ -188,10 +188,20 @@ def report_limit():
     return int(value) * 1024
 
 
+def notify_failure(sender, code):
+    if os.environ.get('HARNESS_SUPERVISED') == '1' and 'HARNESS_FAILURE_FD' in os.environ:
+        try:
+            os.write(int(os.environ['HARNESS_FAILURE_FD']), sender + bytes([code]))
+        except (OSError, ValueError) as exc:
+            print('No se pudo avisar al supervisor:', exc, file=sys.stderr, flush=True)
+
+
 def overflow(step):
     # Se escribe ya: una interrupción posterior no puede ocultar el motivo.
     sys.stdout.flush()
     print(f'{step}: se superó TEST_REPORT_MAX_KIB. Informe descartado.', file=sys.stderr, flush=True)
+    if step in ('Cargo', 'Vitest'):
+        notify_failure(b'R' if step == 'Cargo' else b'V', 1)
     raise SystemExit(1)
 
 
@@ -351,14 +361,8 @@ def check_exit(child):
         code = code if code > 0 else 128 - code
         # El padre ya salió y sus hijos pueden haberse reparentado. Solo
         # el supervisor conserva la identidad del grupo hasta recogerlo.
-        if not child.isolated and 'HARNESS_FAILURE_FD' in os.environ:
-            # Dos bytes en una sola escritura. El supervisor publica la
-            # causa incluso si tiene que detener la tubería del registro.
-            try:
-                sender = b'C' if child.args[0] == 'cargo' else b'P'
-                os.write(int(os.environ['HARNESS_FAILURE_FD']), sender + bytes([code]))
-            except (OSError, ValueError) as exc:
-                print('No se pudo avisar al supervisor:', exc, file=sys.stderr, flush=True)
+        sys.stdout.flush()
+        notify_failure(b'C' if child.args[0] == 'cargo' else b'P', code)
         raise SystemExit(code)
 
 

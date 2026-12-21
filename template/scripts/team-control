@@ -103,6 +103,8 @@ recover_delivery() {
 # aprueban, y dos campos, aunque coincidan, piden aclaración.
 review_verdict() { # informe
   awk '
+    # Una aprobación debe encabezar el informe. Se admite el título y
+    # la fecha del formato anterior. Un rechazo explícito siempre bloquea.
     {
       line = $0
       sub(/\r$/, "", line)
@@ -112,35 +114,62 @@ review_verdict() { # informe
       depth = 0
       while (sub(/^ *>/, "", marker)) depth++
       if (width) {
-        # Una cita o un bloque indentado dentro del ejemplo no lo cierra.
-        if (depth != quote || marker ~ /^    /) next
-        sub(/^ */, "", marker)
+        if (depth != quote) next
+        match(marker, /^ */)
+        if (RLENGTH > 3 && RLENGTH != indent) next
+        marker = substr(marker, RLENGTH + 1)
         if (substr(marker, 1, 1) == fence && match(marker, /^(`+|~+)/) &&
             RLENGTH >= width && substr(marker, RLENGTH + 1) ~ /^[[:space:]]*$/) width = 0
         next
       }
-      sub(/^[[:space:]]*([-+*]|[0-9]+[.)])?[[:space:]]*/, "", marker)
+      # No unir fragmentos a los lados de un comentario para crear un campo.
+      # Si hay texto visible en la misma línea, ya empezó el cuerpo.
+      if (comment || index(line, "<!--")) {
+        rest = line
+        while (comment || index(rest, "<!--")) {
+          if (!comment) {
+            prefix = substr(rest, 1, index(rest, "<!--") - 1)
+            if (prefix ~ /[^[:space:]]/) body = 1
+            if (tolower(prefix) ~ /veredicto/) ambiguous = 1
+            rest = substr(rest, index(rest, "<!--") + 4)
+          }
+          comment = 1
+          if (!index(rest, "-->")) next
+          rest = substr(rest, index(rest, "-->") + 3)
+          comment = 0
+        }
+        if (rest ~ /[^[:space:]]/) body = 1
+        if (tolower(rest) ~ /veredicto/) ambiguous = 1
+        next
+      }
+      match(marker, /^ *([-+*]|[0-9]+[.)])?[[:space:]]*/)
+      indent = RLENGTH
+      marker = substr(marker, indent + 1)
       if (match(marker, /^(`+|~+)/) && RLENGTH >= 3) {
         quote = depth
         fence = substr(marker, 1, 1)
         width = RLENGTH
         next
       }
+      if (line ~ /^(    | *\t)/ || line ~ /^[[:space:]]*$/) next
+      if (line ~ /^# [Rr]eview([: ]|$)/ || line ~ /^Fecha:/) next
       gsub(/[*_`]/, "", line)
       sub(/^[[:space:]]*([>#+-][[:space:]]*)*/, "", line)
-      if (tolower(substr(line, 1, 9)) != "veredicto") next
+      if (tolower(substr(line, 1, 9)) != "veredicto") {body = 1; next}
       rest = substr(line, 10)
       sub(/^[[:space:]]*/, "", rest)
-      if (substr(rest, 1, 1) != ":") next
+      if (substr(rest, 1, 1) != ":") {body = 1; next}
       value = substr(rest, 2)
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
       sub(/[.]$/, "", value)
       fields++
+      outside = body
       last = value
     }
     END {
       if (fields == 0) print "AUSENTE"
       else if (fields > 1) print "VARIOS " fields
+      else if (toupper(last) == "APROBADO" && (outside || ambiguous)) print "AUSENTE"
       else if (toupper(last) == "APROBADO" || toupper(last) == "RECHAZADO") print toupper(last)
       else print "VALOR " substr(last, 1, 80)
     }

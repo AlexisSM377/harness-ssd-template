@@ -80,7 +80,14 @@ M02-legacy)
   done
   upgrade --dry-run --repair-gitignore --strict
   git diff --exit-code || fail 'escritura en simulación'
-  if upgrade --strict; then fail 'bloque heredado sin resolver'; fi
+  cp .git/index "$TMP_DIR/index"
+  for mode in --dry-run ''; do
+    rc=0
+    upgrade --strict ${mode:+"$mode"} || rc=$?
+    [ "$rc" = 1 ] || fail 'bloque heredado sin resolver'
+    assert_contains "$OUTPUT_FILE" 'bloque antiguo /lib/*'
+    cmp .git/index "$TMP_DIR/index" || fail 'cambió el índice'
+  done
   git diff --exit-code || fail 'falló la reversión'
   cp .gitignore "$TMP_DIR/ignore"
   sed 's|!/lib/harness/limits.py|!/lib/harness/personal.py|' "$TMP_DIR/ignore" >.gitignore
@@ -102,6 +109,18 @@ M02-legacy)
   for file in "$ROOT_DIR"/template/lib/harness/*.py; do
     git ls-files --error-unmatch "lib/harness/${file##*/}" >/dev/null
   done
+  # El bloque antiguo también bloquea cuando ya se versionaron los diez módulos.
+  cp "$TMP_DIR/ignore" .gitignore
+  cp .git/index "$TMP_DIR/index"
+  for mode in --dry-run ''; do
+    rc=0
+    upgrade --strict ${mode:+"$mode"} || rc=$?
+    [ "$rc" = 1 ] || fail 'ocultó el bloque antiguo con todos los módulos en el índice'
+    assert_contains "$OUTPUT_FILE" 'bloque antiguo /lib/*'
+    cmp .git/index "$TMP_DIR/index" && cmp .gitignore "$TMP_DIR/ignore" || fail 'se alteró el proyecto'
+  done
+  upgrade --dry-run --repair-gitignore --strict
+  upgrade --repair-gitignore --strict
   { echo lib/; cat "$TMP_DIR/ignore"; } >.gitignore
   upgrade --repair-gitignore --strict
   git check-ignore -q --no-index lib/app/nuevo.py || fail 'se perdió lib/ del proyecto'
@@ -364,6 +383,29 @@ M07)
   mkdir -p lib/app
   touch lib/app/nuevo.py
   git check-ignore -q lib/app/nuevo.py || fail 'se perdió lib/ del proyecto' ;;
+M09-propuesta)
+  # Sin historial de la plantilla: forzar una edición local y una nueva propuesta.
+  mkdir -p "$TMP_DIR/dist"
+  cp -R "$ROOT_DIR/template" "$ROOT_DIR/apply-template.sh" "$TMP_DIR/dist/"
+  module=lib/harness/reports.py
+  echo '# edición local' >>"$module"
+  echo '# nueva versión' >>"$TMP_DIR/dist/template/$module"
+  echo '# anterior' >"$module.harness-new"
+  git add -A && git commit -qm pendiente
+  cp .git/index "$TMP_DIR/index"
+  cp -R . "$TMP_DIR/snapshot"
+  for mode in --dry-run ''; do
+    rc=0
+    bash "$TMP_DIR/dist/apply-template.sh" --upgrade --strict ${mode:+"$mode"} . >"$OUTPUT_FILE" 2>&1 || rc=$?
+    [ "$rc" = 1 ] || fail 'ocultó la propuesta pendiente'
+    assert_contains "$OUTPUT_FILE" "Se conserva $module.harness-new"
+    if [ -n "$mode" ]; then diff -qr . "$TMP_DIR/snapshot" || fail 'simulación con escrituras'; fi
+    cmp .git/index "$TMP_DIR/index" || fail 'cambió el índice'
+  done
+  rm "$module.harness-new"
+  for mode in --dry-run ''; do
+    bash "$TMP_DIR/dist/apply-template.sh" --upgrade --strict ${mode:+"$mode"} . >"$OUTPUT_FILE" 2>&1 || fail 'propuesta ya resuelta'
+  done ;;
 M08|M09)
   # Un monorepo conserva el prefijo del índice y las reglas de sus antecesores.
   repo="$TMP_DIR/monorepo"

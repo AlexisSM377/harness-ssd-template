@@ -165,7 +165,7 @@ Veredicto: <APROBADO o RECHAZADO>
 \`\`\`
 ```
 
-El informe lleva **una sola** línea `Veredicto:` y su valor es exactamente
+La cabecera, tras la fecha y fuera de ejemplos y comentarios, lleva **una sola** línea `Veredicto:`. Su valor es exactamente
 `APROBADO` o `RECHAZADO`. Un valor distinto («NO APROBADO», «APROBADO con
 reservas») o dos líneas de veredicto detienen la integración hasta que se aclare.
 

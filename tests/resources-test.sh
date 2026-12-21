@@ -67,8 +67,18 @@ for label in cargo cmake vitest; do
 done
 mkdir "$dir/output/ajeno"
 if adapter ajeno 2>/dev/null; then exit 1; fi
-team inventory >"$tmp/inventory"
-grep -q 'adaptador cargo' "$tmp/inventory"
+mkdir "$tmp/bin"
+export REAL_PYTHON INVENTORY_CALLS="$tmp/calls"
+REAL_PYTHON="$(command -v python3)"
+cat >"$tmp/bin/python3" <<'SH'
+#!/bin/sh
+case "$*" in *artifacts.py*) echo llamada >>"$INVENTORY_CALLS" ;; esac
+exec "$REAL_PYTHON" "$@"
+SH
+chmod +x "$tmp/bin/python3"
+PATH="$tmp/bin:$PATH" team inventory >"$tmp/inventory"
+[ "$(wc -l <"$INVENTORY_CALLS")" -eq 1 ] || exit 1
+for label in cargo cmake vitest; do grep -Fq "adaptador $label ·" "$tmp/inventory"; done
 mv "$dir/output/cargo" "$dir/output/original"
 ln -s original "$dir/output/cargo"
 if adapter cargo 2>/dev/null; then exit 1; fi
@@ -131,7 +141,7 @@ if [ "$(uname -s)" = Linux ] && command -v lsof >/dev/null && python3 -c 'import
   cp "$tmp/reused" "$record"
   if adapter cmake 2>/dev/null; then echo 'FAIL: reutilizó la carpeta sustituida'; exit 1; fi
   team inventory >"$tmp/check-id"
-  grep -A1 "^$id " "$tmp/check-id" | grep -Fq 'directorio de adaptador sin verificar'
+  awk -v id="$id" '$1 == id && getline > 0 {found = index($0, "directorio de adaptador sin verificar")} END {exit !found}' "$tmp/check-id"
   rm "$WORK/state/sustituida"
   mkdir "$dir/closed"
   team artifacts --older-hours 0 --apply >"$tmp/replaced"

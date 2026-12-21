@@ -98,7 +98,7 @@ def group_state(pgid):
     return active, leader
 
 
-def stop_group(pid):
+def stop_group(pid, grace=0.4):
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(pid, sig)
@@ -108,7 +108,7 @@ def stop_group(pid):
             if not group_state(pid)[0]:
                 return
             raise
-        until = time.monotonic() + 0.4
+        until = time.monotonic() + grace
         while group_state(pid)[0]:
             if sig == signal.SIGTERM and time.monotonic() >= until:
                 break
@@ -117,9 +117,11 @@ def stop_group(pid):
             return
 
 
-def supervise(command):
-    monitor = Monitor()
-    monitor.sample()
+def supervise(command, adapter=False):
+    # El supervisor exterior sigue midiendo los recursos del proyecto.
+    monitor = None if adapter else Monitor()
+    if monitor:
+        monitor.sample()
     interrupted = None
 
     def interrupt(signum, frame):
@@ -147,15 +149,35 @@ def launcher_failure(failures):
     message = failures.read(2)
     if not message:
         return None
-    if len(message) != 2 or message[:1] not in (b'C', b'P') or not message[1]:
+    if len(message) != 2 or message[:1] not in (b'C', b'P', b'R', b'V', b'D') or not message[1]:
         raise ValueError('aviso del adaptador inválido')
-    name = 'cargo' if message[:1] == b'C' else 'pnpm'
-    print(f'{name} falló (exit {message[1]}). Informe descartado.', file=sys.stderr, flush=True)
-    return message[1]
+    kind, code = message[:1], message[1]
+    if kind in (b'C', b'P'):
+        name = 'cargo' if kind == b'C' else 'pnpm'
+        print(f'{name} falló (exit {code}). Informe descartado.', file=sys.stderr, flush=True)
+    return kind, code
 
 
 def watch(child, monitor, failures, interruption):
     complete = False
+    failure = None
+    deadline = None
+
+    def receive():
+        nonlocal failure, deadline
+        if failure:
+            return
+        message = launcher_failure(failures)
+        if not message:
+            return
+        kind, failure = message
+        if kind == b'D' and monitor:
+            # El grupo interior se cancela por separado. Esperar el EOF,
+            # el reemplazo atómico del registro y el resumen de init.sh.
+            deadline = time.monotonic() + 3
+        elif not monitor:
+            os.write(int(os.environ['HARNESS_FAILURE_FD']), b'D' + bytes([failure]))
+
     try:
         sample_at = time.monotonic() + 1
         can_peek = hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')
@@ -163,8 +185,11 @@ def watch(child, monitor, failures, interruption):
         while True:
             if interruption():
                 return 128 + interruption()
-            failure = launcher_failure(failures)
-            if failure:
+            receive()
+            if failure and not deadline:
+                break
+            if deadline and time.monotonic() >= deadline:
+                print('Registro incompleto: venció la espera del diagnóstico.', file=sys.stderr, flush=True)
                 break
             # WNOWAIT evita recoger al líder. Sin waitid, ps también
             # distingue su salida de la de los demás miembros del grupo.
@@ -175,47 +200,45 @@ def watch(child, monitor, failures, interruption):
             else:
                 active, alive = group_state(child.pid)
             if not active:
+                receive()
+                complete = True
                 break
             if not alive and not leader_done:
                 leader_done = True
-                monitor.sample()
-                sample_at = time.monotonic() + 1
-            if time.monotonic() >= sample_at:
+                sample_at = 0
+            if monitor and time.monotonic() >= sample_at:
                 monitor.sample()
                 sample_at = time.monotonic() + 1
             time.sleep(0.05 if not leader_done else 0.1)
-        failure = failure or launcher_failure(failures)
-        complete = not failure
     except RESOURCE_ERRORS as exc:
+        receive()
         print('Pausa por recursos:', exc, file=sys.stderr, flush=True)
-        failure = launcher_failure(failures)
-        if not failure:
-            return 75
+        if deadline:
+            print('Registro incompleto: interrupción por recursos.', file=sys.stderr, flush=True)
+        return failure or 75
     finally:
-        # Nunca enviar una señal después de wait(). Hasta entonces el sistema
-        # no puede reutilizar el identificador del líder de nuestra sesión.
+        # Hasta wait() el líder reserva su identificador. El grupo interior
+        # debe terminar antes de que venza la gracia del exterior.
         try:
             if not complete:
-                stop_group(child.pid)
+                stop_group(child.pid, 0.4 if monitor else 0.1)
         finally:
             code = child.wait()
-    # Muestreo final después de cancelar. Un exceso adicional no sustituye
-    # el código que ya comunicó el lanzador.
-    try:
-        monitor.sample()
-    except RESOURCE_ERRORS as exc:
-        print('Pausa por recursos:', exc, file=sys.stderr, flush=True)
-        if not failure:
-            return 75
-    if failure:
-        return failure
-    return code if code >= 0 else 128 - code
+    if monitor:
+        try:
+            monitor.sample()
+        except RESOURCE_ERRORS as exc:
+            print('Pausa por recursos:', exc, file=sys.stderr, flush=True)
+            return failure or 75
+    return failure or (code if code >= 0 else 128 - code)
 
 
 if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['forecast']:
             print(forecast())
+        elif sys.argv[1:2] == ['--adapter']:
+            sys.exit(supervise(sys.argv[2:], adapter=True))
         else:
             sys.exit(supervise(sys.argv[1:]))
     except RESOURCE_ERRORS as exc:

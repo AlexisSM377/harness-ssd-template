@@ -249,16 +249,44 @@ def review(directory, args, seen, shared):
         return 'retirada', size, builds
 
 
+def verified_builds():
+    """Una instantánea para inventory. Nunca se usa para autorizar el borrado."""
+    base = Path.cwd() / '.agent-team' / 'runs'
+    for directory in base.glob('run.*'):
+        adapters = directory / 'adapters'
+        try:
+            if not os.path.lexists(adapters):
+                continue
+            _, _, output = inspect_run(directory)
+            owned(adapters, True)
+            labels = os.listdir(adapters)
+        except (ValueError, OSError, RuntimeError):
+            continue
+        for label in labels:
+            if not LABEL.fullmatch(label):
+                continue
+            try:
+                verify_build(output / label, adapters / label)
+            except (ValueError, OSError):
+                continue
+            print(directory.name, label)
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--store', metavar='ETIQUETA')
     target.add_argument('--build-dir', metavar='ADAPTADOR')
     target.add_argument('--verify-build', type=Path, metavar='CARPETA')
+    target.add_argument('--verified-builds', action='store_true')
     parser.add_argument('--older-hours', type=int, default=168)
     parser.add_argument('--min-kib', type=int, default=0)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    if args.verified_builds:
+        require(not args.apply, 'opciones incompatibles')
+        verified_builds()
+        return
     if args.verify_build is not None:
         path = args.verify_build
         require(not args.apply and LABEL.fullmatch(path.name), 'carpeta inválida')
