@@ -182,6 +182,9 @@ guard python3 -I lib/harness/supervisor.py --adapter bash -c 'sleep 0.8; touch "
 mkdir "$tmp/c-bin" "$tmp/c-late"
 cat >"$tmp/c-bin/cargo" <<'BASH'
 #!/usr/bin/env bash
+if [ "${FAIL_EARLY:-}" = etapas ]; then
+  (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
+fi
 if [ "${FAIL_EARLY:-}" = cargo ] || [ "${FAIL_EARLY:-}" = cargo-invalido ]; then
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
   if [ "$FAIL_EARLY" = cargo-invalido ]; then echo 'running 1 test'; exit 0; fi
@@ -192,6 +195,11 @@ echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 BASH
 cat >"$tmp/c-bin/pnpm" <<'BASH'
 #!/usr/bin/env bash
+if [ "${FAIL_EARLY:-}" = etapas ]; then
+  sleep 1.6
+  printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"
+  exit 0
+fi
 if [ -n "${FAIL_EARLY:-}" ]; then
   case "$FAIL_EARLY" in
     combinado*) head -c 4096 /dev/zero >"${5#--outputFile=}" ;;
@@ -254,6 +262,17 @@ for mode in libre con-limite exceso cargo combinado combinado-libre truncado sum
   kill -0 "$foreign" || { echo "FAIL: $mode detuvo un proceso ajeno"; exit 1; }
 done
 echo 'PASS: se conservan las salidas 19 y 23 y se cancela el grupo huérfano'
+for mode in independiente libre limitado; do
+  id="$(new_inventory etapas)"
+  export HARNESS_RUN_DIR="$WORK/runs/$id/output" HARNESS_GUARD_OUTPUT=0
+  cmd=(bash scripts/test-cargo-vitest api/Cargo.toml web)
+  if [ "$mode" != independiente ]; then cmd=(guard "${cmd[@]}"); fi
+  if [ "$mode" = limitado ]; then HARNESS_GUARD_OUTPUT=1; fi
+  PATH="$tmp/c-bin:$PATH" FAIL_EARLY=etapas HARNESS_TEST_REPORT="$tmp/etapas-$mode" "${cmd[@]}" >"$tmp/etapas.log"
+  bash scripts/validate-test-report junit "$tmp/etapas-$mode"
+  [ ! -e "$HARNESS_RUN_DIR/tardio" ] && kill -0 "$foreign" || { echo "FAIL: auxiliar de Cargo en $mode"; exit 1; }
+  echo "PASS: $mode, sin escritura de Cargo durante Vitest"
+done
 (
   unset HARNESS_RUN_DIR HARNESS_GUARD_MIN HARNESS_GUARD_TREE HARNESS_GUARD_OUTPUT HARNESS_GUARD_LEARN CI HARNESS_FRESH
   git init -q "$tmp/limite"

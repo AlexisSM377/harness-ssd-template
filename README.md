@@ -18,6 +18,11 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `a3e7911`](plans/049-revision-a3e7911.md) vincula el
+cierre de Git al árbol probado y protege los cambios preparados en la
+copia principal. También cubre los veredictos después de listas, los
+resultados con color y los procesos auxiliares entre etapas de prueba.
+
 La [revisión de `05d135a`](plans/048-revision-05d135a.md) protege las
 pausas durante la integración y el reintento tras una colisión de archivos.
 También cubre la lectura de informes, el uso de reservas y la conservación

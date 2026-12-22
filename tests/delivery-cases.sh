@@ -30,7 +30,7 @@ CONFIG
   case "$scenario" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;;
     A7) how=sangria ;; A8) how=comentario ;; A9) how=lista ;;
     A10) how=cita ;; A11) how=numerada ;; A16) how=casilla ;; A17) how=literal ;;
-    A18) how=linea ;; A19) how=citado ;; *) how=plano ;; esac
+    A18) how=linea ;; A19) how=citado ;; A20) how=elemento ;; *) how=plano ;; esac
   echo "$how" >"$FAKE/plan/a-reviewer"
   team start a claude && team review a codex || fail 'revisión inicial'
   case "$scenario" in
@@ -75,7 +75,7 @@ CONFIG
   assert_contains "$FAKE/status" 'problema'
   case "$scenario" in
     A1) assert_contains "$OUTPUT_FILE" '«Veredicto: NO APROBADO»' ;;
-    A2|A11|A16|A17|A18|A19) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
+    A2|A11|A16|A17|A18|A19|A20) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
     A10) assert_contains "$OUTPUT_FILE" 'cabecera' ;;
     A12) assert_contains "$OUTPUT_FILE" 'pending' ;;
     A13) assert_contains "$OUTPUT_FILE" 'depende de b' ;;
@@ -85,7 +85,7 @@ CONFIG
   # Ni éxito ni ronda nueva sin el humano.
   if grep -qs . .agent-team/usage/round.*/outcome.tsv; then fail 'se registró un resultado ambiguo'; fi
   case "$scenario" in
-    A10|A11|A16|A17|A18|A19)
+    A10|A11|A16|A17|A18|A19|A20)
       printf '**Veredicto:** APROBADO\n' >"$TMP_COPIES/a/progress/review_a.md"
       git -C "$TMP_COPIES/a" commit -qm aclaración -- progress/review_a.md ;;
     A13)
@@ -224,6 +224,79 @@ E12*)
   counts "$rounds" 0
   [ "$(awk '{n+=$6} END{print n}' "$ledger")" -eq "$((rounds * 50))" ] || fail 'reserva adicional'
   [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] || fail 'entrega indebida' ;;
+E15*|E16*)
+  export PRINCIPAL="$PWD" MOMENTO="$1"
+  cat >"$FAKE/stage" <<'SH'
+set -eu
+cd "$PRINCIPAL"
+echo externo >notes.txt
+git add notes.txt
+git write-tree >"$FAKE/indice"
+SH
+  cat >>init.config.sh <<'CONFIG'
+TEST_CMD='git write-tree >>"$FAKE/arboles" && (test ! -f notes.txt || test -e "$FAKE/admitido") && if [ "$MOMENTO" = E16-during ] && [ ! -f "$FAKE/indice" ]; then bash "$FAKE/stage"; fi'
+CONFIG
+  budget 200
+  team start a claude && team review a codex || fail preparación
+  base="$(git rev-parse HEAD)"
+  reviewed="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
+  case "$1" in
+    E16|E16-stop) bash "$FAKE/stage" ;;
+    E16-veto|E16-msg)
+      mkdir "$FAKE/hooks"
+      hook=pre-merge-commit
+      if [ "$1" = E16-msg ]; then hook=commit-msg; fi
+      printf '%s\n' '#!/bin/sh' '[ "$PWD" != "$PRINCIPAL" ]' >"$FAKE/hooks/$hook"
+      chmod +x "$FAKE/hooks/$hook"
+      git config core.hooksPath "$FAKE/hooks"
+      echo externo >notes.txt ;;
+    E16-during) ;;
+    *)
+      real_git="$(command -v git)"
+      export real_git
+      cat >"$TMP_DIR/bin/git" <<'SH'
+#!/bin/sh
+set -eu
+if { [ "$1" = merge ] || [ "$1" = update-ref ]; } && [ "$PWD" = "$PRINCIPAL" ] &&
+   mkdir "$FAKE/una" 2>/dev/null; then
+  bash "$FAKE/stage"
+  if [ "$MOMENTO" != E16-late ]; then "$real_git" commit -qm cambio-externo; fi
+fi
+exec "$real_git" "$@"
+SH
+      chmod +x "$TMP_DIR/bin/git" ;;
+  esac
+  retry=(integrate a --strict)
+  if [ "$1" = E15-run ]; then retry=(run); fi
+  rc=0
+  team "${retry[@]}" || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] || fail 'entrega indebida'
+  grep -qx externo notes.txt || fail 'se perdió el cambio externo'
+  counts 2 0
+  if grep -q '^delivery=.' "$state"; then fail 'quedó delivery pendiente'; fi
+  [ "$(git -C "$TMP_COPIES/a" rev-parse HEAD)" = "$reviewed" ] &&
+    git -C "$TMP_COPIES/a" diff --quiet HEAD || fail 'se perdió la revisión'
+  case "$1" in
+    E16|E16-stop) [ ! -e "$FAKE/arboles" ] || fail 'probó con el índice ocupado' ;;
+    *) [ -s "$FAKE/arboles" ] || fail 'no se ejecutó la prueba inicial' ;;
+  esac
+  if [ "$1" = E16-veto ] || [ "$1" = E16-msg ]; then
+    git diff --quiet HEAD && [ "$(git rev-parse HEAD)" = "$base" ] || fail 'cambió la base tras el veto'
+    rm "$FAKE/hooks/$hook"
+  elif [[ "$1" = E16* ]]; then
+    [ "$(git rev-parse HEAD)" = "$base" ] && [ "$(git write-tree)" = "$(cat "$FAKE/indice")" ] || fail 'se modificó el índice'
+    if [ "$1" = E16-stop ]; then team stop a || fail pausa; counts 2 0; exit 0; fi
+    git restore --staged notes.txt
+  else
+    [ "$(git log -1 --format=%s)" = cambio-externo ] || fail 'se perdió el commit'
+  fi
+  touch "$FAKE/admitido"
+  team "${retry[@]}" || fail 'no se pudo repetir el cierre'
+  [ "$(git rev-parse 'HEAD^{tree}')" = "$(tail -1 "$FAKE/arboles")" ] &&
+    [ "$(cut -f7 .agent-team/history.tsv)" = "$(git rev-parse HEAD)" ] &&
+    [ "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')" ] && git diff --quiet &&
+    [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] && [ "$(wc -l <"$ledger")" -eq 2 ] &&
+    grep -qx externo notes.txt && [ -e src-a.txt ] || fail 'entrega distinta o repetida' ;;
 E13*|E14*)
   export PRINCIPAL="$PWD" MOMENTO="$1"
   cat >"$FAKE/intervenir" <<'SH'
@@ -243,20 +316,21 @@ case "$MOMENTO" in
 esac
 SH
   cat >>init.config.sh <<'CONFIG'
-TEST_CMD='echo test >>"$FAKE/tests"; case "$MOMENTO" in *-hook|E13-late|E14-merge) true ;; *) bash "$FAKE/intervenir" ;; esac'
+TEST_CMD='echo test >>"$FAKE/tests"; case "$MOMENTO" in *-hook|E13-late|E14-merge|E14-ignored) true ;; *) bash "$FAKE/intervenir" ;; esac'
 CONFIG
   budget 200
   team start a claude && team review a codex || fail preparación
   base="$(git rev-parse HEAD)"
   reviewed="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
   case "$1" in
-    E14-merge)
+    E14-merge|E14-ignored)
       # La ruta aparece incluso después de la última comprobación.
+      if [ "$1" = E14-ignored ]; then echo /src-a.txt >>.git/info/exclude; fi
       real_git="$(command -v git)"
       export real_git
       cat >"$TMP_DIR/bin/git" <<'SH'
 #!/bin/sh
-if [ "$1" = merge ] && [ "$PWD" = "$PRINCIPAL" ]; then bash "$FAKE/intervenir"; fi
+if { [ "$1" = merge ] || [ "$1" = update-ref ]; } && [ "$PWD" = "$PRINCIPAL" ]; then bash "$FAKE/intervenir"; fi
 exec "$real_git" "$@"
 SH
       chmod +x "$TMP_DIR/bin/git" ;;
@@ -291,7 +365,7 @@ SH
       [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] || fail 'entrega duplicada'
     fi
   else
-    if [ "$1" = E14-merge ]; then
+    if [ "$1" = E14-merge ] || [ "$1" = E14-ignored ]; then
       assert_contains "$OUTPUT_FILE" 'no se pudo integrar'
       if grep -q '^delivery=.' "$state"; then fail 'entrega pendiente tras fallar el merge'; fi
     else
@@ -308,23 +382,31 @@ E10*)
   # Full supervisado. Un hijo retiene stdout hasta que lo retire el supervisor.
   cat >"$TMP_DIR/bin/cargo" <<'SH'
 #!/bin/sh
+if [ "$CAUSE_MODE" = E10-stages ]; then
+  (trap '' TERM; sleep 0.8; touch "$FAKE/late"; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
+fi
 echo 'running 1 test'
 echo 'test demo ... ok'
 echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
 SH
   cat >"$TMP_DIR/bin/pnpm" <<'SH'
 #!/bin/sh
-(trap '' TERM; sleep 0.8; touch "$FAKE/late") &
+if [ "$CAUSE_MODE" != E10-stages ]; then (trap '' TERM; sleep 0.8; touch "$FAKE/late") & fi
 case "$CAUSE_MODE" in
   E10-xml) printf '<testsuite><testcase' >"${5#--outputFile=}"; exit 0 ;;
   E10-valid) printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
+  E10-stages) sleep 1.6; printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
   E10-generic) ;;
   E10-zero) echo 'Tests: 0 failed, 12 passed, 12 total' ;;
   E10-pass) echo 'PASS tests/error-handler.test.ts' ;;
+  E10-ansi) printf '\033[32mPASS\033[0m tests/error-handler.test.ts\n' ;;
+  E10-pytest) echo 'tests/test_errors.py::test_invalid PASSED [100%]' ;;
+  E10-path) echo 'tests/error-handler.test.ts' ;;
+  E10-red) printf '\033[31mFAIL\033[0m tests/error-handler.test.ts\n' ;;
   *) [ ! -s "$FAKE/case" ] || echo "FAIL assertion-$(cat "$FAKE/case")" ;;
 esac
-case "$CAUSE_MODE" in E10-cause*|E10-generic|E10-zero|E10-pass) echo 'ELIFECYCLE Test failed. See above for more details.' ;; esac
+case "$CAUSE_MODE" in E10-cause*|E10-generic|E10-zero|E10-pass|E10-ansi|E10-pytest|E10-red|E10-path) echo 'ELIFECYCLE Test failed. See above for more details.' ;; esac
 exit 19
 SH
   chmod +x "$TMP_DIR/bin/cargo" "$TMP_DIR/bin/pnpm"
@@ -355,7 +437,7 @@ CONFIG
     echo 'FAIL assertion-anterior' >"$out"
     rc=0
     team integrate a --strict || rc=$?
-    if [ "$1" = E10-valid ]; then
+    if [ "$1" = E10-valid ] || [ "$1" = E10-stages ]; then
       [ "$rc" = 0 ] && [ -f src-a.txt ] && [ "$(wc -l <"$ledger")" -eq 2 ] || fail 'informe válido sin entrega'
       break
     fi
@@ -370,7 +452,14 @@ CONFIG
       break
     fi
     assert_contains "$log" 'exit 19'
-    if [[ "$1" =~ ^E10-(empty|generic|zero|pass)$ ]]; then
+    if [ "$1" = E10-red ]; then
+      assert_contains "$out" $'\033[31mFAIL\033[0m'
+      [ "$rc" = 3 ] || fail 'se ignoró un fallo con color'
+      counts 3 1
+      break
+    fi
+    if [ "$1" = E10-ansi ]; then assert_contains "$out" $'\033[32mPASS\033[0m'; fi
+    if [[ "$1" =~ ^E10-(empty|generic|zero|pass|ansi|pytest|path)$ ]]; then
       [ "$rc" = 1 ] || fail 'no debía corregir sin diagnóstico'
       assert_contains "$OUTPUT_FILE" 'Diagnóstico insuficiente'
       counts 2 0

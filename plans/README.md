@@ -1,6 +1,6 @@
 # Implementation Plans
 
-Plans 032–048 cover changes after `v2.0.0`. This repository maintains the
+Plans 032–049 cover changes after `v2.0.0`. This repository maintains the
 template and its Bash commands. A standalone CLI/TUI would be a separate
 project. See the [operations guide](../template/docs/team-operations.md)
 for configuration and limitations.
@@ -33,6 +33,7 @@ subagents — repo is small enough for a direct pass).
 | 038  | [Piloto de suscripciones](038-piloto-suscripciones.md) | P1 | M | 037 | Lecturas reales de cuota y ciclo de ejemplo |
 | 039  | [Revisión de integración F01–F08](039-revision-integracion.md) | P1 | M | 038 | Integrado en `f4c60ac` |
 | 040 | [Auditoría de main M01–M05](040-revision-main.md) | P1 | M | 039 | Integrado en `main` |
+| 049 | [Publicación y diagnóstico sobre a3e7911](049-revision-a3e7911.md) | P1 | M | 048 | Validación local |
 | 048 | [Pausas y reintentos sobre 05d135a](048-revision-05d135a.md) | P1 | M | 047 | Validación local |
 | 047 | [Veredictos, reintentos y reservas sobre 7b33048](047-revision-7b33048.md) | P1 | M | 046 | Validación local |
 | 046 | [Cierre de tareas activas sobre ac1db54](046-revision-ac1db54.md) | P0 | M | 045 | Validación local |

@@ -2,10 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ "$#" = 0 ]; then
-  set -- A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15 \
+  set -- E15 E15-run E16 E16-during E16-late E16-stop E16-veto E16-msg A20 A20-run E10-ansi E10-pytest E10-red E10-stages E10-path \
+    A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13 A14 A15 \
     A1-run A5-run A10-run A11-run A12-run A13-run A14-run A16 A16-run A17 A17-run \
     E11 E11-run E11-empty E11-hook E11-manual E11-amend E12 E12-reject E12-id E12-dep E12-resume \
-    A18 A18-run A19 A19-run E13-stop E13-run E13-fail E13-hook E13-late E14 E14-hook E14-merge \
+    A18 A18-run A19 A19-run E13-stop E13-run E13-fail E13-hook E13-late E14 E14-hook E14-merge E14-ignored \
     E10-cause E10-cause-same E10-generic E10-xml E10-zero E10-pass E10-valid \
     E8 E8-race E9 E9-sub E10 E10-same E10-empty E6 E6-sub E7 E7-sub B1 B2 E2 E2-sub E4 E4-sub E4-history
 fi

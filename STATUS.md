@@ -8,6 +8,13 @@
 
 ---
 
+## Auditoría sobre `a3e7911`
+
+La [revisión de publicación y diagnóstico](plans/049-revision-a3e7911.md)
+cubre la actualización concurrente de la base, el índice del usuario,
+los ejemplos en listas y las señales de fallo de los ejecutores.
+El adaptador mixto retira los auxiliares de cada etapa por separado.
+
 ## Auditoría sobre `05d135a`
 
 La [revisión de pausas y reintentos](plans/048-revision-05d135a.md)
