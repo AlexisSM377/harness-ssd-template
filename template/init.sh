@@ -182,19 +182,7 @@ step_hint() {
 # líneas de error y al final la cola del registro, sin repetir líneas. No
 # cuentan como error los resúmenes positivos (test result: ok, «0 failed»).
 failure_summary() { # registro líneas_finales
-  awk -v keep="$2" '
-    function quiet(s, t) {
-      t = tolower(s)
-      if (t ~ /^test .* \.\.\. (ok|ignored)/ || t ~ /^test result: ok\./ || t ~ /^ok [0-9]/) return 1
-      if (s ~ /^[[:space:]]*(✓|✔|√)/ || s ~ /^[[:space:]]*PASS[[:space:]]/) return 1
-      return 0
-    }
-    function failing(s, t) {
-      t = tolower(s)
-      gsub(/(^|[^0-9])0 (failed|failing|failures|failure|errors|error)/, " ", t)
-      gsub(/(failed|failing|failures|failure|errors|error|fail)["=: ]+0([^0-9]|$)/, " ", t)
-      return t ~ /error|fail|assert/ || s ~ /✗|❌/
-    }
+  awk -v keep="$2" "$(failure_filter)"'
     {
       # La cola es circular. Cada categoría solo necesita sus primeras
       # ocho líneas distintas, incluso si el registro contiene millones.

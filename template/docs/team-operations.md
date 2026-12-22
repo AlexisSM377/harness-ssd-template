@@ -62,6 +62,18 @@ Si no puede confirmar la copia, la sesión o el panel, consulta
 `bash scripts/agent-team status` y comprueba la actividad en Herdr antes
 de reintentar. Una pausa deliberada se reanuda con `start`.
 
+Si pides `bash scripts/harness team stop a` durante las pruebas de
+integración, espera la confirmación. La prueba en curso puede terminar.
+Una vez confirmada la pausa, el equipo conserva la copia y las reservas
+existentes. Tanto el cierre manual como `team run` quedan detenidos para
+esa tarea, incluso si la prueba falla. `team start a` reanuda explícitamente
+el rol detenido y puede reservar otro turno.
+
+Cuando el coordinador ya ha registrado el inicio de la entrega, `stop`
+avisa de que no pudo confirmar la pausa. Revisa el historial de Git y
+`team status` antes de intervenir. Si falla el cierre del espacio de Herdr,
+comprueba su ruta y repite `stop` para completar la pausa solicitada.
+
 Antes de repetir una corrección, consulta `bash scripts/harness team status`.
 Si la misma ronda sigue trabajando sobre la misma versión, `team fix`
 muestra el panel existente y conserva su reserva. Ante un cambio de versión
@@ -80,7 +92,9 @@ El coordinador ignora los ejemplos de código sangrados o delimitados,
 también dentro de citas y listas, y los comentarios HTML. Otro campo de
 veredicto en el cuerpo, incluso en una lista numerada o una casilla de
 tareas, detiene la entrega. El texto `<!--` dentro de código en línea
-no abre un comentario. Un comentario sin cerrar requiere aclaración.
+no abre un comentario. Un comando entre tres acentos graves en la misma
+línea tampoco oculta lo que sigue. Los ejemplos de una cita terminan
+al salir de ella. Un comentario sin cerrar requiere aclaración.
 Si el revisor aclara el informe en su copia, puede volver a intentarse el
 cierre con la misma ronda. Pedir otro turno con `team review` consume una reserva.
 
@@ -102,6 +116,9 @@ Repite `team integrate <tarea> --strict` o, en modo automático, `team run`
 para probar de nuevo el conjunto con la base actual.
 Si hubo cambios manuales o hay dudas sobre el commit,
 inspecciona `git status`, `git diff` y `git log` en la copia conservada.
+Si el aviso identifica una colisión de rutas, revisa y respalda el archivo
+local antes de apartarlo. Vuelve a integrar para probar el conjunto otra vez
+con las mismas reservas.
 
 La revisión queda vinculada a la versión completa de `requirements.md`,
 incluida la aprobación humana. Si los requisitos cambian, guarda la nueva
@@ -309,7 +326,9 @@ de hasta tres segundos para publicar el registro y su resumen. Con un registro
 incompleto o un fallo del lanzador sin diagnóstico, revisa la ejecución antes
 de pedir otra corrección. Para decidir si el fallo se repite se comparan
 el nombre de la prueba y la causa disponible. El aviso genérico `ELIFECYCLE`
-por sí solo requiere revisión humana.
+por sí solo requiere revisión humana. Las líneas `PASS` y los recuentos
+de cero fallos pueden aparecer al final del registro como contexto.
+Por sí solos tampoco justifican gastar otra ronda.
 
 | Opción en `init.config.sh` | Efecto |
 |---|---|

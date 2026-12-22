@@ -218,11 +218,35 @@ pick_agent() {
 
 # ── Estado en disco (.agent-team/, fuera de git) ─────────────
 
+task_owner=""
+resuming=""
+# stop se puede ejecutar durante init.sh. Serializar las escrituras del
+# estado y la decisión de reservar o entregar, nunca la suite del candidato.
+task_gate() (
+  local task_owner="$1" gate="$WORK/task-$1.lock" tries=0
+  shift
+  until mkdir "$gate" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || die "$task_owner: operación en curso. Comprueba $gate antes de reintentar"
+    sleep 0.05
+  done
+  trap 'rmdir "$gate"' EXIT
+  "$@"
+)
+
 sget() { sed -n "s/^$2=//p" "$WORK/state/$1" 2>/dev/null || true; }
 sset() {
+  if [ "$task_owner" != "$1" ]; then task_gate "$1" sset "$@" || exit $?; return; fi
   local file="$WORK/state/$1"
-  { grep -v "^$2=" "$file" 2>/dev/null || true; printf '%s=%s\n' "$2" "$3"; } >"$WORK/state.new"
-  mv "$WORK/state.new" "$file"
+  [ -f "$file" ] || die "$1: ya no hay estado activo"
+  { sed "/^$2=/d" "$file" && printf '%s=%s\n' "$2" "$3"; } >"$WORK/state-$1.new" &&
+    mv "$WORK/state-$1.new" "$file" || die "$1: no se pudo guardar $2"
+}
+paused() {
+  local rc=0
+  grep -Eq '^(stopped|stop_requested)=1$' "$WORK/state/$1" || rc=$?
+  [ "$rc" = 0 ] || [ "$rc" = 1 ] || die "$1: no se pudo comprobar la pausa"
+  [ "$rc" = 0 ]
 }
 active_features() {
   local file
@@ -590,6 +614,15 @@ launch() { # feature rol agente motivo
       git diff --quiet "$target" -- feature_list.json ||
       die "$f sin nueva reserva. Confirma la rama y guarda feature_list.json antes de continuar"
   fi
+  task_gate "$f" launch_reserved || exit $?
+}
+
+# Hereda el encargo ya validado por launch. Una pausa anterior solo se
+# levanta al confirmar una reanudación explícita con start.
+launch_reserved() {
+  if paused "$f" && [ "$resuming" != "$f" ]; then
+    die "$f está detenida. Usa start para reanudarla"
+  fi
   if [ -z "$request" ]; then
     usage="$(team_budget check "$f" 2>&1)" || die "$usage"
     tmp="$(mktemp "$WORK/round.XXXXXXXX")" || die "no se pudo identificar la ronda"
@@ -666,6 +699,12 @@ launch() { # feature rol agente motivo
     printf '%s=%s\n' "$author_key" "$kind"
   } >"$pending.new" && mv "$pending.new" "$pending" || die "no se pudo guardar el lanzamiento de $f"
 
+  # El registro pendiente ya impide confirmar un stop hasta conciliar.
+  # No mantener el bloqueo mientras Herdr espera al cliente.
+  rmdir "$gate" || die "no se pudo liberar el bloqueo de $f"
+  trap - EXIT
+  task_owner=""
+
   if [ -n "$usage" ] && [ ! -f "${usage%/*}/started" ]; then
     date +%s >"${usage%/*}/started" || die "no se pudo registrar el inicio de $request"
   fi
@@ -707,6 +746,10 @@ is_spec() { [ "$(sget "$1" role)" = spec_author ]; }
 worker_state() {
   local f="$1" path status start report dirty now quiet verdict others screen error
   STATE=trabajando REASON="" INVALID_VERDICT=0
+  if paused "$f"; then
+    STATE=problema REASON="$f detenida por ti. Para seguir usa bash scripts/agent-team start $f"
+    return 0
+  fi
   path="$(sget "$f" path)" start="$(sget "$f" start)" report="$(report_of "$f")"
   local attention
   attention="$(sget "$f" attention)"
@@ -1223,13 +1266,14 @@ cmd_cleanup() {
 }
 
 cmd_start() {
-  local f="$1" kind="${2:-}" line path
+  local f="$1" kind="${2:-}" line path resuming=""
   check_start_args "$f" "$kind"
   require_capacity "$f"
   ensure_session
 
   # Parada con stop, o a medio preparar: sigue donde estaba
   if [ -f "$WORK/state/$f" ]; then
+    if [ "$command_name" = start ] && [ -n "$(sget "$f" stopped)" ]; then resuming="$f"; fi
     if [ -n "$(sget "$f" start)" ] && [ -z "$(sget "$f" stopped)" ]; then die "$f ya está en marcha ($(sget "$f" agent))"; fi
     if [ -n "$(sget "$f" start)" ]; then
       require_capacity "$f" "$(sget "$f" path)"
@@ -1317,7 +1361,7 @@ integrate_spec() { # feature
     die "la copia principal no está en la rama $(sget "$f" base), de donde salió $f"
   tip="$(head_of "$f")" || die "no se pudo identificar la spec de $f"
   guard_merge "$ROOT" "$tip"
-  sset "$f" delivery "$tip"
+  task_gate "$f" begin_delivery "$f" "$tip" || exit $?
   if ! git merge -q --no-overwrite-ignore --no-ff -m "docs(spec): $f, escrita por $(sget "$f" impl_agent), espera aprobación" "$tip" >"$WORK/merge.log" 2>&1; then
     die "no se pudo unir la spec de $f, seguramente por archivos tuyos sin commit en specs/$f: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
   fi
@@ -1548,7 +1592,7 @@ sync_status_count() { # copia
 
 # El resumen compacto ya está depurado. Solo se comparte la huella.
 failure_signature() {
-  awk -v code="$1" '
+  awk -v code="$1" "$(failure_filter)"'
     BEGIN {print code}
     /Registro incompleto:/ {incomplete=1}
     /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {next}
@@ -1565,7 +1609,7 @@ failure_signature() {
       if (msg ~ /elifecycle|^test failed[.]? see above|^command failed with exit code/) next
       # Un nombre de prueba y su causa son complementarios. Conservar
       # ambos incluso si otro mensaje también contiene «failed».
-      if (msg ~ /fail|not ok|✗|❌|assert|error|panicked at|command not found|informe (inválido|descartado)/ && !seen[$0]++) {
+      if (!quiet($0) && (failing($0) || msg ~ /panicked at|command not found|informe (inválido|descartado)/) && !seen[$0]++) {
         print
         diagnostic=1
       }
@@ -1595,32 +1639,60 @@ approved_requirements() {
     (cd "$path" && bash "$ROOT/scripts/validate-feature-gates" "$f" spec_ready)
 }
 
-# El candidato ya pasó por write-tree. Si la base avanza, solo deshacer
-# lo preparado por esta integración. Nunca eximir archivos del revisor.
-check_closing_base() {
+# Solo deshacer lo preparado por esta integración. Nunca eximir archivos
+# del revisor ni retirar un commit cambiado por un hook.
+restore_reviewed() {
   local f="$1" path="$2" target="$3" reviewed="$4" tree="$5" merged="$6" candidate="${7:-}"
-  local parents="$reviewed" base branch
-  base="$(sget "$f" base)" branch="$(sget "$f" branch)"
-  if [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] && [ "$(git rev-parse HEAD)" = "$target" ]; then
-    return 0
-  fi
+  local parents="$reviewed" branch
+  branch="$(sget "$f" branch)"
   if [ "$merged" = true ]; then parents="$parents $target"; fi
   if [ -n "$candidate" ] && [ "$candidate" != "$reviewed" ]; then
     # Un hook puede enmendar el commit sin cambiar su árbol ni sus padres.
     # Si falta el historial local tampoco es seguro deshacer el cierre.
     [ "$(git -C "$path" show -s --format='%T %P' "$candidate")" = "$tree $parents" ] &&
       [ "$(git -C "$path" rev-parse -q --verify 'HEAD@{1}')" = "$reviewed" ] ||
-      die "$base avanzó y no se pudo confirmar el commit de cierre de $f. Se conserva $path"
+      die "no se pudo confirmar el commit de cierre de $f. Se conserva $path"
   fi
   [ "$(git -C "$path" symbolic-ref -q HEAD)" = "refs/heads/$branch" ] &&
     [ "$(git -C "$path" rev-parse HEAD)" = "${candidate:-$reviewed}" ] &&
     [ "$(git -C "$path" write-tree)" = "$tree" ] && git -C "$path" diff --quiet &&
     git -C "$path" reset -q --merge "$reviewed" ||
-    die "$base avanzó y el candidato cambió. Revisa los cambios conservados en $path"
+    die "el candidato cambió. Revisa los cambios conservados en $path"
+}
+
+check_closing_base() {
+  local f="$1" target="$3" base
+  if paused "$f"; then
+    restore_reviewed "$@"
+    die "$f detenida. Se conserva la copia revisada. Para seguir usa bash scripts/agent-team start $f"
+  fi
+  base="$(sget "$f" base)"
+  if [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] && [ "$(git rev-parse HEAD)" = "$target" ]; then
+    return 0
+  fi
+  restore_reviewed "$@"
   if [ "$command_name" = run ]; then
     die "$base avanzó mientras se probaba $f. Repite bash scripts/agent-team run"
   fi
   die "$base avanzó mientras se probaba $f. Repite bash scripts/agent-team integrate $f --strict"
+}
+
+# Una vez publicado delivery, stop ya no puede confirmar una pausa.
+begin_delivery() {
+  if [ "$#" = 2 ]; then
+    ! paused "$1" || die "$1 detenida antes de entregar la especificación"
+    sset "$1" delivery "$2"
+  else
+    check_closing_base "$@"
+    sset "$1" delivery "$7"
+  fi
+}
+
+guard_closing_paths() {
+  if ! (guard_merge "$ROOT" "${7:-$5}"); then
+    restore_reviewed "$@"
+    exit 1
+  fi
 }
 
 # Une la rama con la base en la copia del agente, prueba ahí el resultado y,
@@ -1722,6 +1794,7 @@ cmd_integrate() {
     cmd_fix "$f" "" pruebas "$signature"
     return 0
   fi
+  guard_closing_paths "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
   if [ "$merged" = true ] || [ "$tree" != "$(git -C "$path" rev-parse 'HEAD^{tree}')" ]; then
     commit_bookkeeping "$path" "chore(equipo): cierra $f"
   fi
@@ -1730,12 +1803,16 @@ cmd_integrate() {
     git merge-base --is-ancestor "$target" "$candidate" ||
     die "el commit de cierre no corresponde al candidato probado"
   check_closing_base "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate"
-  guard_merge "$ROOT" "$candidate"
+  guard_closing_paths "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate"
   reviewed_requirements "$f" "$path" ||
     die "$f: cambiaron los requisitos antes de integrar. Confirma la aprobación y pide una nueva revisión"
-  check_closing_base "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate"
-  sset "$f" delivery "$candidate"
+  task_gate "$f" begin_delivery "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate" || exit $?
   if ! git merge -q --no-overwrite-ignore --no-ff -m "feat: integra $f (implementa $(sget "$f" impl_agent), revisa $(sget "$f" rev_agent))" "$candidate" >"$WORK/merge.log" 2>&1; then
+    if [ "$(git rev-parse HEAD)" = "$target" ] && ! git rev-parse -q --verify MERGE_HEAD >/dev/null &&
+       git diff --cached --quiet "$target"; then
+      restore_reviewed "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate"
+      sset "$f" delivery ""
+    fi
     die "no se pudo integrar $f en $base, seguramente por cambios tuyos sin commit: $(head -n 3 "$WORK/merge.log" | tr '\n' ' ')"
   fi
 
@@ -1749,22 +1826,34 @@ cmd_stop() {
   local f
   load_session
   if [ -n "${1:-}" ]; then
-    require_active "$1"
-    [ ! -f "$WORK/launch-$1" ] || die "$1: concilia el lanzamiento pendiente antes de detenerlo"
-    [ -z "$(sget "$1" stopped)" ] || return 0
-    if same_session "$(sget "$1" generation)"; then
-      workspace_matches "$(sget "$1" workspace)" "$(sget "$1" path)" &&
-        hd workspace close "$(sget "$1" workspace)" >/dev/null 2>&1 ||
-        die "$1: no se pudo confirmar la ruta o el cierre del espacio"
-    else
-      say "$1: espacio de otra sesión. No se pudo confirmar el cierre, se conserva el espacio actual."
-    fi
-    sset "$1" stopped 1
-    sset "$1" attention "parada por ti. Para seguir: bash scripts/agent-team start $1"
-    say "$1 parada. Su trabajo sigue en $(sget "$1" path) (rama $(sget "$1" branch))"
+    check_start_args "$1" ""
+    task_gate "$1" stop_task "$1" || exit $?
     return 0
   fi
   for f in $(active_features); do cmd_stop "$f"; done
+  close_team_session
+}
+
+stop_task() {
+  require_active "$1"
+  [ -z "$(sget "$1" delivery)" ] || die "$1: entrega en curso o ya confirmada. Comprueba Git. No se confirmó la pausa"
+  [ ! -f "$WORK/launch-$1" ] || die "$1: concilia el lanzamiento pendiente antes de detenerlo"
+  [ -z "$(sget "$1" stopped)" ] || return 0
+  sset "$1" stop_requested 1
+  if same_session "$(sget "$1" generation)"; then
+    workspace_matches "$(sget "$1" workspace)" "$(sget "$1" path)" &&
+      hd workspace close "$(sget "$1" workspace)" >/dev/null 2>&1 ||
+      die "$1: no se pudo confirmar la ruta o el cierre del espacio"
+  else
+    say "$1: espacio de otra sesión. No se pudo confirmar el cierre, se conserva el espacio actual."
+  fi
+  sset "$1" stopped 1
+  sset "$1" stop_requested ""
+  sset "$1" attention "parada por ti. Para seguir: bash scripts/agent-team start $1"
+  say "$1 parada. Su trabajo sigue en $(sget "$1" path) (rama $(sget "$1" branch))"
+}
+
+close_team_session() {
   # La sesión solo se cierra si la abrió este script
   if [ -n "$SESSION" ]; then
     "$HERDR" session stop "$SESSION" >/dev/null 2>&1 </dev/null || true

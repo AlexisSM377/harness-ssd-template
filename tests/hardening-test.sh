@@ -588,4 +588,25 @@ if command -v git >/dev/null 2>&1; then
   assert_contains "$OUTPUT_FILE" 'Resumen: 0 nuevos, 0 actualizados, 0 fusionados, 0 en conflicto, 0 con cambios tuyos'
 fi
 
+# El reparto de CI se prueba con dobles para no ejecutar dos veces las suites.
+ci="$TMP_DIR/runner"
+mkdir "$ci"
+cp "$ROOT_DIR/tests/run.sh" "$ci/"
+for suite in "$ROOT_DIR"/tests/*-test.sh "$ROOT_DIR"/tests/*-consistency.sh; do
+  printf 'echo "${0##*/}" >>"$SUITES"\n' >"$ci/${suite##*/}"
+  echo "${suite##*/}" >>"$ci/expected"
+done
+SUITES="$ci/linux" bash "$ci/run.sh" all >"$OUTPUT_FILE"
+SUITES="$ci/mac" bash "$ci/run.sh" delivery >"$OUTPUT_FILE"
+assert_contains "$OUTPUT_FILE" '<== delivery-test.sh'
+[ "$(cat "$ci/mac")" = delivery-test.sh ] || fail 'grupo de entrega incorrecto'
+SUITES="$ci/mac" bash "$ci/run.sh" rest >"$OUTPUT_FILE"
+for platform in linux mac; do
+  diff <(sort "$ci/expected") <(sort "$ci/$platform") || fail "suite ausente o duplicada en $platform"
+done
+echo 'exit 19' >"$ci/delivery-test.sh"
+rc=0
+bash "$ci/run.sh" delivery >"$OUTPUT_FILE" || rc=$?
+[ "$rc" = 19 ] && assert_contains "$OUTPUT_FILE" 'salida 19' || fail 'se perdió el fallo de la suite'
+
 printf 'PASS: secretos, skills.lock, permisos, C8, --upgrade y CI del proyecto verificados\n'

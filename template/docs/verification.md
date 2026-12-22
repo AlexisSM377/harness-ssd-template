@@ -219,6 +219,27 @@ Vitest y el JUnit final. Si se supera uno de estos límites o se interrumpe
 una suite, el paso falla y descarta el informe incompleto. `LOG_MAX_KIB`
 controla el registro compacto de forma independiente.
 
+### Procesos auxiliares de una prueba
+
+El adaptador de Cargo y Vitest usa un grupo propio cuando hay supervisión.
+Al terminar el proceso que publica el informe, sus auxiliares disponen
+de 150 ms para salir. Si siguen activos, el supervisor envía `TERM` al
+grupo y después de 100 ms usa `KILL` para retirar a los que queden.
+Un fallo detectado antes de publicar cancela el grupo de inmediato.
+
+Un adaptador de otro lenguaje puede optar por el mismo comportamiento.
+En `TEST_CMD`, sustituye `mi-adaptador` por el ejecutable del proyecto.
+
+```bash
+TEST_CMD='python3 -I lib/harness/supervisor.py --adapter mi-adaptador'
+```
+
+El ejecutable debe esperar a que acaben las pruebas, cerrar el informe y
+devolver el código del resultado. El plazo empieza cuando sale ese proceso.
+Mantén los servicios persistentes en otro grupo. Los comandos ordinarios
+del proyecto conservan su política de supervisión habitual. Los límites de
+disco se miden por intervalos y todavía conviene reservar espacio libre.
+
 ### Un solo informe para varios paquetes
 
 Si tienes dos ejecutores con salida JUnit, configura `TEST_REPORT_FORMAT=junit`.

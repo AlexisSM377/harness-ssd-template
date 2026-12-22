@@ -130,6 +130,9 @@ review_verdict() { # informe
       # consume solo el separador. Conservar la sangría del contenido
       # antes de quitar las negritas o interpretar el campo.
       while (marker !~ /^(    | *\t)/ && sub(/^ *> ?/, "", marker)) depth++
+      # Una cerca en una cita termina con su contenedor. Volver a
+      # interpretar la primera línea exterior, incluido otro veredicto.
+      if (width && depth < quote) width = 0
       if (width) {
         if (depth != quote) next
         match(marker, /^ */)
@@ -177,6 +180,13 @@ review_verdict() { # informe
       indent = RLENGTH
       content = substr(marker, indent + 1)
       if (match(content, /^(`+|~+)/) && RLENGTH >= 3) {
+        # La información de una cerca de acentos graves no puede contener
+        # otro acento grave. Puede ser un comando en línea.
+        if (substr(content, 1, 1) == "`" && index(substr(content, RLENGTH + 1), "`")) {
+          comment_at(content)
+          body = 1
+          next
+        }
         quote = depth
         fence = substr(content, 1, 1)
         width = RLENGTH

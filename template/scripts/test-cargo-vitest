@@ -11,16 +11,14 @@ else
   exit 2
 fi
 reader="$(cd "$(dirname "$0")/../lib/harness" && pwd)/reports.py"
-# En modo compacto, solo la prueba pertenece al grupo que se cancela.
-# init.sh y el lector del registro siguen vivos hasta publicar el resumen.
-if [ "${HARNESS_COMPACT:-0}" = 1 ] && [ -n "${HARNESS_FAILURE_FD:-}" ] && [ "${HARNESS_SUPERVISED:-0}" = 1 ]; then
-  unset HARNESS_COMPACT
-  exec python3 -I "${reader%/*}/supervisor.py" --adapter bash "$0" "$manifest" "$web"
-fi
 created="$(mktemp -d "${TMPDIR:-/tmp}/harness-mixed.XXXXXXXX")"
 tmp="$(cd "$created" && pwd -P)" || { rmdir "$created"; exit 1; }
 target="${HARNESS_TEST_REPORT:-$tmp/results.xml}"
 unset HARNESS_TEST_REPORT
-# El adaptador sustituye a este proceso: recibe las señales dirigidas a la
-# prueba, retira sus procesos y borra el temporal al terminar.
-HARNESS_TEST_REPORT="$target" exec python3 -I "$reader" mixed "$tmp" "$manifest" "$web"
+# Bajo supervisión se aísla solo el adaptador. Al terminar el lector,
+# incluso con éxito, el grupo residual se retira sin afectar a init.sh.
+adapter=(python3 -I "$reader" mixed "$tmp" "$manifest" "$web")
+if [ -n "${HARNESS_FAILURE_FD:-}" ] && [ "${HARNESS_SUPERVISED:-0}" = 1 ]; then
+  adapter=(python3 -I "${reader%/*}/supervisor.py" --adapter "${adapter[@]}")
+fi
+HARNESS_TEST_REPORT="$target" exec "${adapter[@]}"

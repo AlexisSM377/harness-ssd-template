@@ -18,6 +18,11 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `05d135a`](plans/048-revision-05d135a.md) protege las
+pausas durante la integración y el reintento tras una colisión de archivos.
+También cubre la lectura de informes, el uso de reservas y la conservación
+de identificadores externos.
+
 La [revisión de `7b33048`](plans/047-revision-7b33048.md) cubre las casillas
 y los comentarios en los veredictos, los reintentos sobre una base nueva,
 las reservas de tareas retiradas y los fallos de prueba. Incluye una
@@ -601,8 +606,10 @@ revisión exige Go tanto en Ubuntu como en macOS. Para exigirlo también en loca
 `HARNESS_REQUIRE_GO=1 bash tests/integration-review-test.sh F05`.
 Un error de `go test` siempre hace fallar la prueba.
 
-El [flujo de CI](.github/workflows/ci.yml) ejecuta `bash tests/run.sh`,
-comprueba la sintaxis de Bash y aplica ShellCheck en Ubuntu y macOS.
+El [flujo de CI](.github/workflows/ci.yml) comprueba la sintaxis de Bash
+y aplica ShellCheck en Ubuntu y macOS. Ubuntu ejecuta `bash tests/run.sh all`.
+En macOS se reparten las mismas suites entre `bash tests/run.sh delivery`
+y `bash tests/run.sh rest`. Cada suite imprime su duración y código de salida.
 También puedes iniciarlo manualmente desde la pestaña Actions.
 
 ### Piloto opcional de actualización y uso de disco

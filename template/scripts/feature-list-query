@@ -73,6 +73,9 @@ features.forEach((feature, index) => {
   if (!Number.isSafeInteger(feature.id)) {
     fail(`${label}.id debe ser un entero seguro (±9007199254740991). Revisa migrate-ids`);
   }
+  if ('external_id' in feature && typeof feature.external_id !== 'string') {
+    fail(`${label}.external_id debe ser texto. Revisa migrate-ids sobre el original`);
+  }
   if (ids.has(feature.id)) fail(`id duplicado: ${feature.id}`);
   ids.add(feature.id);
   if (typeof feature.name !== 'string' || feature.name.length === 0) {
@@ -218,6 +221,11 @@ for index, feature in enumerate(features, start=1):
     if not isinstance(feature, dict):
         fail(f"{label} debe ser un objeto")
     feature_id = feature.get("id")
+    if "external_id" in feature and not isinstance(feature["external_id"], str):
+        if operation == "migrate-ids" and type(feature["external_id"]) is int:
+            feature["external_id"] = str(feature["external_id"])
+        else:
+            fail(f"{label}.external_id debe ser texto. Revisa migrate-ids sobre el original")
     if not safe_id(feature_id) and not (operation == "migrate-ids" and type(feature_id) is int):
         fail(f"{label}.id debe ser un entero seguro (±9007199254740991). Revisa migrate-ids")
     if feature_id in ids:

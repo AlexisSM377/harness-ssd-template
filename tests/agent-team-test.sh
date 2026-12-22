@@ -160,6 +160,8 @@ else
     cita) printf '>     Veredicto: APROBADO\n\nRechazo el cambio.\n' >"progress/review_$f.md" ;;
     numerada) printf 'Veredicto: APROBADO\n\n## Revisión final\n\n1. **Veredicto:** RECHAZADO\n2. Falta una prueba.\n' >"progress/review_$f.md" ;;
     casilla) printf 'Veredicto: APROBADO\n\n## Revisión final\n\n- [x] **Veredicto:** RECHAZADO\n' >"progress/review_$f.md" ;;
+    linea) printf 'Veredicto: APROBADO\n\n```npm test```\n\nVeredicto: RECHAZADO\n' >"progress/review_$f.md" ;;
+    citado) printf 'Veredicto: APROBADO\n\n> ~~~text\n> extracto del registro\n\nVeredicto: RECHAZADO\n' >"progress/review_$f.md" ;;
     literal) printf 'Veredicto: APROBADO\n\n## Observaciones\n\nEl analizador deja abierto el comentario `<!--` al fallar la prueba.\n\nVeredicto: RECHAZADO\n' >"progress/review_$f.md" ;;
   esac
   save "docs: revisa $f"

@@ -143,7 +143,7 @@ echo 'PASS: mínimo libre y previsión solo a partir de ejecuciones cerradas'
 
 # E1. El primer proceso termina, pero otro miembro del grupo sigue escribiendo.
 export HARNESS_GUARD_LEARN=0 HARNESS_GUARD_OUTPUT=1
-sleep 60 &
+sleep 180 &
 foreign=$!
 trap 'kill "$foreign" 2>/dev/null || true; wait "$foreign" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for mode in late early; do
@@ -167,6 +167,15 @@ for mode in late early; do
 done
 echo 'PASS: E1'
 
+# Un comando normal puede delegar trabajo legítimo y retornar antes que él.
+id="$(new_inventory servicio)"
+export HARNESS_RUN_DIR="$WORK/runs/$id/output"
+guard bash -c '(sleep 0.8; touch "$HARNESS_RUN_DIR/listo") &'
+[ -e "$HARNESS_RUN_DIR/listo" ] || exit 1
+# El plazo del adaptador empieza cuando termina su líder, no al arrancar.
+guard python3 -I lib/harness/supervisor.py --adapter bash -c 'sleep 0.8; touch "$HARNESS_RUN_DIR/largo"'
+[ -e "$HARNESS_RUN_DIR/largo" ] || exit 1
+
 # C. Exceso de TEST_REPORT_MAX_KIB con un hijo del lanzador que escribe tarde.
 # Bajo el supervisor el adaptador retira el árbol que cancela. Fuera del
 # equipo retira su propio grupo y el resumen empieza por la causa.
@@ -187,11 +196,12 @@ if [ -n "${FAIL_EARLY:-}" ]; then
   case "$FAIL_EARLY" in
     combinado*) head -c 4096 /dev/zero >"${5#--outputFile=}" ;;
     truncado) printf '<testsuite><testcase' >"${5#--outputFile=}" ;;
+    valido) printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}" ;;
     suma) printf '<testsuite><testcase name="%0800d"/></testsuite>' 1 >"${5#--outputFile=}" ;;
   esac
   if [ "$FAIL_EARLY" = exceso ]; then head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/inicial"; fi
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
-  case "$FAIL_EARLY" in truncado|suma) exit 0 ;; esac
+  case "$FAIL_EARLY" in truncado|suma|valido) exit 0 ;; esac
   exit 19
 fi
 (trap '' TERM; sleep 1; head -c 4096 /dev/zero >"$LATE/tardio") &
@@ -213,13 +223,13 @@ PATH="$tmp/c-bin:$PATH" LATE="$tmp/c-late" TEST_REPORT_MAX_KIB=8 HARNESS_TEST_RE
 grep -Fq 'Vitest: se superó TEST_REPORT_MAX_KIB. Informe descartado.' "$tmp/c-supervised"
 no_late_write 'bajo el supervisor'
 # El lanzador sale antes que su hijo. La tubería mantiene al líder vivo.
-for mode in libre con-limite exceso cargo combinado combinado-libre truncado suma cargo-invalido; do
+for mode in libre con-limite exceso cargo combinado combinado-libre truncado suma cargo-invalido valido; do
   expected=19 launcher=pnpm
   if [ "$mode" = cargo ]; then expected=23 launcher=cargo; fi
   id="$(new_inventory "$mode")"
   export HARNESS_RUN_DIR="$WORK/runs/$id/output" HARNESS_GUARD_OUTPUT=1
   if [ "$mode" = libre ] || [ "$mode" = combinado-libre ]; then HARNESS_GUARD_OUTPUT=0; fi
-  case "$mode" in combinado*|truncado|suma|cargo-invalido) expected=1 ;; esac
+  case "$mode" in combinado*|truncado|suma|cargo-invalido) expected=1 ;; valido) expected=0 ;; esac
   rc=0
   # Mantener abierta la tubería sin que cat y el supervisor escriban
   # en el mismo archivo. Con uutils se podía perder el diagnóstico.
@@ -227,8 +237,10 @@ for mode in libre con-limite exceso cargo combinado combinado-libre truncado sum
     guard bash -o pipefail -c 'bash scripts/test-cargo-vitest api/Cargo.toml web | cat' >"$tmp/$mode.stdout" 2>"$tmp/$mode" || rc=$?
   echo "Adaptador $mode, salida $rc (esperada $expected)"
   cat "$tmp/$mode"
-  [ "$rc" = "$expected" ] && [ ! -e "$tmp/c-report" ] || { echo "FAIL: $mode rc=$rc o informe incompleto"; exit 1; }
+  [ "$rc" = "$expected" ] || { echo "FAIL: $mode rc=$rc"; exit 1; }
+  [ "$mode" = valido ] || [ ! -e "$tmp/c-report" ] || exit 1
   case "$mode" in
+    valido) bash scripts/validate-test-report junit "$tmp/c-report" ;;
     truncado) grep -Fq 'Vitest: Informe inválido' "$tmp/$mode" ;;
     cargo-invalido) grep -Fq 'Cargo: Informe inválido' "$tmp/$mode" ;;
     suma) grep -Fq 'JUnit combinado: se superó TEST_REPORT_MAX_KIB' "$tmp/$mode" ;;

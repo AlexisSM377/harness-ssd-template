@@ -56,8 +56,10 @@ Cada elemento del array es un objeto con estos campos:
 | `files_affected` | string[] | no | Rutas o módulos que probablemente toque la feature; pista para `explorer`/`spec_author`, no una restricción dura. `scripts/agent-team` la usa para no dar a la vez dos features que tocan lo mismo |
 | `depends_on` | string[] | no | `name` de las features que tienen que estar `done` antes de empezar esta. `init.sh` rechaza nombres que no existen y ciclos |
 
-Si importaste identificadores enteros fuera del rango seguro de JavaScript,
-genera una propuesta con Python 3 desde la raíz del proyecto. Guarda la
+Si importaste identificadores enteros fuera del rango seguro de JavaScript
+o valores numéricos de `external_id`, genera una propuesta con Python 3
+desde la raíz del proyecto. Parte del original con todos los dígitos.
+Un valor que ya perdió precisión requiere volver a la fuente. Guarda la
 salida en otro archivo para evitar truncar el original.
 
 ```bash
@@ -65,9 +67,11 @@ bash scripts/feature-list-query migrate-ids > feature_list.propuesta.json
 git diff --no-index feature_list.json feature_list.propuesta.json
 ```
 
-La propuesta asigna a cada entero fuera de rango el primer entero positivo
-libre y conserva todos sus dígitos en `external_id`. Si esa clave ya existe
-en la tarea afectada, el comando se detiene. Revisa las referencias externas
+La propuesta convierte los enteros de `external_id` en texto y conserva
+las cadenas existentes, incluidos sus ceros iniciales. Para un `id` fuera
+de rango asigna el primer entero positivo libre y conserva todos los dígitos
+en `external_id`. Si esa clave ya está ocupada, el comando se detiene.
+Revisa las referencias externas
 y las tareas activas antes de sustituir el archivo. Tras aceptar los cambios,
 ejecuta `bash scripts/feature-list-query validate`. Las copias abiertas con
 otra identidad necesitan una nueva revisión.

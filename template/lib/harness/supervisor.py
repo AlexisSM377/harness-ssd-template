@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from artifacts import inspect_run, owned
 
 MIB = 1024 * 1024
+ADAPTER_EXIT_GRACE = 0.15
 RESOURCE_ERRORS = (ValueError, OSError, KeyError, subprocess.SubprocessError)
 
 
@@ -180,7 +181,7 @@ def watch(child, monitor, failures, interruption):
             # El grupo interior se cancela por separado. Esperar el EOF,
             # el reemplazo atómico del registro y el resumen de init.sh.
             deadline = time.monotonic() + 3
-        elif not monitor:
+        elif not monitor and 'HARNESS_FAILURE_FD' in os.environ:
             os.write(int(os.environ['HARNESS_FAILURE_FD']), b'D' + bytes([failure]))
 
     try:
@@ -207,6 +208,13 @@ def watch(child, monitor, failures, interruption):
             if not active:
                 receive()
                 complete = True
+                break
+            if not monitor and not alive:
+                # Solo --adapter tiene este contrato. El líder ya publicó
+                # el informe y terminó. Su PID sigue reservado hasta wait().
+                receive()
+                if not failure:
+                    time.sleep(ADAPTER_EXIT_GRACE)
                 break
             if not alive and not leader_done:
                 leader_done = True

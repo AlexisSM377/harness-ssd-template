@@ -16,27 +16,30 @@ concurrency:
 
 jobs:
   test:
-    name: Test on ${{ matrix.os }}
+    name: Test on ${{ matrix.os }}${{ matrix.suffix }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
+        include:
+          - {os: ubuntu-latest, group: all, timeout: 35, suffix: ''}
+          - {os: macos-latest, group: rest, timeout: 45, suffix: ''}
+          - {os: macos-latest, group: delivery, timeout: 45, suffix: ' (delivery)'}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
 
       - name: Configure Go for native report tests
+        if: matrix.group != 'delivery'
         uses: actions/setup-go@v6
         with:
           go-version: '1.27.5'
           cache: false
 
       - name: Check Bash syntax
+        if: matrix.group != 'delivery'
         shell: bash
         run: |
           for script in apply-template.sh template/*.sh template/scripts/* template/.claude/hooks/* template/.githooks/* tests/*.sh; do
@@ -47,9 +50,10 @@ jobs:
         shell: bash
         env:
           HARNESS_REQUIRE_GO: '1'
-        run: bash tests/run.sh
+        run: bash tests/run.sh "${{ matrix.group }}"
 
       - name: Install ShellCheck when missing
+        if: ${{ !cancelled() && matrix.group != 'delivery' }}
         shell: bash
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
@@ -71,5 +75,6 @@ jobs:
           esac
 
       - name: Lint maintained shell scripts
+        if: ${{ !cancelled() && matrix.group != 'delivery' }}
         shell: bash
         run: shellcheck --severity=warning apply-template.sh template/init.sh template/scripts/* template/.claude/hooks/* template/.githooks/* tests/*.sh

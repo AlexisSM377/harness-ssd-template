@@ -124,6 +124,20 @@ for runtime in "${runtimes[@]}"; do
   run_query "$runtime" set-status a 'done'
   [ "$(run_query "$runtime" first 'done' id)" = 9007199254740991 ] || fail "$runtime cambió el límite seguro"
 
+  for external in 9007199254740993 1 null false '{}' '[]'; do
+    printf '[{"id":1,"name":"a","status":"pending","external_id":%s}]\n' "$external" >"$TMP_DIR/feature_list.json"
+    cp "$TMP_DIR/feature_list.json" "$TMP_DIR/original"
+    if run_query "$runtime" validate >"$OUTPUT_FILE" 2>&1; then fail "$runtime aceptó external_id $external"; fi
+    grep -Fq external_id "$OUTPUT_FILE" || fail "$runtime no identificó el campo"
+    if run_query "$runtime" set-status a 'done' >"$OUTPUT_FILE" 2>&1; then fail "$runtime escribió external_id $external"; fi
+    cmp "$TMP_DIR/original" "$TMP_DIR/feature_list.json" || fail "$runtime modificó el original"
+  done
+  for external in 9007199254740993 000234; do
+    printf '[{"id":1,"name":"a","status":"pending","external_id":"%s"}]\n' "$external" >"$TMP_DIR/feature_list.json"
+    run_query "$runtime" set-status a 'done'
+    [ "$(run_query "$runtime" first 'done' external_id)" = "$external" ] || fail "$runtime alteró $external"
+  done
+
   cat >"$TMP_DIR/feature_list.json" <<'JSON'
 [
   {"id": 1, "name": "primera", "status": "pending"},
@@ -142,7 +156,7 @@ if command -v python3 >/dev/null 2>&1; then
   cat >"$TMP_DIR/feature_list.json" <<'JSON'
 [{"id":9007199254740992,"name":"a","status":"pending"},
  {"id":9007199254740993,"name":"b","status":"pending","depends_on":["a"]},
- {"id":1,"name":"c","status":"pending"}]
+ {"id":1,"name":"c","status":"pending","external_id":9007199254740993}]
 JSON
   cp "$TMP_DIR/feature_list.json" "$TMP_DIR/original"
   run_query python3 migrate-ids >"$TMP_DIR/propuesta.json"
@@ -154,6 +168,7 @@ with open(sys.argv[1]) as source:
 assert [a["id"], b["id"], c["id"]] == [2, 3, 1]
 assert [a["external_id"], b["external_id"]] == ["9007199254740992", "9007199254740993"]
 assert b["depends_on"] == ["a"]
+assert c["external_id"] == "9007199254740993"
 PY
 fi
 

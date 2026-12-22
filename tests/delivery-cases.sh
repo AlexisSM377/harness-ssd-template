@@ -29,7 +29,8 @@ CONFIG
   budget 100
   case "$scenario" in A1) how=negativa ;; A2) how=contradice ;; A3) how=rechaza ;; A5) how=ejemplo ;; A6) how=ejemplo-rechazo ;;
     A7) how=sangria ;; A8) how=comentario ;; A9) how=lista ;;
-    A10) how=cita ;; A11) how=numerada ;; A16) how=casilla ;; A17) how=literal ;; *) how=plano ;; esac
+    A10) how=cita ;; A11) how=numerada ;; A16) how=casilla ;; A17) how=literal ;;
+    A18) how=linea ;; A19) how=citado ;; *) how=plano ;; esac
   echo "$how" >"$FAKE/plan/a-reviewer"
   team start a claude && team review a codex || fail 'revisión inicial'
   case "$scenario" in
@@ -74,7 +75,7 @@ CONFIG
   assert_contains "$FAKE/status" 'problema'
   case "$scenario" in
     A1) assert_contains "$OUTPUT_FILE" '«Veredicto: NO APROBADO»' ;;
-    A2|A11|A16|A17) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
+    A2|A11|A16|A17|A18|A19) assert_contains "$OUTPUT_FILE" '2 líneas «Veredicto»' ;;
     A10) assert_contains "$OUTPUT_FILE" 'cabecera' ;;
     A12) assert_contains "$OUTPUT_FILE" 'pending' ;;
     A13) assert_contains "$OUTPUT_FILE" 'depende de b' ;;
@@ -84,7 +85,7 @@ CONFIG
   # Ni éxito ni ronda nueva sin el humano.
   if grep -qs . .agent-team/usage/round.*/outcome.tsv; then fail 'se registró un resultado ambiguo'; fi
   case "$scenario" in
-    A10|A11|A16|A17)
+    A10|A11|A16|A17|A18|A19)
       printf '**Veredicto:** APROBADO\n' >"$TMP_COPIES/a/progress/review_a.md"
       git -C "$TMP_COPIES/a" commit -qm aclaración -- progress/review_a.md ;;
     A13)
@@ -223,6 +224,85 @@ E12*)
   counts "$rounds" 0
   [ "$(awk '{n+=$6} END{print n}' "$ledger")" -eq "$((rounds * 50))" ] || fail 'reserva adicional'
   [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] || fail 'entrega indebida' ;;
+E13*|E14*)
+  export PRINCIPAL="$PWD" MOMENTO="$1"
+  cat >"$FAKE/intervenir" <<'SH'
+set -eu
+mkdir "$FAKE/una" 2>/dev/null || exit 0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+cd "$PRINCIPAL"
+case "$MOMENTO" in
+  E14*) echo local >src-a.txt ;;
+  E13-late)
+    if bash scripts/agent-team stop a >"$FAKE/stop.log" 2>&1; then touch "$FAKE/confirmada"; fi ;;
+  *)
+    bash scripts/agent-team stop a >"$FAKE/stop.log"
+    grep -qx stopped=1 .agent-team/state/a
+    touch "$FAKE/confirmada"
+    if [ "$MOMENTO" = E13-fail ]; then echo "FAIL demo"; exit 19; fi ;;
+esac
+SH
+  cat >>init.config.sh <<'CONFIG'
+TEST_CMD='echo test >>"$FAKE/tests"; case "$MOMENTO" in *-hook|E13-late|E14-merge) true ;; *) bash "$FAKE/intervenir" ;; esac'
+CONFIG
+  budget 200
+  team start a claude && team review a codex || fail preparación
+  base="$(git rev-parse HEAD)"
+  reviewed="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
+  case "$1" in
+    E14-merge)
+      # La ruta aparece incluso después de la última comprobación.
+      real_git="$(command -v git)"
+      export real_git
+      cat >"$TMP_DIR/bin/git" <<'SH'
+#!/bin/sh
+if [ "$1" = merge ] && [ "$PWD" = "$PRINCIPAL" ]; then bash "$FAKE/intervenir"; fi
+exec "$real_git" "$@"
+SH
+      chmod +x "$TMP_DIR/bin/git" ;;
+    *-hook|E13-late)
+      hook=post-commit
+      if [ "$1" = E13-late ]; then hook=post-merge; fi
+      mkdir "$FAKE/hooks"
+      printf '%s\n' '#!/bin/sh' 'bash "$FAKE/intervenir"' >"$FAKE/hooks/$hook"
+      chmod +x "$FAKE/hooks/$hook"
+      git config core.hooksPath "$FAKE/hooks" ;;
+  esac
+  rc=0
+  if [ "$1" = E13-run ]; then team run || rc=$?; else team integrate a --strict || rc=$?; fi
+  if [ "$1" = E13-late ]; then
+    [ "$rc" = 0 ] && [ -f src-a.txt ] && [ ! -e "$FAKE/confirmada" ] || fail 'pausa confirmada tras la entrega'
+    assert_contains "$FAKE/stop.log" 'entrega'
+    exit 0
+  fi
+  [ "$rc" != 0 ] && [ "$(git rev-parse HEAD)" = "$base" ] && [ ! -s .agent-team/history.tsv ] || fail 'entrega indebida'
+  counts 2 0
+  [ "$(git -C "$TMP_COPIES/a" rev-parse HEAD)" = "$reviewed" ] &&
+    git -C "$TMP_COPIES/a" diff --quiet HEAD || fail 'no se recuperó la copia revisada'
+  if [[ "$1" = E13* ]]; then
+    [ -f "$FAKE/confirmada" ] && grep -qx stopped=1 "$state" || fail 'pausa perdida'
+    if team run || team integrate a --strict || team fix a claude; then fail 'se reanudó sin start'; fi
+    [ "$(wc -l <"$FAKE/tests")" -eq 1 ] && [ ! -e src-a.txt ] || fail 'se repitió el trabajo'
+    counts 2 0
+    if [ "$1" = E13-stop ]; then
+      team start a codex || fail 'no se pudo reanudar explícitamente'
+      counts 3 0
+      team integrate a --strict || fail 'no se entregó tras reanudar'
+      [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] || fail 'entrega duplicada'
+    fi
+  else
+    if [ "$1" = E14-merge ]; then
+      assert_contains "$OUTPUT_FILE" 'no se pudo integrar'
+      if grep -q '^delivery=.' "$state"; then fail 'entrega pendiente tras fallar el merge'; fi
+    else
+      assert_contains "$OUTPUT_FILE" 'colisión'
+    fi
+    mv src-a.txt respaldo
+    team integrate a --strict || fail 'no reintentó tras resolver la colisión'
+    assert_contains respaldo local
+    [ -f src-a.txt ] && [ "$(wc -l <"$FAKE/tests")" -eq 2 ] && [ "$(wc -l <"$ledger")" -eq 2 ] &&
+      [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] || fail 'reintento incompleto'
+  fi ;;
 E10*)
   touch comun.txt
   # Full supervisado. Un hijo retiene stdout hasta que lo retire el supervisor.
@@ -237,11 +317,14 @@ SH
 (trap '' TERM; sleep 0.8; touch "$FAKE/late") &
 case "$CAUSE_MODE" in
   E10-xml) printf '<testsuite><testcase' >"${5#--outputFile=}"; exit 0 ;;
+  E10-valid) printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
   E10-generic) ;;
+  E10-zero) echo 'Tests: 0 failed, 12 passed, 12 total' ;;
+  E10-pass) echo 'PASS tests/error-handler.test.ts' ;;
   *) [ ! -s "$FAKE/case" ] || echo "FAIL assertion-$(cat "$FAKE/case")" ;;
 esac
-case "$CAUSE_MODE" in E10-cause*|E10-generic) echo 'ELIFECYCLE Test failed. See above for more details.' ;; esac
+case "$CAUSE_MODE" in E10-cause*|E10-generic|E10-zero|E10-pass) echo 'ELIFECYCLE Test failed. See above for more details.' ;; esac
 exit 19
 SH
   chmod +x "$TMP_DIR/bin/cargo" "$TMP_DIR/bin/pnpm"
@@ -272,6 +355,10 @@ CONFIG
     echo 'FAIL assertion-anterior' >"$out"
     rc=0
     team integrate a --strict || rc=$?
+    if [ "$1" = E10-valid ]; then
+      [ "$rc" = 0 ] && [ -f src-a.txt ] && [ "$(wc -l <"$ledger")" -eq 2 ] || fail 'informe válido sin entrega'
+      break
+    fi
     log="$TMP_COPIES/a/.agent-team/init.log"
     refute_contains "$out" 'assertion-anterior'
     refute_contains "$log" 'assertion-anterior'
@@ -283,7 +370,7 @@ CONFIG
       break
     fi
     assert_contains "$log" 'exit 19'
-    if [ "$1" = E10-empty ] || [ "$1" = E10-generic ]; then
+    if [[ "$1" =~ ^E10-(empty|generic|zero|pass)$ ]]; then
       [ "$rc" = 1 ] || fail 'no debía corregir sin diagnóstico'
       assert_contains "$OUTPUT_FILE" 'Diagnóstico insuficiente'
       counts 2 0

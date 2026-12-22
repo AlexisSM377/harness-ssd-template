@@ -1,12 +1,18 @@
 # harness-sdd-template — Status
 
-**Última actualización**: 2026-12-21
+**Última actualización**: 2026-12-22
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
 **Pruebas**: 30 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Auditoría sobre `05d135a`
+
+La [revisión de pausas y reintentos](plans/048-revision-05d135a.md)
+cubre cinco correcciones, el retiro de procesos auxiliares y el reparto
+de las 30 suites en macOS.
 
 ## Auditoría sobre `7b33048`
 
