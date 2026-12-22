@@ -127,6 +127,22 @@ del índice o cambia la rama, la entrega se detiene. Si se interrumpe la
 publicación y el resultado es incierto, revisa `git status`, `git log`
 y `.agent-team/merge.log` antes de continuar.
 
+Los hooks `pre-merge-commit`, `prepare-commit-msg` y `commit-msg` se
+ejecutan en ese orden en una copia temporal con `HEAD` separado en el
+commit base. Comparten el índice del candidato y los dos últimos reciben
+el mismo archivo de mensaje. Para comprobar los archivos que entrarán en
+la fusión, usa `git diff --cached --name-only`. El directorio de trabajo
+del hook es distinto al de la copia principal. Revisa los hooks que
+dependan de una ruta fija o del nombre de la rama activa.
+
+Un veto detiene el cierre. Si el hook modifica el árbol, el coordinador
+guarda `indice.patch` y `archivos.patch` en la carpeta `.agent-team/hooks.*`
+que indica el aviso. Si hay archivos nuevos sin seguimiento, conserva
+también la copia temporal para examinarlos. Revisa los parches antes de
+aplicar cambios en la rama de trabajo. Si decides cambiar la implementación,
+pide una nueva revisión. Si ajustas el hook y el código aprobado sigue
+intacto, repite la integración para volver a probarlo con la misma reserva.
+
 Si la base avanza durante las pruebas, el coordinador deshace el cierre
 que preparó en la copia cuando puede identificarlo y sigue intacto.
 Repite `team integrate <tarea> --strict` o, en modo automático, `team run`
@@ -347,7 +363,12 @@ por sí solo requiere revisión humana. El filtro quita los colores ANSI al
 analizar el texto y conserva la salida original en el registro local.
 Las líneas `PASS`, los casos `PASSED` de pytest y los recuentos
 de cero fallos pueden aparecer al final del resumen como contexto.
-Por sí solos tampoco justifican gastar otra ronda.
+El filtro reconoce también `0 tests failed` de CTest. Estos resultados
+positivos por sí solos tampoco justifican gastar otra ronda.
+Cuando hay un fallo, su firma incluye hasta 16 líneas de comparación
+`Expected:` y `Received:`, con un máximo de 200 caracteres por línea.
+La firma se calcula en local y siguen vigentes los límites de rondas
+y presupuesto.
 
 | Opción en `init.config.sh` | Efecto |
 |---|---|

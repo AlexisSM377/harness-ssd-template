@@ -180,8 +180,17 @@ guard python3 -I lib/harness/supervisor.py --adapter bash -c 'sleep 0.8; touch "
 # Bajo el supervisor el adaptador retira el árbol que cancela. Fuera del
 # equipo retira su propio grupo y el resumen empieza por la causa.
 mkdir "$tmp/c-bin" "$tmp/c-late"
+cat >"$tmp/c-bin/interrumpir" <<'BASH'
+# Se ejecuta dentro del lanzador. El lector de informes es su padre.
+(trap '' TERM; sleep 1; touch "$HARNESS_RUN_DIR/tardio") &
+touch "$HARNESS_RUN_DIR/listo"
+kill -s "$SIGNAL_READER" "$PPID"
+wait
+exit 0
+BASH
 cat >"$tmp/c-bin/cargo" <<'BASH'
 #!/usr/bin/env bash
+if [ "${INTERRUPT_STAGE:-}" = cargo ]; then source "$(dirname "$0")/interrumpir"; fi
 if [ "${FAIL_EARLY:-}" = etapas ]; then
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
 fi
@@ -195,6 +204,7 @@ echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 BASH
 cat >"$tmp/c-bin/pnpm" <<'BASH'
 #!/usr/bin/env bash
+if [ "${INTERRUPT_STAGE:-}" = pnpm ]; then source "$(dirname "$0")/interrumpir"; fi
 if [ "${FAIL_EARLY:-}" = etapas ]; then
   sleep 1.6
   printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"
@@ -217,6 +227,23 @@ python3 -c 'print("<testsuite><testcase name=\""+"a"*17000+"\"/></testsuite>")' 
 wait
 BASH
 chmod +x "$tmp"/c-bin/*
+for stage in cargo pnpm; do
+  for sig in TERM KILL; do
+    id="$(new_inventory corte)"
+    export HARNESS_RUN_DIR="$WORK/runs/$id/output"
+    rc=0 expected=143
+    if [ "$sig" = KILL ]; then expected=137; fi
+    PATH="$tmp/c-bin:$PATH" TMPDIR="$tmp" INTERRUPT_STAGE="$stage" SIGNAL_READER="$sig" HARNESS_TEST_REPORT="$tmp/corte.xml" \
+      guard bash scripts/test-cargo-vitest api/Cargo.toml web >"$tmp/corte.log" 2>&1 || rc=$?
+    [ "$rc" = "$expected" ] && [ -e "$HARNESS_RUN_DIR/listo" ] && [ ! -e "$tmp/corte.xml" ] ||
+      { echo "FAIL: $stage $sig devolvió $rc"; cat "$tmp/corte.log"; exit 1; }
+    [ ! -e "$HARNESS_RUN_DIR/tardio" ]
+    sleep 1.2
+    [ ! -e "$HARNESS_RUN_DIR/tardio" ] && kill -0 "$foreign" ||
+      { echo "FAIL: escritura tardía o proceso ajeno detenido con $stage $sig"; exit 1; }
+    echo "PASS: $stage tras $sig al lector, salida $rc sin escritura tardía"
+  done
+done
 no_late_write() {
   sleep 1.5
   [ -z "$(ls -A "$tmp/c-late")" ] || { echo "FAIL: escritura tardía $1"; exit 1; }

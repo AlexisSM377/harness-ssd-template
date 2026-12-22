@@ -2,6 +2,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/../template"
 source scripts/worker-runtime
+check_context() {
+  printf '%s\n' "$2" | awk -v expected="$1" "$(failure_filter)"'
+    {s=plain($0); if ((!quiet(s) && failing(s)) != expected) {print "FAIL: " s; exit 1}}
+  '
+}
+check_context 0 '100% tests passed, 0 tests failed out of 12'
+check_context 1 '92% tests passed, 1 tests failed out of 12'
+check_context 1 '17% tests passed, 10 tests failed out of 12'
+check_context 0 'Passed! - Failed: 0, Passed: 12, Skipped: 0'
+comparison() {
+  failure_signature 19 <(printf '  test falló (exit 19)\n    %s\n    Expected: %s\n    Received: %s\n' "$1" "$2" "$3")
+}
+alpha="$(comparison 'FAIL test' 42 alpha)"
+[ "$alpha" = "$(comparison 'FAIL test' 42 alpha)" ]
+[ "$alpha" != "$(comparison 'FAIL test' 42 beta)" ]
+[ "$alpha" != "$(comparison 'FAIL test' 43 alpha)" ]
+if comparison 'PASS test' 42 alpha >/dev/null; then exit 1; fi
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-runtime.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 report="$tmp/report"

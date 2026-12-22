@@ -28,6 +28,40 @@ rm report
 if merge api.xml ausente.xml 2>/dev/null || merge web.xml web.xml 2>/dev/null || [ -f report ]; then exit 1; fi
 merge api.xml web.xml
 [ "$(validate junit)" = 2 ]
+(
+  export TEST_REPORT_MAX_KIB=1 HARNESS_TEST_REPORT="$tmp/limit.xml"
+  check_limit() {
+    if merge api.xml web.xml 2>limit.log || [ -e limit.xml ]; then exit 1; fi
+    grep -F "$1: se superó TEST_REPORT_MAX_KIB" limit.log >/dev/null
+  }
+  pair() {
+    python3 - "$1" <<'PY'
+from pathlib import Path
+import sys
+template = b'<testsuite><testcase name="%s"/></testsuite>'
+data = template % (b'x' * (int(sys.argv[1]) - len(template % b'')))
+for name in ('api.xml', 'web.xml'):
+    Path(name).write_bytes(data)
+PY
+  }
+  pair 72
+  merge api.xml web.xml
+  [ "$(validate junit)" = 2 ]
+  overhead=$(( $(wc -c <limit.xml) - 144 ))
+  rm limit.xml
+  pair 642
+  check_limit 'Entradas JUnit'
+  pair 1025
+  check_limit 'Entradas JUnit'
+  pair $(((1024 - overhead) / 2))
+  merge api.xml web.xml
+  [ "$(wc -c <limit.xml)" -eq 1024 ]
+  rm limit.xml
+  # Aumentar en un byte el valor dentro del XML.
+  sed 's/name="x/name="xx/' web.xml >web.tmp && mv web.tmp web.xml
+  check_limit 'JUnit combinado'
+)
+echo 'PASS: entradas y resultado JUnit acotados, incluido el límite exacto'
 trx='<TestRun xmlns="urn:trx"><Results><UnitTestResult testName="a" executionId="1" outcome="Passed"/><UnitTestResult testName="b" executionId="2" outcome="NotExecuted"/></Results><ResultSummary outcome="Completed"><Counters total="2" executed="1" passed="1" failed="0" notExecuted="1"/></ResultSummary></TestRun>'
 accept trx "$trx"
 reject trx "${trx/Completed/Aborted}"

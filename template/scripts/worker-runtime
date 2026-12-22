@@ -80,9 +80,48 @@ failure_filter() {
       # los estados y las excepciones del resto de la línea.
       if (index(t, "/")) gsub(/[[:space:]][^[:space:]]*\/[^[:space:]]+/, " ", t)
       if (index(t, ".")) gsub(/[[:space:]][^[:space:]]+[.][[:alnum:]]+(::[^[:space:]]+)?([[:space:]]|$)/, " ", t)
-      gsub(/(^|[^0-9])0 (failed|failing|failures|failure|errors|error)/, " ", t)
+      gsub(/(^|[^0-9])0[[:space:]]+(tests?[[:space:]]+)?(failed|failing|failures|failure|errors|error)/, " ", t)
       gsub(/(failed|failing|failures|failure|errors|error|fail)["=: ]+0([^0-9]|$)/, " ", t)
       return t ~ /[^[:alnum:]_](errors?|fail(ed|ures?|ing)?|assert(ion(error)?)?|not ok)([^[:alnum:]_]|$)|[[:alpha:]]error:/ || s ~ /✗|❌/
     }
 '
+}
+
+# El resumen compacto ya está depurado. Solo se comparte la huella.
+failure_signature() {
+  awk -v code="$1" "$(failure_filter)"'
+    BEGIN {print code}
+    { $0 = plain($0) }
+    /Registro incompleto:/ {incomplete=1}
+    /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {next}
+    /falló \(exit/ {print $1; detail=1; test=""; next}
+    /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; diagnostic=1; next}
+    /Registro local:/ {detail=0}
+    detail && /^    / {
+      sub(/^ +([0-9]+:)?[[:space:]]*/, "")
+      # Los valores por sí solos no autorizan otra ronda.
+      if ($0 ~ /^(Expected|Received):/) {
+        if (test != "" && values < 16) {
+          print test, substr($0, 1, 200)
+          values++
+        }
+        next
+      }
+      gsub(/[0-9]+([.][0-9]+)? *(ms|s)([ )]|$)/, "", $0)
+      gsub(/[[:space:]]+/, " ")
+      sub(/ $/, "")
+      if ($0=="" || $0 ~ /^test result: ok[.]|^test .* [.]?[.][.] (ok|ignored)|^running [0-9]+ tests?$/) next
+      msg=tolower($0)
+      if (msg ~ /elifecycle|^test failed[.]? see above|^command failed with exit code/) next
+      # Un nombre de prueba y su causa son complementarios. Conservar
+      # ambos incluso si otro mensaje también contiene «failed».
+      if (quiet($0)) {test=""; next}
+      if (failing($0) || msg ~ /panicked at|command not found|informe (inválido|descartado)/) {
+        test=$0
+        if (!seen[$0]++) print
+        diagnostic=1
+      }
+    }
+    END {if (incomplete || !diagnostic) exit 1}
+  ' "$2" | git hash-object --stdin
 }

@@ -18,6 +18,11 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `f39a121`](plans/050-revision-f39a121.md) ejecuta los
+hooks de fusión en una copia aislada del árbol probado. También distingue
+los resultados de CTest y Jest, limita la combinación de informes JUnit
+y retira las etapas supervisadas si se interrumpe el lector.
+
 La [revisión de `a3e7911`](plans/049-revision-a3e7911.md) vincula el
 cierre de Git al árbol probado y protege los cambios preparados en la
 copia principal. También cubre los veredictos después de listas, los

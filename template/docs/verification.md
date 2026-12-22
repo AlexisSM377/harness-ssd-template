@@ -221,10 +221,17 @@ controla el registro compacto de forma independiente.
 
 ### Procesos auxiliares de una prueba
 
-Cargo y Vitest se ejecutan en sesiones separadas, incluso bajo supervisión.
+Cargo y Vitest se ejecutan en grupos de procesos separados.
 El adaptador retira los auxiliares de Cargo antes de iniciar Vitest y
 los de Vitest antes de validar el informe final. Así un proceso residual
 de la primera etapa no sigue escribiendo durante la segunda.
+
+Con supervisión, los dos grupos pertenecen a la sesión privada del
+adaptador. Si el lector termina por una señal, incluso `SIGKILL`, el
+supervisor comprueba qué procesos siguen en esa sesión y los retira
+antes de devolver el resultado. Esta protección requiere que el supervisor
+siga vivo y que las etapas permanezcan en su sesión. Un servicio que
+crea otra sesión necesita su propia gestión de ciclo de vida.
 
 El adaptador combinado usa además un grupo propio cuando hay supervisión.
 Al terminar el proceso que publica el informe, sus auxiliares disponen
@@ -263,6 +270,12 @@ tener algún caso aprobado. Una entrada fallida, omitida por completo, ausente
 o repetida por identidad bloquea el conjunto. El adaptador requiere archivos
 nuevos por ejecución. Una salida de consola sin detalle estructurado sigue
 sin acreditar pruebas.
+
+`merge-junit` aplica `TEST_REPORT_MAX_KIB` al total de bytes de entrada
+y, por separado, al XML final en UTF-8, incluidas sus etiquetas adicionales.
+El límite predeterminado es 16 384 KiB. Si se supera, el paso falla sin
+publicar el informe. La representación de los elementos XML en memoria
+puede ocupar más que los archivos de entrada.
 
 ## Tamaño de registros y consumo de los trabajadores
 

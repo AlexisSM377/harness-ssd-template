@@ -188,12 +188,22 @@ failure_summary() { # registro líneas_finales
       # ocho líneas distintas, incluso si el registro contiene millones.
       $0 = plain($0)
       tail[NR % keep] = $0
+      # Conservar la comparación aunque luego lleguen más de 15 líneas.
+      if ($0 ~ /^[[:space:]]*(Expected|Received):/) {
+        if (context && NR-context <= 12 && parts[context] < 2) {
+          parts[context]++
+          values[context, parts[context]] = NR
+          text[NR] = substr($0, 1, 240)
+        }
+        next
+      }
       if (causes == 8 || $0 == previous || $0 in seen) next
       previous = $0
       if ($0 ~ /se superó [A-Z_]+|Informe (descartado|inválido)|Pausa por recursos|panicked at|command not found|Traceback \(most recent call last\)/) {
         cause[++causes] = NR
       } else if (others < 8 && !quiet($0) && failing($0)) {
         other[++others] = NR
+        context = NR
       } else next
       text[NR] = $0
       seen[$0] = 1
@@ -208,6 +218,10 @@ failure_summary() { # registro líneas_finales
         n = other[i]
         if (n >= first) break
         printf "E    %d:%s\n", n, text[n]
+        for (j = 1; j <= parts[n]; j++) {
+          v = values[n, j]
+          if (v < first) printf "E    %d:%s\n", v, text[v]
+        }
       }
       for (n = (first > 1 ? first : 1); n <= NR; n++) {
         if (!printed[n]) printf "T    %s\n", tail[n % keep]

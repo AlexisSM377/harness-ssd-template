@@ -74,16 +74,63 @@ team_lock() {
   trap 'if [ "$(cat "$WORK/coordinator.lock/pid" 2>/dev/null)" = "$$" ]; then rm -f "$WORK/coordinator.lock/pid"; rmdir "$WORK/coordinator.lock"; fi' EXIT
 }
 
-# commit-tree no invoca los hooks de mensaje. Respetar el veto o las
-# modificaciones del proyecto antes de fijar el identificador del merge.
+# HEAD sigue en la base mientras el índice y los archivos contienen el
+# árbol probado. Los tres hooks comparten esta copia, incluido el mensaje.
+merge_hooks() (
+  local tree="$1" base="$2" dir="$3" hooks="$4" hook rc=0
+  local copy="$dir/checkout" message="$dir/MERGE_MSG"
+  local -a cmd=(git -C "$copy" -c "core.hooksPath=$hooks")
+  unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
+  git worktree add -q --detach --no-checkout "$copy" "$base" || return 1
+  if ! "${cmd[@]}" read-tree --reset -u "$tree"; then
+    git worktree remove --force "$copy" || echo "Revisa la copia temporal en $copy"
+    return 1
+  fi
+  for hook in pre-merge-commit prepare-commit-msg commit-msg; do
+    case "$hook" in
+      pre-merge-commit) set -- ;;
+      prepare-commit-msg) set -- -- "$message" merge ;;
+      commit-msg) set -- -- "$message" ;;
+    esac
+    "${cmd[@]}" hook run --ignore-missing "$hook" "$@" || rc=$?
+    if [ "$rc" != 0 ]; then echo "El hook $hook rechazó la entrega"; fi
+    # Un veto también puede dejar ediciones. Distinguir una modificación
+    # preparada de otra posterior, aunque ambas se compensen.
+    "${cmd[@]}" ls-files --others --exclude-standard -z >"$dir/nuevos" || return 1
+    if [ "$("${cmd[@]}" rev-parse HEAD)" != "$base" ] ||
+       [ "$("${cmd[@]}" write-tree)" != "$tree" ] ||
+       ! "${cmd[@]}" diff --quiet -- ||
+       [ -s "$dir/nuevos" ]; then
+      "${cmd[@]}" diff --no-ext-diff --no-textconv --binary --cached "$tree" -- >"$dir/indice.patch" || return 1
+      "${cmd[@]}" diff --no-ext-diff --no-textconv --binary -- >"$dir/archivos.patch" || return 1
+      echo "$hook cambió el candidato. Revisa los parches en $dir y vuelve a probar antes de integrar."
+      if [ -s "$dir/nuevos" ] || [ "$("${cmd[@]}" rev-parse HEAD)" != "$base" ]; then
+        echo "Se conserva la copia de hooks en $copy"
+        return 1
+      fi
+      rc=1
+    fi
+    [ "$rc" = 0 ] || break
+  done
+  # Solo la copia temporal creada aquí. Su índice difiere de HEAD por diseño.
+  git worktree remove --force "$copy" || return 1
+  rm -f "$dir/nuevos"
+  return "$rc"
+)
+
 prepare_publication() {
-  local file rc=0
-  file="$(mktemp "$WORK/message.XXXXXXXX")" || return 1
-  printf '%s\n' "$4" >"$file" &&
-    git hook run --ignore-missing prepare-commit-msg -- "$file" merge >&2 &&
-    git hook run --ignore-missing commit-msg -- "$file" >&2 &&
-    git commit-tree "$1" -p "$2" -p "$3" -F "$file" || rc=$?
-  rm -f "$file"
+  local dir hooks rc=0
+  hooks="$(git rev-parse --path-format=absolute --git-path hooks)" || return 1
+  dir="$(mktemp -d "$WORK/hooks.XXXXXXXX")" || return 1
+  printf '%s\n' "$4" >"$dir/MERGE_MSG" || return 1
+  if [ -x "$hooks/pre-merge-commit" ] || [ -x "$hooks/prepare-commit-msg" ] || [ -x "$hooks/commit-msg" ]; then
+    merge_hooks "$1" "$2" "$dir" "$hooks" >&2 || rc=$?
+  fi
+  if [ "$rc" = 0 ]; then
+    git commit-tree "$1" -p "$2" -p "$3" -F "$dir/MERGE_MSG" || rc=$?
+  fi
+  rm -f "$dir/MERGE_MSG"
+  rmdir "$dir" 2>/dev/null || true
   return "$rc"
 }
 
@@ -156,16 +203,8 @@ try:
                 git('update-index', '-q', '--refresh', env=env)
                 checkout(base, result, env)
                 uncertain = True
-                try:
-                    git('hook', 'run', '--ignore-missing', 'pre-merge-commit', env=env)
-                    if git('write-tree', env=env) != git('rev-parse', result + '^{tree}'):
-                        raise ValueError('Cambió el árbol de la entrega')
-                except (OSError, ValueError, sp.CalledProcessError):
-                    # Todavía están bloqueados HEAD y el índice. La vuelta
-                    # en dos árboles también protege las ediciones manuales.
-                    checkout(result, base, env)
-                    uncertain = False
-                    raise
+                if git('write-tree', env=env) != git('rev-parse', result + '^{tree}'):
+                    raise ValueError('Cambió el árbol de la entrega')
                 command(tx, 'commit')
             except BaseException:
                 lock.unlink(missing_ok=True)

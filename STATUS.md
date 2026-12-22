@@ -8,6 +8,12 @@
 
 ---
 
+## Auditoría sobre `f39a121`
+
+La [revisión 050](plans/050-revision-f39a121.md) cubre los vetos de Git,
+los cambios de los formateadores, las reservas ante errores de pruebas,
+el límite de JUnit y las interrupciones del lector de informes.
+
 ## Auditoría sobre `a3e7911`
 
 La [revisión de publicación y diagnóstico](plans/049-revision-a3e7911.md)

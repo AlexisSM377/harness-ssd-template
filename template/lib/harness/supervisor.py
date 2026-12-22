@@ -123,6 +123,36 @@ def stop_group(pid, grace=0.4):
             return
 
 
+def retire_stages(session):
+    """El líder todavía no se ha recogido. Su SID no puede reutilizarse."""
+    while True:
+        rows = subprocess.check_output(['/bin/ps', '-ax', '-o', 'pid=', '-o', 'stat='],
+                                       timeout=10).splitlines()
+        if not rows:
+            raise ValueError('no se pudo consultar la sesión del adaptador')
+        active = False
+        for row in rows:
+            number, state = row.split()
+            if state.startswith(b'Z') or int(number) <= 1:
+                continue
+            pid = int(number)
+            try:
+                # Verificar al miembro vivo, incluso si ya murió su lanzador.
+                # Nunca se aceptan PID o grupos enviados por el comando.
+                owner = os.getsid(pid)
+            except (ProcessLookupError, PermissionError):
+                continue
+            if owner == session:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    active = True
+                except ProcessLookupError:
+                    pass
+        if not active:
+            return
+        time.sleep(0.02)
+
+
 def supervise(command, adapter=False):
     # El supervisor exterior sigue midiendo los recursos del proyecto.
     monitor = None if adapter else Monitor()
@@ -151,11 +181,11 @@ def supervise(command, adapter=False):
         return watch(child, monitor, failures, lambda: interrupted)
 
 
-def launcher_failure(failures):
+def adapter_message(failures):
     message = failures.read(2)
     if not message:
         return None
-    if len(message) != 2 or message[:1] not in (b'C', b'P', b'I', b'R', b'V', b'D') or not message[1]:
+    if len(message) != 2 or message[:1] not in (b'C', b'P', b'I', b'R', b'V', b'D', b'S') or not message[1]:
         raise ValueError('aviso del adaptador inválido')
     kind, code = message[:1], message[1]
     if kind in (b'C', b'P'):
@@ -168,12 +198,16 @@ def watch(child, monitor, failures, interruption):
     complete = False
     failure = None
     deadline = None
+    stages = False
 
     def receive():
-        nonlocal failure, deadline
+        nonlocal failure, deadline, stages
         if failure:
             return
-        message = launcher_failure(failures)
+        message = adapter_message(failures)
+        while message and message[0] == b'S':
+            stages = True
+            message = adapter_message(failures)
         if not message:
             return
         kind, failure = message
@@ -189,9 +223,9 @@ def watch(child, monitor, failures, interruption):
         can_peek = hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')
         leader_done = False
         while True:
+            receive()
             if interruption():
                 return 128 + interruption()
-            receive()
             if failure and not deadline:
                 break
             if deadline and time.monotonic() >= deadline:
@@ -235,6 +269,9 @@ def watch(child, monitor, failures, interruption):
         try:
             if not complete:
                 stop_group(child.pid, 0.1 if failure or not monitor else 0.4)
+                receive()
+            if stages:
+                retire_stages(child.pid)
         finally:
             code = child.wait()
     if monitor:

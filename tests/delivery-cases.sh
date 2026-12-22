@@ -242,12 +242,37 @@ CONFIG
   reviewed="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
   case "$1" in
     E16|E16-stop) bash "$FAKE/stage" ;;
-    E16-veto|E16-msg)
+    E16-veto|E16-msg|E16-prepare|E16-format|E16-add|E16-bookkeeping)
       mkdir "$FAKE/hooks"
-      hook=pre-merge-commit
-      if [ "$1" = E16-msg ]; then hook=commit-msg; fi
-      printf '%s\n' '#!/bin/sh' '[ "$PWD" != "$PRINCIPAL" ]' >"$FAKE/hooks/$hook"
-      chmod +x "$FAKE/hooks/$hook"
+      for hook in pre-merge-commit prepare-commit-msg commit-msg; do
+        cat >"$FAKE/hooks/$hook" <<'SH'
+#!/bin/sh
+set -eu
+# Los commits internos del agente se hacen en su propia rama.
+if [ "$PWD" = "$TMP_COPIES/a" ]; then
+  if [ "$MOMENTO" = E16-bookkeeping ] && [ ! -e "$FAKE/admitido" ]; then exit 1; fi
+  exit 0
+fi
+[ "$PWD" != "$PRINCIPAL" ] && test -f src-a.txt || exit 2
+git diff --cached --name-only >"$FAKE/vistos"
+grep -qx src-a.txt "$FAKE/vistos" || exit 2
+git write-tree >>"$FAKE/arbol-hooks"
+echo "${0##*/}" >>"$FAKE/orden"
+case "${0##*/}" in
+  prepare-commit-msg) test "$2" = merge; echo verificado >>"$1" ;;
+  commit-msg) grep -qx verificado "$1" ;;
+esac
+if [ ! -e "$FAKE/admitido" ]; then
+  case "$MOMENTO:${0##*/}" in
+    E16-veto:pre-merge-commit|E16-prepare:prepare-commit-msg|E16-msg:commit-msg) exit 1 ;;
+    E16-format:pre-merge-commit|E16-add:pre-merge-commit)
+      echo formato >>src-a.txt
+      if [ "$MOMENTO" = E16-add ]; then git add src-a.txt; fi ;;
+  esac
+fi
+SH
+        chmod +x "$FAKE/hooks/$hook"
+      done
       git config core.hooksPath "$FAKE/hooks"
       echo externo >notes.txt ;;
     E16-during) ;;
@@ -267,7 +292,7 @@ SH
       chmod +x "$TMP_DIR/bin/git" ;;
   esac
   retry=(integrate a --strict)
-  if [ "$1" = E15-run ]; then retry=(run); fi
+  if [ "$1" = E15-run ] || [ "$1" = E16-prepare ] || [ "$1" = E16-format ]; then retry=(run); fi
   rc=0
   team "${retry[@]}" || rc=$?
   [ "$rc" -ne 0 ] && [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] || fail 'entrega indebida'
@@ -280,9 +305,25 @@ SH
     E16|E16-stop) [ ! -e "$FAKE/arboles" ] || fail 'probó con el índice ocupado' ;;
     *) [ -s "$FAKE/arboles" ] || fail 'no se ejecutó la prueba inicial' ;;
   esac
-  if [ "$1" = E16-veto ] || [ "$1" = E16-msg ]; then
+  if [ -d "$FAKE/hooks" ]; then
     git diff --quiet HEAD && [ "$(git rev-parse HEAD)" = "$base" ] || fail 'cambió la base tras el veto'
-    rm "$FAKE/hooks/$hook"
+    if [ "$1" = E16-bookkeeping ]; then
+      assert_contains "$OUTPUT_FILE" 'Git rechazó el cierre'
+    else
+      case "$1" in
+        E16-veto) expected=pre-merge-commit ;;
+        E16-prepare) expected=prepare-commit-msg ;;
+        E16-msg) expected=commit-msg ;;
+        E16-format|E16-add)
+          expected=pre-merge-commit
+          patch=archivos
+          if [ "$1" = E16-add ]; then patch=indice; fi
+          grep -qx '+formato' .agent-team/hooks.*/"$patch.patch" || fail 'no guardó el cambio del hook' ;;
+      esac
+      [ "$(tail -1 "$FAKE/orden")" = "$expected" ] &&
+        [ "$(sort -u "$FAKE/arbol-hooks")" = "$(cat "$FAKE/arboles")" ] || fail 'hook sin el candidato'
+    fi
+    : >"$FAKE/orden"
   elif [[ "$1" = E16* ]]; then
     [ "$(git rev-parse HEAD)" = "$base" ] && [ "$(git write-tree)" = "$(cat "$FAKE/indice")" ] || fail 'se modificó el índice'
     if [ "$1" = E16-stop ]; then team stop a || fail pausa; counts 2 0; exit 0; fi
@@ -292,6 +333,11 @@ SH
   fi
   touch "$FAKE/admitido"
   team "${retry[@]}" || fail 'no se pudo repetir el cierre'
+  if [ -d "$FAKE/hooks" ]; then
+    [ "$(wc -l <"$FAKE/arboles")" -eq 2 ] || fail 'no repitió las pruebas tras resolver el hook'
+    [ "$(cat "$FAKE/orden")" = "$(printf '%s\n' pre-merge-commit prepare-commit-msg commit-msg)" ] &&
+      git log -1 --format=%B | grep -x verificado >/dev/null || fail 'orden o mensaje de hooks incorrecto'
+  fi
   [ "$(git rev-parse 'HEAD^{tree}')" = "$(tail -1 "$FAKE/arboles")" ] &&
     [ "$(cut -f7 .agent-team/history.tsv)" = "$(git rev-parse HEAD)" ] &&
     [ "$(git write-tree)" = "$(git rev-parse 'HEAD^{tree}')" ] && git diff --quiet &&
@@ -397,6 +443,9 @@ case "$CAUSE_MODE" in
   E10-valid) printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-stages) sleep 1.6; printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
+  E10-jest*) echo 'FAIL demo.test.js > comprobación'; echo 'Expected: 42'; echo "Received: $(cat "$FAKE/case")"
+    awk 'BEGIN {for(i=0;i<20;i++) print "contexto",i}' ;;
+  E10-ctest) echo '100% tests passed, 0 tests failed out of 12' ;;
   E10-generic) ;;
   E10-zero) echo 'Tests: 0 failed, 12 passed, 12 total' ;;
   E10-pass) echo 'PASS tests/error-handler.test.ts' ;;
@@ -406,7 +455,7 @@ case "$CAUSE_MODE" in
   E10-red) printf '\033[31mFAIL\033[0m tests/error-handler.test.ts\n' ;;
   *) [ ! -s "$FAKE/case" ] || echo "FAIL assertion-$(cat "$FAKE/case")" ;;
 esac
-case "$CAUSE_MODE" in E10-cause*|E10-generic|E10-zero|E10-pass|E10-ansi|E10-pytest|E10-red|E10-path) echo 'ELIFECYCLE Test failed. See above for more details.' ;; esac
+case "$CAUSE_MODE" in E10-cause*|E10-jest*|E10-ctest|E10-generic|E10-zero|E10-pass|E10-ansi|E10-pytest|E10-red|E10-path) echo 'ELIFECYCLE Test failed. See above for more details.' ;; esac
 exit 19
 SH
   chmod +x "$TMP_DIR/bin/cargo" "$TMP_DIR/bin/pnpm"
@@ -459,13 +508,13 @@ CONFIG
       break
     fi
     if [ "$1" = E10-ansi ]; then assert_contains "$out" $'\033[32mPASS\033[0m'; fi
-    if [[ "$1" =~ ^E10-(empty|generic|zero|pass|ansi|pytest|path)$ ]]; then
+    if [[ "$1" =~ ^E10-(empty|generic|zero|pass|ansi|pytest|path|ctest)$ ]]; then
       [ "$rc" = 1 ] || fail 'no debía corregir sin diagnóstico'
       assert_contains "$OUTPUT_FILE" 'Diagnóstico insuficiente'
       counts 2 0
       break
     fi
-    case "$1" in E10-cause*) cause="AssertionError: $name" ;; *) cause="FAIL assertion-$name" ;; esac
+    case "$1" in E10-cause*) cause="AssertionError: $name" ;; E10-jest*) cause="Received: $name" ;; *) cause="FAIL assertion-$name" ;; esac
     assert_contains "$log" "$cause"
     assert_contains "$out" "$cause"
     if [ "$(wc -l <"$ledger")" -eq 4 ]; then
@@ -476,7 +525,7 @@ CONFIG
       [ "$rc" = 3 ] || fail 'faltó una corrección'
     fi
   done
-  case "$1" in E10|E10-cause) counts 5 2 ;; *-same) counts 4 1 ;; esac
+  case "$1" in E10|E10-cause|E10-jest) counts 5 2 ;; *-same) counts 4 1 ;; esac
   sleep 1
   [ ! -e "$FAKE/late" ] || fail 'escritura tardía' ;;
 E8-race)

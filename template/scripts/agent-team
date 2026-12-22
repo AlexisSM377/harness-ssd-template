@@ -1590,35 +1590,6 @@ sync_status_count() { # copia
   rm -f "$WORK/status.new"
 }
 
-# El resumen compacto ya está depurado. Solo se comparte la huella.
-failure_signature() {
-  awk -v code="$1" "$(failure_filter)"'
-    BEGIN {print code}
-    { $0 = plain($0) }
-    /Registro incompleto:/ {incomplete=1}
-    /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {next}
-    /falló \(exit/ {print $1; detail=1; next}
-    /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; diagnostic=1; next}
-    /Registro local:/ {detail=0}
-    detail && /^    / {
-      sub(/^ +([0-9]+:)?[[:space:]]*/, "")
-      gsub(/[0-9]+([.][0-9]+)? *(ms|s)([ )]|$)/, "", $0)
-      gsub(/[[:space:]]+/, " ")
-      sub(/ $/, "")
-      if ($0=="" || $0 ~ /^test result: ok[.]|^test .* [.]?[.][.] (ok|ignored)|^running [0-9]+ tests?$/) next
-      msg=tolower($0)
-      if (msg ~ /elifecycle|^test failed[.]? see above|^command failed with exit code/) next
-      # Un nombre de prueba y su causa son complementarios. Conservar
-      # ambos incluso si otro mensaje también contiene «failed».
-      if (!quiet($0) && (failing($0) || msg ~ /panicked at|command not found|informe (inválido|descartado)/) && !seen[$0]++) {
-        print
-        diagnostic=1
-      }
-    }
-    END {if (incomplete || !diagnostic) exit 1}
-  ' "$2" | git hash-object --stdin
-}
-
 # El blob incluye los requisitos, el estado y la aprobación. Para rondas
 # anteriores se recupera del commit inmutable de inicio de la revisión.
 reviewed_requirements() {
@@ -1803,7 +1774,10 @@ cmd_integrate() {
   fi
   guard_closing_paths "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
   if [ "$merged" = true ] || [ "$tree" != "$(git -C "$path" rev-parse 'HEAD^{tree}')" ]; then
-    commit_bookkeeping "$path" "chore(equipo): cierra $f"
+    (commit_bookkeeping "$path" "chore(equipo): cierra $f") || {
+      restore_reviewed "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
+      die "Git rechazó el cierre de $f. Revisa $WORK/commit.log antes de reintentar"
+    }
   fi
   candidate="$(git -C "$path" rev-parse HEAD)" || die "no se pudo identificar el commit de cierre"
   [ "$(git rev-parse "$candidate^{tree}")" = "$tree" ] &&

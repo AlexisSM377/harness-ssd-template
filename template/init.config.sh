@@ -37,6 +37,7 @@ REQUIRED_TOOLS=()
 # LOG_MAX_KIB=4096
 
 # Presupuesto independiente por informe de Cargo, Vitest y JUnit combinado.
+# merge-junit lo aplica a la suma de entradas y también al XML final.
 # TEST_REPORT_MAX_KIB=16384
 
 # Trabajos por compilador en copias del equipo (Cargo, CMake y comandos

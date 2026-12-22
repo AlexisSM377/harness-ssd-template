@@ -1,4 +1,5 @@
 """Validación estricta de informes estructurados sin dependencias externas."""
+import io
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import re
 import select
 import shutil
 import signal
+import stat
 import sys
 import subprocess
 import time
@@ -38,6 +40,10 @@ def totals(elem, **expected):
 
 
 def junit(raw):
+    return junit_cases(xml(raw))
+
+
+def junit_cases(root):
     def suite(node):
         require(node.tag in ('testsuite', 'testsuites'))
         passed = skipped = 0
@@ -61,7 +67,6 @@ def junit(raw):
         totals(node, tests=passed + skipped, failures=0, errors=0, skipped=skipped)
         return passed, skipped
 
-    root = xml(raw)
     require(not any(e.tag in ('failure', 'error', 'flakyFailure', 'rerunFailure')
                     for e in root.iter()))
     passed, skipped = suite(root)
@@ -173,10 +178,17 @@ def cargo_junit(lines):
     return root
 
 
-def write_junit(root, limit=None):
-    raw = ET.tostring(root, encoding='utf-8', xml_declaration=True)
-    if limit and len(raw) > limit:
-        raise ReportOverflow('JUnit combinado')
+def write_junit(root, limit):
+    class BoundedXML(io.BytesIO):
+        def write(self, block):
+            if self.tell() + len(block) > limit:
+                raise ReportOverflow('JUnit combinado')
+            return super().write(block)
+
+    # El escape XML, los nombres y las etiquetas adicionales también cuentan.
+    output = BoundedXML()
+    ET.ElementTree(root).write(output, encoding='utf-8', xml_declaration=True)
+    raw = output.getvalue()
     require(junit(raw) > 0)
     with Path(os.environ['HARNESS_TEST_REPORT']).open('xb') as target:
         target.write(raw)
@@ -189,7 +201,7 @@ def report_limit():
     return int(value) * 1024
 
 
-def notify_failure(sender, code):
+def notify_supervisor(sender, code):
     if os.environ.get('HARNESS_SUPERVISED') == '1' and 'HARNESS_FAILURE_FD' in os.environ:
         try:
             os.write(int(os.environ['HARNESS_FAILURE_FD']), sender + bytes([code]))
@@ -201,7 +213,7 @@ def discard_report(step, reason):
     # Se escribe ya: una interrupción posterior no puede ocultar el motivo.
     sys.stdout.flush()
     print(f'{step}: {reason}. Informe descartado.', file=sys.stderr, flush=True)
-    notify_failure(b'I', 1)
+    notify_supervisor(b'I', 1)
     raise SystemExit(1)
 
 
@@ -239,8 +251,8 @@ def cargo_lines(stream, limit, child=None):
 
 
 # ── Procesos propios ──────────────────────────────────────────
-# Una sesión por etapa incluso bajo supervisión. Conservar el PID del líder
-# hasta retirar el grupo completo antes de empezar la siguiente etapa.
+# Un grupo por etapa dentro de la sesión del supervisor. Si el lector
+# desaparece, la sesión aún identifica los procesos que debe retirar.
 INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 CLEANUP_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 # Sin waitid (macOS antes de Python 3.13) cada consulta ejecuta ps.
@@ -256,7 +268,14 @@ def interrupted(signum, frame):
 
 
 def spawn(args, **options):
-    return subprocess.Popen(args, stdin=subprocess.DEVNULL, start_new_session=True, **options)
+    if os.environ.get('HARNESS_SUPERVISED') != '1':
+        options['start_new_session'] = True
+    elif sys.version_info >= (3, 11):
+        options['process_group'] = 0
+    else:
+        # El lector es monohilo. Python anterior a 3.11 no tiene process_group.
+        options['preexec_fn'] = os.setpgrp
+    return subprocess.Popen(args, stdin=subprocess.DEVNULL, **options)
 
 
 def leader_running(child):
@@ -304,7 +323,7 @@ def check_exit(child):
     if code:
         code = code if code > 0 else 128 - code
         sys.stdout.flush()
-        notify_failure(b'C' if child.args[0] == 'cargo' else b'P', code)
+        notify_supervisor(b'C' if child.args[0] == 'cargo' else b'P', code)
         raise SystemExit(code)
 
 
@@ -347,11 +366,13 @@ def vitest_report(args, path, limit):
                 check_exit(child)
             finally:
                 retire(child)
-    require(path.is_fifo() and junit(raw) > 0)
-    return xml(raw)
+    report = xml(raw)
+    require(path.is_fifo() and junit_cases(report) > 0)
+    return report
 
 
 def mixed(directory, manifest, web_dir, limit):
+    notify_supervisor(b'S', 1)
     cargo = ['cargo', 'test', '--locked', '--manifest-path', manifest,
              '--color', 'never', '--', '--format', 'pretty', '--color', 'never']
     web = ['pnpm', '--dir', web_dir, 'test', '--reporter=junit']
@@ -371,22 +392,32 @@ def mixed(directory, manifest, web_dir, limit):
         discard_report(step, 'Informe inválido, incompleto o sin casos aprobados')
 
 
-def merge_junit(paths):
+def merge_junit(paths, limit):
     require(len(paths) >= 2)
     root = ET.Element('testsuites')
     seen = set()
+    remaining = limit
     for path in paths:
         source = Path(path)
-        require(source.is_file() and not source.is_symlink())
-        info = source.stat()
-        key = (info.st_dev, info.st_ino)
-        require(key not in seen)
-        seen.add(key)
-        raw = source.read_bytes()
-        require(junit(raw) > 0)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(source, flags), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode))
+            key = (info.st_dev, info.st_ino)
+            require(key not in seen)
+            seen.add(key)
+            if info.st_size > remaining:
+                raise ReportOverflow('Entradas JUnit')
+            raw = stream.read(info.st_size + 1)
+            if len(raw) > remaining:
+                raise ReportOverflow('Entradas JUnit')
+            require(len(raw) == info.st_size)
+            remaining -= len(raw)
+        report = xml(raw)
+        require(junit_cases(report) > 0)
         group = ET.SubElement(root, 'testsuites', name=source.stem)
-        group.append(xml(raw))
-    write_junit(root)
+        group.append(report)
+    write_junit(root, limit)
 
 
 if __name__ == '__main__':
@@ -410,7 +441,7 @@ if __name__ == '__main__':
                 write_junit(cargo_junit(cargo_lines(stream, limit)), limit)
             sys.exit(0)
         if sys.argv[1] == 'merge-junit':
-            merge_junit(sys.argv[2:])
+            merge_junit(sys.argv[2:], report_limit())
             sys.exit(0)
         validator = {'junit': junit, 'trx': trx, 'go-json': go_json}[sys.argv[1]]
         count = validator(Path(sys.argv[2]).read_bytes())
