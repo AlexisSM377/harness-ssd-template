@@ -19,6 +19,32 @@ alpha="$(comparison 'FAIL test' 42 alpha)"
 [ "$alpha" != "$(comparison 'FAIL test' 42 beta)" ]
 [ "$alpha" != "$(comparison 'FAIL test' 43 alpha)" ]
 if comparison 'PASS test' 42 alpha >/dev/null; then exit 1; fi
+grouped() {
+  local test
+  {
+    echo '  test falló (exit 19)'
+    for test in "$@"; do
+      printf '    FAIL tests/%s.test.js > total\n    Expected: 42\n    Received: wrong-%s\n' "$test" "$test"
+    done
+  } | failure_signature 19 -
+}
+ab="$(grouped A B)"
+[ "$ab" = "$(grouped B A)" ]
+[ "$ab" != "$(grouped B A A)" ]
+[ "$(comparison 'FAIL test' 42 "$(printf '%0220d-alpha' 1)")" != \
+  "$(comparison 'FAIL test' 42 "$(printf '%0220d-beta' 1)")" ]
+multiline() {
+  printf 'FAIL tests/demo.test.js\n- Expected\n+ Received\n-   "amount": 42\n+   "amount": %s\n' "$1" | failure_signature 19 - raw
+}
+[ "$(multiline 43)" != "$(multiline 44)" ]
+[ "$(multiline 44)" = "$(multiline 44)" ]
+indented() {
+  printf 'FAIL test\nExpected:\n  amount: 42\nReceived:\n  amount: %s\n' "$1" | failure_signature 19 - raw
+}
+[ "$(indented 1)" != "$(indented 2)" ]
+if printf 'FAIL test\n- Expected\n' | failure_signature 19 - raw >/dev/null; then exit 1; fi
+if printf 'FAIL test\n- Expected\n+ Received\n' | failure_signature 19 - raw >/dev/null; then exit 1; fi
+if printf 'FAIL test\nExpected: 1\nReceived:\n' | failure_signature 19 - raw >/dev/null; then exit 1; fi
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-runtime.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 report="$tmp/report"

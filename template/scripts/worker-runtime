@@ -87,41 +87,72 @@ failure_filter() {
 '
 }
 
-# El resumen compacto ya está depurado. Solo se comparte la huella.
-failure_signature() {
-  awk -v code="$1" "$(failure_filter)"'
-    BEGIN {print code}
-    { $0 = plain($0) }
+# raw recibe el registro depurado completo. report consume su huella local.
+# Sin modo explícito se admiten también resúmenes de versiones anteriores.
+failure_signature() (
+  set -o pipefail
+  awk -v code="$1" -v mode="${3:-summary}" "$(failure_filter)"'
+    function flush_group() {
+      if (group != "") {
+        if ((expected && !received) || pending || (diff && !changes)) incomplete=1
+        print step, group
+        diagnostic=1
+      }
+      group=header=""; expected=received=block=continuation=pending=diff=changes=0
+    }
+    function append_line(s) {
+      if (length(group)+length(s)>262144) {incomplete=1; return}
+      group=group length(s) ":" s
+    }
+    BEGIN {print "exit",code; detail=(mode=="raw")}
+    { $0=plain($0); sub(/\r$/, "") }
     /Registro incompleto:/ {incomplete=1}
     /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {next}
-    /falló \(exit/ {print $1; detail=1; test=""; next}
-    /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; diagnostic=1; next}
-    /Registro local:/ {detail=0}
-    detail && /^    / {
-      sub(/^ +([0-9]+:)?[[:space:]]*/, "")
-      # Los valores por sí solos no autorizan otra ronda.
-      if ($0 ~ /^(Expected|Received):/) {
-        if (test != "" && values < 16) {
-          print test, substr($0, 1, 200)
-          values++
-        }
+    mode!="raw" && /^  [^ ]+ falló \(exit/ {flush_group(); step=$1; detail=1; next}
+    mode!="raw" && /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; diagnostic=1; next}
+    mode=="report" {
+      if (/^  Firma local /) {
+        if (NF!=4 || $3!=step || $4 !~ /^[0-9a-f]+$/ || (length($4)!=40 && length($4)!=64)) incomplete=1
+        else {print step,$4; diagnostic=1}
+      }
+      next
+    }
+    mode=="summary" && /Registro local:/ {flush_group(); detail=0}
+    detail && (mode=="raw" || /^    /) {
+      if (mode=="summary") sub(/^    ([0-9]+:)?/, "")
+      indented=($0 ~ /^[[:space:]]/)
+      sub(/^[[:space:]]+/, "")
+      if ($0=="") next
+      # Conservar la multiplicidad sin reclasificar avisos idénticos.
+      if (header!="" && $0==header) {print step,group; next}
+      header=""
+      if ($0 ~ /^(Expected:|- Expected([[:space:]]|$)|Received:|\+ Received([[:space:]]|$))/) {
+        if (group=="") {incomplete=1; next}
+        if (pending) incomplete=1
+        if ($0 ~ /^(Expected:|- Expected)/) {expected=1; received=0}
+        else received=1
+        block=1
+        if ($0 ~ /^[-+]/) diff=1
+        pending=continuation=($0 ~ /^(Expected|Received):[[:space:]]*$/)
+        append_line($0)
         next
       }
+      if (block && /^[-+][[:space:]]/) {changes=1; pending=0; append_line($0); next}
+      if (continuation && indented && $0 !~ /^(FAIL|PASS)[[:space:]]/) {pending=0; append_line($0); next}
+      continuation=0
       gsub(/[0-9]+([.][0-9]+)? *(ms|s)([ )]|$)/, "", $0)
       gsub(/[[:space:]]+/, " ")
       sub(/ $/, "")
-      if ($0=="" || $0 ~ /^test result: ok[.]|^test .* [.]?[.][.] (ok|ignored)|^running [0-9]+ tests?$/) next
       msg=tolower($0)
       if (msg ~ /elifecycle|^test failed[.]? see above|^command failed with exit code/) next
-      # Un nombre de prueba y su causa son complementarios. Conservar
-      # ambos incluso si otro mensaje también contiene «failed».
-      if (quiet($0)) {test=""; next}
+      if (quiet($0)) {flush_group(); next}
       if (failing($0) || msg ~ /panicked at|command not found|informe (inválido|descartado)/) {
-        test=$0
-        if (!seen[$0]++) print
-        diagnostic=1
+        if (!block && group!="" && $0 ~ /^[[:alpha:]]*Error:/) {append_line($0); next}
+        flush_group()
+        append_line($0)
+        if ($0 !~ /^[[:alpha:]]*Error:/) header=$0
       }
     }
-    END {if (incomplete || !diagnostic) exit 1}
-  ' "$2" | git hash-object --stdin
-}
+    END {flush_group(); if (incomplete || !diagnostic) exit 1}
+  ' "$2" | LC_ALL=C sort | git hash-object --stdin
+)

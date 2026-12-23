@@ -18,6 +18,11 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `27ab26b`](plans/051-revision-27ab26b.md) reproduce la rama
+y los padres de la fusión para los hooks, registra sus copias retenidas y
+compara fallos por prueba. Cubre también los auxiliares que cambian de
+grupo y las conversiones entre archivos y carpetas.
+
 La [revisión de `f39a121`](plans/050-revision-f39a121.md) ejecuta los
 hooks de fusión en una copia aislada del árbol probado. También distingue
 los resultados de CTest y Jest, limita la combinación de informes JUnit

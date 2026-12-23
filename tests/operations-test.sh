@@ -175,6 +175,23 @@ guard bash -c '(sleep 0.8; touch "$HARNESS_RUN_DIR/listo") &'
 # El plazo del adaptador empieza cuando termina su líder, no al arrancar.
 guard python3 -I lib/harness/supervisor.py --adapter bash -c 'sleep 0.8; touch "$HARNESS_RUN_DIR/largo"'
 [ -e "$HARNESS_RUN_DIR/largo" ] || exit 1
+# El mismo contrato se aplica a una etapa externa que cambia de grupo.
+guard python3 -I lib/harness/supervisor.py --adapter python3 -c '
+import os, pathlib, time
+out = pathlib.Path(os.environ["HARNESS_RUN_DIR"])
+if os.fork() == 0:
+    os.setpgrp()
+    (out / "grupo-listo").touch()
+    time.sleep(0.65)
+    (out / "residual").touch()
+else:
+    for _ in range(100):
+        if (out / "grupo-listo").exists():
+            break
+        time.sleep(0.01)
+'
+sleep 0.8
+[ -e "$HARNESS_RUN_DIR/grupo-listo" ] && [ ! -e "$HARNESS_RUN_DIR/residual" ] && kill -0 "$foreign" || exit 1
 
 # C. Exceso de TEST_REPORT_MAX_KIB con un hijo del lanzador que escribe tarde.
 # Bajo el supervisor el adaptador retira el árbol que cancela. Fuera del
@@ -193,6 +210,16 @@ cat >"$tmp/c-bin/cargo" <<'BASH'
 if [ "${INTERRUPT_STAGE:-}" = cargo ]; then source "$(dirname "$0")/interrumpir"; fi
 if [ "${FAIL_EARLY:-}" = etapas ]; then
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
+  python3 -c '
+import os, pathlib, time
+os.setpgrp()
+out = pathlib.Path(os.environ["HARNESS_RUN_DIR"])
+(out / "otro-grupo").touch()
+time.sleep(0.65)
+(out / "tardio-grupo").touch()
+' &
+  for _ in {1..100}; do [ ! -e "$HARNESS_RUN_DIR/otro-grupo" ] || break; sleep 0.02; done
+  [ -e "$HARNESS_RUN_DIR/otro-grupo" ] || exit 25
 fi
 if [ "${FAIL_EARLY:-}" = cargo ] || [ "${FAIL_EARLY:-}" = cargo-invalido ]; then
   (trap '' TERM; sleep 0.8; head -c 2097152 /dev/zero >"$HARNESS_RUN_DIR/tardio") &
@@ -207,6 +234,7 @@ cat >"$tmp/c-bin/pnpm" <<'BASH'
 if [ "${INTERRUPT_STAGE:-}" = pnpm ]; then source "$(dirname "$0")/interrumpir"; fi
 if [ "${FAIL_EARLY:-}" = etapas ]; then
   sleep 1.6
+  [ ! -e "$HARNESS_RUN_DIR/tardio-grupo" ] || exit 26
   printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"
   exit 0
 fi
@@ -297,7 +325,8 @@ for mode in independiente libre limitado; do
   if [ "$mode" = limitado ]; then HARNESS_GUARD_OUTPUT=1; fi
   PATH="$tmp/c-bin:$PATH" FAIL_EARLY=etapas HARNESS_TEST_REPORT="$tmp/etapas-$mode" "${cmd[@]}" >"$tmp/etapas.log"
   bash scripts/validate-test-report junit "$tmp/etapas-$mode"
-  [ ! -e "$HARNESS_RUN_DIR/tardio" ] && kill -0 "$foreign" || { echo "FAIL: auxiliar de Cargo en $mode"; exit 1; }
+  [ -e "$HARNESS_RUN_DIR/otro-grupo" ] && [ ! -e "$HARNESS_RUN_DIR/tardio-grupo" ] &&
+    [ ! -e "$HARNESS_RUN_DIR/tardio" ] && kill -0 "$foreign" || { echo "FAIL: auxiliar de Cargo en $mode"; exit 1; }
   echo "PASS: $mode, sin escritura de Cargo durante Vitest"
 done
 (

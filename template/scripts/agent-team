@@ -1091,6 +1091,7 @@ disk_room() {
       min=$((min + slots * 10#$growth))
       ;;
   esac
+  min=$((min + ${2:-0}))
   [ "$min" -gt 0 ] || return 0
   free="$(free_disk_mib "${1:-$ROOT}")"
   [ -n "$free" ] || { DISK_REASON="no se pudo medir el espacio libre"; return 1; }
@@ -1331,24 +1332,12 @@ start_spec() { # feature
 # Git puede sobrescribir ignorados aun con --no-overwrite-ignore y --no-ff.
 # Se comprueban las altas y sus directorios antes de escribir en cada copia.
 guard_merge() {
-  local dir="$1" tip="$2" list file parent
+  local dir="$1" tip="$2"
   if git -C "$dir" rev-parse -q --verify MERGE_HEAD >/dev/null; then
     die "ya hay una integración pendiente en $dir"
   fi
-  list="$(mktemp "$WORK/incoming.XXXXXX")" || die "no se pudo preparar la comprobación de rutas"
-  git -C "$dir" diff --no-renames --diff-filter=A --name-only -z HEAD "$tip" >"$list" ||
-    die "no se pudo comprobar el diff de entrada en $dir"
-  while IFS= read -r -d '' file; do
-    parent="$file"
-    while :; do
-      if [ -L "$dir/$parent" ] || { [ -e "$dir/$parent" ] && { [ "$parent" = "$file" ] || [ ! -d "$dir/$parent" ]; }; }; then
-        rm -f "$list"
-        die "se conserva la ruta local $parent en $dir. Resuelve la colisión antes de integrar"
-      fi
-      case "$parent" in */*) parent="${parent%/*}" ;; *) break ;; esac
-    done
-  done <"$list"
-  rm -f "$list"
+  (cd "$dir" && publish_tree --check HEAD "$tip") ||
+    die "revisa la colisión de rutas en $dir antes de integrar"
 }
 
 # Solo son documentos en su propia carpeta: se une tal cual y espera al humano
@@ -1734,6 +1723,10 @@ cmd_integrate() {
   git -C "$path" add -- feature_list.json STATUS.md || die "no se pudo preparar el candidato"
   tree="$(git -C "$path" write-tree)" || die "no se pudo identificar el candidato"
   git -C "$path" diff --quiet || die "hay cambios sin guardar en $path"
+  if ! hook_inventory "$tree" "$target"; then
+    restore_reviewed "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
+    die "revisa la copia de hooks pendiente de $f con team inventory"
+  fi
   # Las dependencias del candidato las instala ./init.sh (INSTALL_CMD), una vez
 
   profile="$FEATURE_PROFILE"
@@ -1743,7 +1736,7 @@ cmd_integrate() {
   local limit
   limit="$(config_value LOG_MAX_KIB)"
   guard_policy || die "revisa los límites de disco"
-  (cd "$path" && HARNESS_RUN_DIR="$output" HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" guard_command bash init.sh) </dev/null 2>&1 |
+  (cd "$path" && HARNESS_RUN_DIR="$output" HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPARE_FAILURES=1 HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" guard_command bash init.sh) </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/init.log" || code=$?
   record_output "$f" .agent-team/init.log
   metric "$f" integrate "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/init.log")"
@@ -1765,7 +1758,7 @@ cmd_integrate() {
     event "$f: ./init.sh falla unido a $base"
     # El mismo fallo otra vez, sin nada nuevo que lo explique: otra ronda de
     # agente gastaría cuota para nada. Lo mira el humano
-    signature="$(failure_signature "$code" "$path/.agent-team/init.log")" || die "Diagnóstico insuficiente. Revisa el registro actual de $f antes de pedir otra corrección"
+    signature="$(failure_signature "$code" "$path/.agent-team/init.log" report)" || die "Diagnóstico insuficiente. Revisa el registro actual de $f antes de pedir otra corrección"
     if [ "$signature" = "$(sget "$f" fail_signature)" ]; then
       die "$f: ./init.sh falla igual que en la ronda anterior (exit $code). No se relanza: mira $path/.agent-team/init.log"
     fi
@@ -1789,7 +1782,7 @@ cmd_integrate() {
     die "$f: cambiaron los requisitos antes de integrar. Confirma la aprobación y pide una nueva revisión"
   # Construir ambos padres y el árbol exacto antes de tocar la rama activa.
   message="feat: integra $f (implementa $(sget "$f" impl_agent), revisa $(sget "$f" rev_agent))"
-  publication="$(prepare_publication "$tree" "$target" "$candidate" "$message")" || {
+  publication="$(prepare_publication "$tree" "$target" "$candidate" "$message" "$base")" || {
     restore_reviewed "$f" "$path" "$target" "$reviewed" "$tree" "$merged" "$candidate"
     die "no se pudo preparar la entrega de $f"
   }
@@ -2045,7 +2038,7 @@ cmd_plan() {
 }
 
 cmd_doctor() {
-  local k ok=0 integrations=""
+  local k ok=0 integrations="" hooks hook
   if [ "$SPEND_POLICY" = subscription ]; then
     say "Suscripción. Comprueba la cuota incluida con el proveedor antes de declararla en team quota."
   else
@@ -2076,6 +2069,13 @@ cmd_doctor() {
   if [ -z "$(installed_kinds)" ]; then say "FALTA algún agente: claude, codex, opencode o agy"; ok=1; fi
   if git rev-parse -q --verify HEAD >/dev/null 2>&1; then say "OK repositorio git con commits"; else
     say "FALTA un repositorio git con al menos un commit: cada agente trabaja en una copia sacada de él"; ok=1; fi
+  if hooks="$(git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)"; then
+    for hook in pre-merge-commit prepare-commit-msg commit-msg; do
+      if [ -x "$hooks/$hook" ]; then
+        say "Hook de fusión $hook en $hooks. Se ejecuta en una copia aislada con la rama destino y MERGE_HEAD. Revisa las rutas absolutas y consulta team inventory."
+      fi
+    done
+  fi
   if [ ! -f "$PROFILE" ]; then say "AVISO equipo sin elegir: bash scripts/agent-team propose"
   elif [ "$(profile_value status)" = off ]; then say "OK equipo desactivado por el humano ($PROFILE)"
   elif team_approved; then say "OK equipo aprobado: $(team_agents | tr '\n' ' ')· hasta $(max_parallel) a la vez"

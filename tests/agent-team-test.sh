@@ -126,6 +126,10 @@ elif [ "$role" = implementer ]; then
   fi
   rm -f "medio-$f.txt"
   echo "$f" >"src-$f.txt"
+  case "$how" in
+    a-carpeta) rm modulo; mkdir modulo; echo nuevo >modulo/index.js ;;
+    a-archivo) rm modulo/index.js; rmdir modulo; echo nuevo >modulo ;;
+  esac
   if [ "$f" = y ]; then echo nuevo >src/auth/nuevo; fi
   grep -qx "$f" comun.txt 2>/dev/null || { [ "$how" = solo ] || echo "$f" >>comun.txt; }
   # Tocar el estado del leader no debe llegar a la rama principal

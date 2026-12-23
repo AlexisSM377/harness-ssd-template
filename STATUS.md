@@ -8,6 +8,12 @@
 
 ---
 
+## Auditoría sobre `27ab26b`
+
+La [revisión 051](plans/051-revision-27ab26b.md) cubre el contexto de los
+hooks, sus copias pendientes, el orden y contenido de los fallos,
+la retirada por etapas y los cambios de estructura en Git.
+
 ## Auditoría sobre `f39a121`
 
 La [revisión 050](plans/050-revision-f39a121.md) cubre los vetos de Git,

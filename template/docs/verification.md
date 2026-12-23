@@ -227,7 +227,10 @@ los de Vitest antes de validar el informe final. Así un proceso residual
 de la primera etapa no sigue escribiendo durante la segunda.
 
 Con supervisión, los dos grupos pertenecen a la sesión privada del
-adaptador. Si el lector termina por una señal, incluso `SIGKILL`, el
+adaptador. Antes de pasar a la etapa siguiente, el lector comprueba la
+sesión y retira también los auxiliares que cambiaron de grupo. Si no
+puede confirmar la retirada, detiene la transición. Si el lector termina
+por una señal, incluso `SIGKILL`, el
 supervisor comprueba qué procesos siguen en esa sesión y los retira
 antes de devolver el resultado. Esta protección requiere que el supervisor
 siga vivo y que las etapas permanezcan en su sesión. Un servicio que
@@ -250,7 +253,7 @@ El ejecutable debe esperar a que acaben las pruebas, cerrar el informe y
 devolver el código del resultado. El plazo empieza cuando sale ese proceso.
 Si encadenas varias etapas de otro lenguaje, usa `--adapter` en cada una
 y espera su salida antes de iniciar la siguiente. Mantén los servicios
-persistentes en otro grupo. Los comandos ordinarios
+persistentes fuera de la sesión del adaptador. Los comandos ordinarios
 del proyecto conservan su política de supervisión habitual. Los límites de
 disco se miden por intervalos y todavía conviene reservar espacio libre.
 

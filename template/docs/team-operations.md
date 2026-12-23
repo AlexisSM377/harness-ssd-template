@@ -127,13 +127,24 @@ del índice o cambia la rama, la entrega se detiene. Si se interrumpe la
 publicación y el resultado es incierto, revisa `git status`, `git log`
 y `.agent-team/merge.log` antes de continuar.
 
-Los hooks `pre-merge-commit`, `prepare-commit-msg` y `commit-msg` se
-ejecutan en ese orden en una copia temporal con `HEAD` separado en el
-commit base. Comparten el índice del candidato y los dos últimos reciben
-el mismo archivo de mensaje. Para comprobar los archivos que entrarán en
-la fusión, usa `git diff --cached --name-only`. El directorio de trabajo
-del hook es distinto al de la copia principal. Revisa los hooks que
-dependan de una ruta fija o del nombre de la rama activa.
+`team doctor` muestra los hooks de fusión activos. El coordinador ejecuta
+`pre-merge-commit`, `prepare-commit-msg` y `commit-msg` en ese orden en
+un repositorio temporal que lee los objetos del original. Sus referencias
+son privadas. `git branch --show-current` devuelve la rama destino,
+`HEAD` identifica la base y `MERGE_HEAD` el segundo padre. Los hooks ven
+el árbol probado con `git diff --cached` y los dos últimos reciben el
+mismo archivo de mensaje.
+
+| Variable del hook | Contenido |
+|---|---|
+| `HARNESS_MERGE_BRANCH` | Nombre de la rama destino |
+| `HARNESS_MERGE_BASE` | Commit esperado en la rama destino |
+| `HARNESS_MERGE_HEAD` | Commit del candidato probado |
+| `HARNESS_HOOK_OUTPUT` | Directorio de informes fuera del checkout |
+
+Revisa las reglas que dependan de rutas fijas, otras ramas, remotos o
+configuración local de Git. La copia recrea el contexto de fusión descrito
+arriba. Los hooks ejecutan código local con los permisos del usuario.
 
 Un veto detiene el cierre. Si el hook modifica el árbol, el coordinador
 guarda `indice.patch` y `archivos.patch` en la carpeta `.agent-team/hooks.*`
@@ -142,6 +153,17 @@ también la copia temporal para examinarlos. Revisa los parches antes de
 aplicar cambios en la rama de trabajo. Si decides cambiar la implementación,
 pide una nueva revisión. Si ajustas el hook y el código aprobado sigue
 intacto, repite la integración para volver a probarlo con la misma reserva.
+
+`team inventory` y `team cleanup --dry-run` muestran las copias de hooks,
+su tamaño, antigüedad, candidato y motivo. Una copia pendiente bloquea
+otro intento con el mismo árbol y la misma base antes de repetir las pruebas.
+Tras revisar y respaldar los archivos, puedes reconocer la copia creando
+el directorio `revisado` junto a `checkout` con la orden indicada en el
+aviso. Esto conserva los archivos. No hay borrado automático por antigüedad.
+Las carpetas antiguas sin registro aparecen con los datos disponibles.
+Antes de crear una copia se comprueba el espacio libre mínimo más una
+estimación del tamaño de los archivos del árbol. Los informes generados
+pueden requerir espacio adicional.
 
 Si la base avanza durante las pruebas, el coordinador deshace el cierre
 que preparó en la copia cuando puede identificarlo y sigue intacto.
@@ -152,6 +174,9 @@ inspecciona `git status`, `git diff` y `git log` en la copia conservada.
 Si el aviso identifica una colisión de rutas, revisa y respalda el archivo
 local antes de apartarlo. Vuelve a integrar para probar el conjunto otra vez
 con las mismas reservas.
+Un archivo puede sustituir a una carpeta y viceversa si todo el contenido
+desplazado está limpio, versionado y previsto para eliminación. El equipo
+comprueba las rutas otra vez bajo bloqueo, incluidos los archivos ignorados.
 
 La revisión queda vinculada a la versión completa de `requirements.md`,
 incluida la aprobación humana. Si los requisitos cambian, guarda la nueva
@@ -365,10 +390,13 @@ Las líneas `PASS`, los casos `PASSED` de pytest y los recuentos
 de cero fallos pueden aparecer al final del resumen como contexto.
 El filtro reconoce también `0 tests failed` de CTest. Estos resultados
 positivos por sí solos tampoco justifican gastar otra ronda.
-Cuando hay un fallo, su firma incluye hasta 16 líneas de comparación
-`Expected:` y `Received:`, con un máximo de 200 caracteres por línea.
-La firma se calcula en local y siguen vigentes los límites de rondas
-y presupuesto.
+Antes de recortar el resumen, el coordinador calcula una firma local del
+registro depurado. Asocia las comparaciones `Expected:` y `Received:` y
+las líneas de diferencias de Jest a la prueba fallida. Ordena los grupos
+y conserva los duplicados. Un cambio de orden entre pruebas no abre
+otra ronda. Si el registro alcanza el límite, una comparación está
+incompleta o un grupo supera 262 144 caracteres, solicita revisión.
+Se mantienen los límites de rondas y presupuesto.
 
 | Opción en `init.config.sh` | Efecto |
 |---|---|

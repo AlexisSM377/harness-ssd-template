@@ -224,6 +224,46 @@ E12*)
   counts "$rounds" 0
   [ "$(awk '{n+=$6} END{print n}' "$ledger")" -eq "$((rounds * 50))" ] || fail 'reserva adicional'
   [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] || fail 'entrega indebida' ;;
+E17-file|E17-dir)
+  if [ "$1" = E17-dir ]; then
+    echo original >modulo
+    echo a-carpeta >"$FAKE/plan/a-implementer"
+  else
+    mkdir modulo
+    echo original >modulo/index.js
+    echo a-archivo >"$FAKE/plan/a-implementer"
+  fi
+  budget 100
+  team start a claude && team review a codex || fail preparación
+  base="$(git rev-parse HEAD)"
+  blocked_path() {
+    if team integrate a --strict; then fail 'desplazó datos locales'; fi
+    assert_contains "$OUTPUT_FILE" 'colisión'
+    [ "$(git rev-parse HEAD)" = "$base" ] && [ ! -s .agent-team/history.tsv ] || fail 'cambió la base'
+    counts 2 0
+  }
+  if [ "$1" = E17-file ]; then
+    echo local >modulo/notas
+    blocked_path
+    echo /modulo/notas >>.git/info/exclude
+    blocked_path
+    grep -qx local modulo/notas || fail 'se perdió el archivo ignorado'
+    mv modulo/notas respaldo
+    echo cambio >>modulo/index.js
+    blocked_path
+    grep -qx cambio modulo/index.js || fail 'se perdió la edición'
+    git restore modulo/index.js
+  else
+    mv modulo respaldo
+    ln -s "$FAKE" modulo
+    blocked_path
+    [ -L modulo ] && [ ! -e "$FAKE/index.js" ] || fail 'siguió el enlace'
+    rm modulo
+    cp respaldo modulo
+  fi
+  team integrate a --strict || fail 'conversión limpia bloqueada'
+  if [ "$1" = E17-file ]; then grep -qx nuevo modulo; else grep -qx nuevo modulo/index.js; fi
+  [ -e respaldo ] && [ "$(wc -l <"$ledger")" -eq 2 ] && [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] || fail 'entrega incorrecta' ;;
 E15*|E16*)
   export PRINCIPAL="$PWD" MOMENTO="$1"
   cat >"$FAKE/stage" <<'SH'
@@ -242,7 +282,7 @@ CONFIG
   reviewed="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
   case "$1" in
     E16|E16-stop) bash "$FAKE/stage" ;;
-    E16-veto|E16-msg|E16-prepare|E16-format|E16-add|E16-bookkeeping)
+    E16-veto|E16-msg|E16-prepare|E16-format|E16-add|E16-bookkeeping|E16-branch|E16-head|E16-retained)
       mkdir "$FAKE/hooks"
       for hook in pre-merge-commit prepare-commit-msg commit-msg; do
         cat >"$FAKE/hooks/$hook" <<'SH'
@@ -256,6 +296,10 @@ fi
 [ "$PWD" != "$PRINCIPAL" ] && test -f src-a.txt || exit 2
 git diff --cached --name-only >"$FAKE/vistos"
 grep -qx src-a.txt "$FAKE/vistos" || exit 2
+test "$(git branch --show-current)" = "$HARNESS_MERGE_BRANCH"
+test "$(git rev-parse HEAD)" = "$HARNESS_MERGE_BASE"
+test "$(git rev-parse MERGE_HEAD)" = "$HARNESS_MERGE_HEAD"
+test "$(git rev-parse 'MERGE_HEAD^{tree}')" = "$(git write-tree)"
 git write-tree >>"$FAKE/arbol-hooks"
 echo "${0##*/}" >>"$FAKE/orden"
 case "${0##*/}" in
@@ -265,11 +309,15 @@ esac
 if [ ! -e "$FAKE/admitido" ]; then
   case "$MOMENTO:${0##*/}" in
     E16-veto:pre-merge-commit|E16-prepare:prepare-commit-msg|E16-msg:commit-msg) exit 1 ;;
+    E16-branch:commit-msg) if [ "$(git branch --show-current)" = main ]; then touch "$FAKE/veto"; exit 1; fi ;;
+    E16-head:commit-msg) if git rev-parse --verify MERGE_HEAD >/dev/null; then touch "$FAKE/veto"; exit 1; fi ;;
+    E16-retained:pre-merge-commit) echo propio >reporte-hook.txt ;;
     E16-format:pre-merge-commit|E16-add:pre-merge-commit)
       echo formato >>src-a.txt
       if [ "$MOMENTO" = E16-add ]; then git add src-a.txt; fi ;;
   esac
 fi
+if [ "$MOMENTO" = E16-retained ]; then echo informe >"$HARNESS_HOOK_OUTPUT/resultado"; fi
 SH
         chmod +x "$FAKE/hooks/$hook"
       done
@@ -314,6 +362,22 @@ SH
         E16-veto) expected=pre-merge-commit ;;
         E16-prepare) expected=prepare-commit-msg ;;
         E16-msg) expected=commit-msg ;;
+        E16-branch|E16-head) expected=commit-msg; [ -e "$FAKE/veto" ] || fail 'se omitió la política de fusión' ;;
+        E16-retained)
+          expected=pre-merge-commit
+          retained=(.agent-team/hooks.*/checkout)
+          [ "${#retained[@]}" = 1 ] && grep -qx propio "${retained[0]}/reporte-hook.txt" || fail 'copia perdida'
+          team doctor || true
+          assert_contains "$OUTPUT_FILE" 'MERGE_HEAD'
+          team cleanup --dry-run || fail inventario
+          assert_contains "$OUTPUT_FILE" "${retained[0]}"
+          assert_contains "$OUTPUT_FILE" 'archivos nuevos'
+          assert_contains "$OUTPUT_FILE" 'pre-merge-commit'
+          if team integrate a --strict; then fail 'reintentó con una copia sin revisar'; fi
+          retained=(.agent-team/hooks.*/checkout)
+          [ "${#retained[@]}" = 1 ] && grep -qx propio "${retained[0]}/reporte-hook.txt" || fail 'se duplicó la copia'
+          counts 2 0
+          mkdir "${retained[0]}/../revisado" ;;
         E16-format|E16-add)
           expected=pre-merge-commit
           patch=archivos
@@ -333,6 +397,10 @@ SH
   fi
   touch "$FAKE/admitido"
   team "${retry[@]}" || fail 'no se pudo repetir el cierre'
+  if [ "$1" = E16-retained ]; then
+    grep -qx propio "${retained[0]}/reporte-hook.txt" && grep -qx informe .agent-team/hooks.*/informes/resultado ||
+      fail 'faltan los archivos conservados'
+  fi
   if [ -d "$FAKE/hooks" ]; then
     [ "$(wc -l <"$FAKE/arboles")" -eq 2 ] || fail 'no repitió las pruebas tras resolver el hook'
     [ "$(cat "$FAKE/orden")" = "$(printf '%s\n' pre-merge-commit prepare-commit-msg commit-msg)" ] &&
@@ -443,6 +511,15 @@ case "$CAUSE_MODE" in
   E10-valid) printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-stages) sleep 1.6; printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
+  E10-order-same)
+    order='A B'
+    if [ -e "$FAKE/primero" ]; then order='B A'; fi
+    touch "$FAKE/primero"
+    for test in $order; do
+      printf 'FAIL tests/%s.test.js > total\nExpected: 42\nReceived: wrong-%s\n' "$test" "$test"
+    done ;;
+  E10-long) printf 'FAIL demo.test.js\nExpected: 42\nReceived: %0220d-%s\n' 1 "$(cat "$FAKE/case")" ;;
+  E10-diff) printf 'FAIL demo.test.js\n- Expected\n+ Received\n-   "amount": 42\n+   "amount": %s\n' "$(cat "$FAKE/case")" ;;
   E10-jest*) echo 'FAIL demo.test.js > comprobación'; echo 'Expected: 42'; echo "Received: $(cat "$FAKE/case")"
     awk 'BEGIN {for(i=0;i<20;i++) print "contexto",i}' ;;
   E10-ctest) echo '100% tests passed, 0 tests failed out of 12' ;;
@@ -514,7 +591,14 @@ CONFIG
       counts 2 0
       break
     fi
-    case "$1" in E10-cause*) cause="AssertionError: $name" ;; E10-jest*) cause="Received: $name" ;; *) cause="FAIL assertion-$name" ;; esac
+    case "$1" in
+      E10-cause*) cause="AssertionError: $name" ;;
+      E10-jest*) cause="Received: $name" ;;
+      E10-order-same) cause="Received: wrong-A" ;;
+      E10-long) cause="Received: 000"; assert_contains "$out" "-$name" ;;
+      E10-diff) cause="amount" ;;
+      *) cause="FAIL assertion-$name" ;;
+    esac
     assert_contains "$log" "$cause"
     assert_contains "$out" "$cause"
     if [ "$(wc -l <"$ledger")" -eq 4 ]; then
@@ -525,7 +609,15 @@ CONFIG
       [ "$rc" = 3 ] || fail 'faltó una corrección'
     fi
   done
-  case "$1" in E10|E10-cause|E10-jest) counts 5 2 ;; *-same) counts 4 1 ;; esac
+  case "$1" in E10|E10-cause|E10-jest|E10-long|E10-diff) counts 5 2 ;; *-same) counts 4 1 ;; esac
+  if [ "$1" = E10-long ] || [ "$1" = E10-diff ]; then
+    team review a codex || fail 'tercera revisión'
+    rc=0
+    team integrate a --strict || rc=$?
+    [ "$rc" = 1 ] || fail 'se repitió la corrección de beta'
+    assert_contains "$OUTPUT_FILE" 'falla igual'
+    counts 6 2
+  fi
   sleep 1
   [ ! -e "$FAKE/late" ] || fail 'escritura tardía' ;;
 E8-race)

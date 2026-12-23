@@ -268,14 +268,19 @@ def interrupted(signum, frame):
 
 
 def spawn(args, **options):
-    if os.environ.get('HARNESS_SUPERVISED') != '1':
+    supervised = os.environ.get('HARNESS_SUPERVISED') == '1' and 'HARNESS_FAILURE_FD' in os.environ
+    if not supervised:
         options['start_new_session'] = True
+    elif os.getsid(0) != os.getpid():
+        raise ValueError('la sesión del lector no es privada')
     elif sys.version_info >= (3, 11):
         options['process_group'] = 0
     else:
         # El lector es monohilo. Python anterior a 3.11 no tiene process_group.
         options['preexec_fn'] = os.setpgrp
-    return subprocess.Popen(args, stdin=subprocess.DEVNULL, **options)
+    child = subprocess.Popen(args, stdin=subprocess.DEVNULL, **options)
+    child.stage_session = os.getpid() if supervised else child.pid
+    return child
 
 
 def leader_running(child):
@@ -291,7 +296,7 @@ def leader_running(child):
 def retire(child, *, completed=False):
     if child.returncode is not None:
         return
-    from supervisor import group_state, stop_group
+    from supervisor import group_state, retire_stages, stop_group
     previous = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPTIONS)
     try:
         if child.pid == os.getpgrp():
@@ -300,6 +305,9 @@ def retire(child, *, completed=False):
         # normalmente basta comprobar si quedaron procesos en la sesión.
         if not completed or group_state(child.pid)[0]:
             stop_group(child.pid, grace=0.1 if completed else 0)
+        # Las etapas son secuenciales. El único proceso que puede quedar
+        # vivo en la sesión privada entre ellas es el propio lector.
+        retire_stages(child.stage_session)
         child.wait()
     except CLEANUP_ERRORS as exc:
         print('Aviso: no se pudo confirmar la retirada de la etapa:', exc, file=sys.stderr, flush=True)

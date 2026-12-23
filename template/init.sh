@@ -257,7 +257,15 @@ run_step_now() { # paso comando
   fi
   record_worker_log "$log"
   if [ "$status" -ne 0 ]; then
-    local summary errors heading
+    local summary errors heading signature
+    # Comparar antes de recortar las líneas para la terminal. No reutilizar
+    # fragmentos de un registro que pudo perder el principio.
+    if [ "${HARNESS_COMPARE_FAILURES:-0}" = 1 ]; then
+      signature=inconclusa
+      if [ "$(wc -c <"$log")" -lt "$((${LOG_MAX_KIB:-4096} * 1024))" ]; then
+        signature="$(redact <"$log" | failure_signature "$status" - raw)" || signature=inconclusa
+      fi
+    fi
     summary="$(failure_summary "$log" 15 | cut -c1-245 | redact)" || summary=""
     errors="$(sed -n 's/^E//p' <<<"$summary")"
     heading="  $1 falló (exit ${status}, $(wc -l <"$log" | tr -d ' ') líneas)."
@@ -270,6 +278,7 @@ run_step_now() { # paso comando
     echo "  Final de la salida:"
     sed -n 's/^T//p' <<<"$summary"
     echo "  Registro local: ${log}"
+    if [ -n "${signature:-}" ]; then printf '  Firma local %s %s\n' "$1" "$signature"; fi
     step_hint "$1"
     return "$status"
   fi

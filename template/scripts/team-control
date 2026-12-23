@@ -74,19 +74,42 @@ team_lock() {
   trap 'if [ "$(cat "$WORK/coordinator.lock/pid" 2>/dev/null)" = "$$" ]; then rm -f "$WORK/coordinator.lock/pid"; rmdir "$WORK/coordinator.lock"; fi' EXIT
 }
 
-# HEAD sigue en la base mientras el índice y los archivos contienen el
-# árbol probado. Los tres hooks comparten esta copia, incluido el mensaje.
+# Referencias privadas para que un hook pueda consultar la rama real de
+# destino y ambos padres sin apuntar HEAD al índice de la copia principal.
 merge_hooks() (
   local tree="$1" base="$2" dir="$3" hooks="$4" hook rc=0
-  local copy="$dir/checkout" message="$dir/MERGE_MSG"
+  local branch="$5" candidate="$6" objects format identity created reason
+  local copy="$dir/checkout" message="$dir/checkout/.git/MERGE_MSG"
   local -a cmd=(git -C "$copy" -c "core.hooksPath=$hooks")
-  unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
-  git worktree add -q --detach --no-checkout "$copy" "$base" || return 1
-  if ! "${cmd[@]}" read-tree --reset -u "$tree"; then
-    git worktree remove --force "$copy" || echo "Revisa la copia temporal en $copy"
-    return 1
-  fi
+  objects="$(git rev-parse --path-format=absolute --git-path objects)" || return 1
+  format="$(git rev-parse --show-object-format)" || return 1
+  unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+  export HARNESS_MERGE_BRANCH="$branch" HARNESS_MERGE_BASE="$base" HARNESS_MERGE_HEAD="$candidate"
+  export HARNESS_HOOK_OUTPUT="$dir/informes"
+  created="$(date +%s)" || return 1
+  hook=inicio reason="preparación interrumpida"
+  save_hook_state() {
+    printf '%s\n' "$tree" "$base" "$candidate" "$created" "$hook" "$reason" >"$dir/metadata"
+  }
+  save_hook_state || return 1
+  mkdir "$HARNESS_HOOK_OUTPUT" "$copy" || return 1
+  identity="$(disk_identity "$copy")" || return 1
+  # Compartir solo la lectura de objetos. No duplicar el historial del proyecto.
+  git init -q --template= --object-format="$format" -b "$branch" "$copy" &&
+    printf '%s\n' "$objects" >"$copy/.git/objects/info/alternates" &&
+    printf '%s\n' "$base" >"$copy/.git/ORIG_HEAD" &&
+    printf '%s\n' "$candidate" >"$copy/.git/MERGE_HEAD" &&
+    printf 'no-ff' >"$copy/.git/MERGE_MODE" &&
+    cp "$dir/MERGE_MSG" "$message" &&
+    "${cmd[@]}" update-ref HEAD "$base" &&
+    "${cmd[@]}" read-tree --reset -u "$tree" || return 1
   for hook in pre-merge-commit prepare-commit-msg commit-msg; do
+    reason="ejecución interrumpida"
+    save_hook_state || return 1
+    [ "$("${cmd[@]}" symbolic-ref HEAD)" = "refs/heads/$branch" ] &&
+      [ "$("${cmd[@]}" rev-parse HEAD)" = "$base" ] &&
+      [ "$("${cmd[@]}" rev-parse MERGE_HEAD)" = "$candidate" ] ||
+      { echo "No se pudo verificar el contexto de fusión en $copy"; return 1; }
     case "$hook" in
       pre-merge-commit) set -- ;;
       prepare-commit-msg) set -- -- "$message" merge ;;
@@ -96,7 +119,7 @@ merge_hooks() (
     if [ "$rc" != 0 ]; then echo "El hook $hook rechazó la entrega"; fi
     # Un veto también puede dejar ediciones. Distinguir una modificación
     # preparada de otra posterior, aunque ambas se compensen.
-    "${cmd[@]}" ls-files --others --exclude-standard -z >"$dir/nuevos" || return 1
+    "${cmd[@]}" ls-files --others -z >"$dir/nuevos" || return 1
     if [ "$("${cmd[@]}" rev-parse HEAD)" != "$base" ] ||
        [ "$("${cmd[@]}" write-tree)" != "$tree" ] ||
        ! "${cmd[@]}" diff --quiet -- ||
@@ -104,7 +127,10 @@ merge_hooks() (
       "${cmd[@]}" diff --no-ext-diff --no-textconv --binary --cached "$tree" -- >"$dir/indice.patch" || return 1
       "${cmd[@]}" diff --no-ext-diff --no-textconv --binary -- >"$dir/archivos.patch" || return 1
       echo "$hook cambió el candidato. Revisa los parches en $dir y vuelve a probar antes de integrar."
+      reason="parches para revisión"
       if [ -s "$dir/nuevos" ] || [ "$("${cmd[@]}" rev-parse HEAD)" != "$base" ]; then
+        reason="archivos nuevos o cambio de HEAD"
+        save_hook_state || return 1
         echo "Se conserva la copia de hooks en $copy"
         return 1
       fi
@@ -112,19 +138,32 @@ merge_hooks() (
     fi
     [ "$rc" = 0 ] || break
   done
-  # Solo la copia temporal creada aquí. Su índice difiere de HEAD por diseño.
-  git worktree remove --force "$copy" || return 1
+  if [ "$rc" = 0 ]; then cp "$message" "$dir/MERGE_MSG" || return 1; fi
+  [ ! -L "$copy" ] && [ "$(disk_identity "$copy")" = "$identity" ] || return 1
+  # Solo el checkout recién creado y comprobado, nunca las copias retenidas.
+  rm -rf -- "$copy" || return 1
   rm -f "$dir/nuevos"
+  if ! rmdir "$HARNESS_HOOK_OUTPUT" 2>/dev/null; then reason="informes del hook"; fi
+  if [ -d "$HARNESS_HOOK_OUTPUT" ] || [ -f "$dir/indice.patch" ]; then
+    save_hook_state || return 1
+  else
+    rm -f "$dir/metadata"
+  fi
   return "$rc"
 )
 
 prepare_publication() {
-  local dir hooks rc=0
+  local dir hooks estimate rc=0
   hooks="$(git rev-parse --path-format=absolute --git-path hooks)" || return 1
+  if [ -x "$hooks/pre-merge-commit" ] || [ -x "$hooks/prepare-commit-msg" ] || [ -x "$hooks/commit-msg" ]; then
+    hook_inventory "$1" "$2" || return 1
+    estimate="$(git ls-tree -rl "$1" | awk '$2=="blob" {n+=int(($4+4095)/4096)} END {print int(n/256)+1}')" || return 1
+    disk_room "$WORK" "$estimate" || { echo "$DISK_REASON" >&2; return 1; }
+  fi
   dir="$(mktemp -d "$WORK/hooks.XXXXXXXX")" || return 1
   printf '%s\n' "$4" >"$dir/MERGE_MSG" || return 1
-  if [ -x "$hooks/pre-merge-commit" ] || [ -x "$hooks/prepare-commit-msg" ] || [ -x "$hooks/commit-msg" ]; then
-    merge_hooks "$1" "$2" "$dir" "$hooks" >&2 || rc=$?
+  if [ -n "${estimate:-}" ]; then
+    merge_hooks "$1" "$2" "$dir" "$hooks" "$5" "$3" >&2 || rc=$?
   fi
   if [ "$rc" = 0 ]; then
     git commit-tree "$1" -p "$2" -p "$3" -F "$dir/MERGE_MSG" || rc=$?
@@ -142,6 +181,7 @@ publish_tree() { # rama base commit
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess as sp
 import sys
 
@@ -159,25 +199,62 @@ def command(tx, line):
         raise ValueError('Git no confirmó la transacción de ' + branch)
 
 
-def checkout(old, new, env):
-    # read-tree puede reemplazar archivos ignorados. Volver a verificar
-    # las altas desde la raíz Git una vez bloqueados la rama y el índice.
+def check_paths(old, new, env=None):
+    """La vista previa y el cierre bajo bloqueo aplican la misma política."""
     root = Path(git('rev-parse', '--show-toplevel'))
-    added = git('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z', old, new)
-    for name in added.split('\0'):
-        if not name:
-            continue
-        path = root / name
-        for entry in (path, *path.parents):
-            if entry == root:
+    changes = git('diff', '--no-renames', '--diff-filter=AD', '--name-status', '-z', old, new, '--')
+    fields = changes.split('\0')[:-1]
+    paths = {'A': set(), 'D': set()}
+    for status, name in zip(fields[::2], fields[1::2]):
+        paths[status].add(root / name)
+    replaced = {p for old_path in paths['D'] for p in old_path.parents if p in paths['A']}
+
+    def collision(path):
+        raise ValueError(f'se conserva la ruta local {path}. Resuelve la colisión antes de integrar')
+
+    def displaced(entry):
+        mode = entry.lstat().st_mode
+        if stat.S_ISREG(mode) and entry in paths['D']:
+            return
+        if not stat.S_ISDIR(mode):
+            collision(entry)
+        # Incluir ignorados, enlaces y subdirectorios vacíos sin seguimiento.
+        empty = True
+        for child in entry.iterdir():
+            empty = False
+            displaced(child)
+        if empty:
+            collision(entry)
+
+    checked = set()
+    for path in paths['A']:
+        entry = root
+        for component in path.relative_to(root).parts:
+            entry /= component
+            try:
+                mode = entry.lstat().st_mode
+            except FileNotFoundError:
+                if entry in paths['D'] or path in replaced:
+                    collision(entry)
                 break
-            if entry.is_symlink() or (entry.exists() and (entry == path or not entry.is_dir())):
-                raise ValueError(f'Se conserva la ruta local {entry}')
-    git('read-tree', '-m', '-u', old, new, env=env)
+            if stat.S_ISDIR(mode) and entry != path:
+                continue
+            if entry not in checked:
+                displaced(entry)
+                name = str(entry.relative_to(root))
+                for flags in ((), ('--cached',)):
+                    if git('-C', str(root), '--literal-pathspecs', 'diff', '--name-only',
+                           *flags, old, '--', name, env=env):
+                        collision(entry)
+                checked.add(entry)
+            break
 
 
 uncertain = False
 try:
+    if branch == '--check':
+        check_paths(base, result)
+        sys.exit(0)
     index = Path(git('rev-parse', '--git-path', 'index')).absolute()
     lock = index.with_name(index.name + '.lock')
     with sp.Popen(['git', 'update-ref', '--stdin', '-m', 'harness: integra el árbol probado'],
@@ -201,7 +278,8 @@ try:
                 # Un archivo restaurado puede conservar una fecha distinta.
                 # Actualizar solo las estadísticas de nuestra copia del índice.
                 git('update-index', '-q', '--refresh', env=env)
-                checkout(base, result, env)
+                check_paths(base, result, env)
+                git('read-tree', '-m', '-u', base, result, env=env)
                 uncertain = True
                 if git('write-tree', env=env) != git('rev-parse', result + '^{tree}'):
                     raise ValueError('Cambió el árbol de la entrega')

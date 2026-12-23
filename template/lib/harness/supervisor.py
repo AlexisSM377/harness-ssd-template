@@ -124,7 +124,10 @@ def stop_group(pid, grace=0.4):
 
 
 def retire_stages(session):
-    """El líder todavía no se ha recogido. Su SID no puede reutilizarse."""
+    """El líder es el lector activo o un proceso aún sin recoger."""
+    if session <= 1 or (os.getsid(0) == session and os.getpid() != session):
+        raise ValueError('sesión de etapas sin verificar')
+    deadline = time.monotonic() + 5
     while True:
         rows = subprocess.check_output(['/bin/ps', '-ax', '-o', 'pid=', '-o', 'stat='],
                                        timeout=10).splitlines()
@@ -133,7 +136,7 @@ def retire_stages(session):
         active = False
         for row in rows:
             number, state = row.split()
-            if state.startswith(b'Z') or int(number) <= 1:
+            if state.startswith(b'Z') or int(number) <= 1 or int(number) == os.getpid():
                 continue
             pid = int(number)
             try:
@@ -150,6 +153,8 @@ def retire_stages(session):
                     pass
         if not active:
             return
+        if time.monotonic() >= deadline:
+            raise ValueError('quedan auxiliares activos en la sesión de pruebas')
         time.sleep(0.02)
 
 
@@ -198,7 +203,9 @@ def watch(child, monitor, failures, interruption):
     complete = False
     failure = None
     deadline = None
-    stages = False
+    # Cada --adapter posee una sesión privada. También puede recibir
+    # etapas directamente un supervisor de recursos mediante el aviso S.
+    stages = monitor is None
 
     def receive():
         nonlocal failure, deadline, stages
