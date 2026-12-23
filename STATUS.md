@@ -8,6 +8,12 @@
 
 ---
 
+## Auditoría sobre `e0f9d00`
+
+La [revisión 054](plans/054-revision-e0f9d00.md) cubre la configuración
+efectiva de Git, la validación de rutas en `doctor`, el espacio de los
+hooks y las decisiones de reintento con Jest y Rust.
+
 ## Auditoría sobre `666f48e`
 
 La [revisión 053](plans/053-revision-666f48e.md) cubre las reglas booleanas

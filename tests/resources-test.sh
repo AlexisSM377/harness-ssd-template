@@ -30,6 +30,48 @@ if HARNESS_GUARD_HOOK_OUTPUT=1 python3 -I lib/harness/supervisor.py --hook "$WOR
 fi
 grep -Fq 'informes/resultado' "$tmp/exceso"
 mv "$WORK/hooks.anterior/informes/resultado" "$tmp/respaldo"
+# Verificar cada muestra contra du, sin contar sus llamadas de referencia.
+python3 -B - "$tmp" <<'PY'
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, 'lib/harness')
+from supervisor import HookMonitor
+
+root = Path(sys.argv[1]) / 'historial'
+root.mkdir()
+os.environ.update(HARNESS_GUARD_HOOK_OUTPUT='8', HARNESS_GUARD_MIN='0')
+monitor = HookMonitor(root)
+reference = 0
+for n in range(41):
+    if n:
+        path = root / f'hooks.{n}' / 'informes'
+        path.mkdir(parents=True)
+        (path / 'log').write_text('informe')
+        os.link(path / 'log', path / 'segundo')
+        (path / 'externo').symlink_to(root.parent / 'respaldo')
+        reference += int(subprocess.check_output(['du', '-skx', str(path)]).split()[0]) * 1024
+    if n in (0, 1, 10, 40):
+        with patch('subprocess.Popen', side_effect=AssertionError('proceso extra en cada muestra')):
+            monitor.sample()
+            assert sum(size for _, size in monitor.usage()) == reference
+
+monitor.limit = 1
+extra = root / 'hooks.1' / 'informes' / 'nuevo'
+extra.write_bytes(os.urandom(1024 * 1024))
+try:
+    with patch('sys.stderr'), patch('subprocess.Popen', side_effect=AssertionError('du en el desglose')):
+        monitor.sample()
+except ValueError as error:
+    assert 'TEAM_HOOK_OUTPUT_LIMIT_MIB' in str(error)
+else:
+    raise AssertionError('no se detectó el crecimiento entre muestras')
+extra.unlink()
+monitor.sample()
+PY
 for task in activa ajena alterada enlace externa ocupada vencida; do
   id="$(new_inventory "$task")"
   dir="$WORK/runs/$id"

@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from artifacts import inspect_run, owned
+from artifacts import allocated as tree_bytes, identity, inspect_run, owned
 
 MIB = 1024 * 1024
 ADAPTER_EXIT_GRACE = 0.15
@@ -92,33 +93,49 @@ class HookMonitor:
         self.minimum = amount('HARNESS_GUARD_MIN')
         self.limit = amount('HARNESS_GUARD_HOOK_OUTPUT')
 
+    def usage(self):
+        # Medir de nuevo en cada muestra. Un informe anterior puede haber
+        # cambiado o haberse archivado desde la última ejecución.
+        for run in self.work.iterdir():
+            if not run.name.startswith('hooks.'):
+                continue
+            if run.is_symlink() or not run.is_dir():
+                continue
+            run_id = identity(owned(run, True))
+            for name in ('indice.patch', 'archivos.patch'):
+                patch = run / name
+                if os.path.lexists(patch):
+                    yield patch, owned(patch).st_blocks * 512
+            path = run / 'informes'
+            if os.path.lexists(path):
+                folder_id = identity(owned(path, True))
+                # Igual que du -skx por carpeta, incluidos los enlaces físicos
+                # y el redondeo al KiB de cada resultado.
+                size = tree_bytes(path, set(), set())
+                if identity(owned(path, True)) != folder_id:
+                    raise ValueError('cambió el directorio de informes de hooks')
+                yield path, ((size + 1023) // 1024) * 1024
+            if identity(owned(run, True)) != run_id:
+                raise ValueError('cambió el directorio del hook')
+
     def sample(self):
         owned(self.work, True)
         if self.minimum and shutil.disk_usage(self.work).free < self.minimum * MIB:
             raise ValueError('espacio libre por debajo del mínimo para los hooks')
         if not self.limit:
             return
-        total = 0
-        reports = []
-        for run in self.work.glob('hooks.*'):
-            if run.is_symlink() or not run.is_dir():
-                continue
-            for name in ('indice.patch', 'archivos.patch'):
-                patch = run / name
-                if os.path.lexists(patch):
-                    total += owned(patch).st_blocks * 512
-                    reports.append(patch)
-            path = run / 'informes'
-            if not os.path.lexists(path):
-                continue
-            owned(path, True)
-            size = allocated(path)
-            total += size
-            reports.append(path)
+        reports = list(self.usage())
+        total = sum(size for _, size in reports)
         if total >= self.limit * MIB:
-            for path in reports:
-                for item in (path.iterdir() if path.is_dir() else [path]):
-                    print(f'{item}: {allocated(item) // 1024} KiB', file=sys.stderr)
+            for path, size in reports:
+                if path.name != 'informes':
+                    print(f'{path}: {size // 1024} KiB', file=sys.stderr)
+                    continue
+                owned(path, True)
+                for item in path.iterdir():
+                    info = item.lstat()
+                    size = tree_bytes(item, set(), set()) if stat.S_ISDIR(info.st_mode) else info.st_blocks * 512
+                    print(f'{item}: {(size + 1023) // 1024} KiB', file=sys.stderr)
             raise ValueError(f'TEAM_HOOK_OUTPUT_LIMIT_MIB={self.limit}, {total // 1024} KiB acumulados. '
                              'Archiva los informes o los pares de parches fuera de .agent-team antes de reintentar.')
 

@@ -18,6 +18,10 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `e0f9d00`](plans/054-revision-e0f9d00.md) verifica las reglas
+del worktree de destino, reduce el coste de medir los informes y amplía
+las pruebas de diagnóstico de Jest y Rust.
+
 La [revisión de `666f48e`](plans/053-revision-666f48e.md) conserva las
 reglas booleanas de Git, verifica los auxiliares de los hooks, incluye
 los parches en el presupuesto de disco y distingue los mensajes de

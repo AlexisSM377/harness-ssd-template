@@ -105,6 +105,9 @@ hook_inventory() {
     fi
     printf 'hooks %s · %s KiB · %s min · %s · %s · candidato %s · %s · %q\n' \
       "${dir##*/}" "$size" "$age" "$hook" "$state" "$candidate" "$reason" "$path"
+    if [ -d "$dir/checkout" ] && [ ! -L "$dir/checkout" ]; then
+      printf '  Checkout retenido · %s KiB · %q\n' "$(allocated_kib "$dir/checkout")" "$dir/checkout"
+    fi
     if [ "$state" = pendiente ]; then
       printf '  Tras revisar los archivos, reconócelos sin borrarlos con mkdir %q\n' "$dir/revisado"
     fi

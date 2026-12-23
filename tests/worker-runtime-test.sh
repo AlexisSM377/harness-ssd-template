@@ -52,6 +52,29 @@ panic_signature() {
 timeout="$(panic_signature 1 Timeout)"
 [ "$timeout" = "$(panic_signature 2 Timeout)" ]
 [ "$timeout" != "$(panic_signature 1 NotFound)" ]
+panic_lines() {
+  printf 'thread total panicked at src/lib.rs:9:5:\nrequest failed:\n  reason: %s\n  peer: %s\nnote: %s\nstack backtrace:\n  0: error at %s\n' "$1" "$2" "$3" "$3" |
+    failure_signature 19 - raw
+}
+request="$(panic_lines Timeout db 1)"
+[ "$request" = "$(panic_lines Timeout db 2)" ]
+[ "$request" != "$(panic_lines NotFound db 1)" ]
+[ "$request" != "$(panic_lines Timeout api 1)" ]
+if printf 'thread total panicked at src/lib.rs:9:5:\nrequest failed:\nnote: debug\n' | failure_signature 19 - raw >/dev/null; then exit 1; fi
+if printf 'thread total panicked at src/lib.rs:9:5:\nrequest failed:\n  reason: %09000d\n' 1 | failure_signature 19 - raw >/dev/null; then exit 1; fi
+single_value() {
+  printf 'FAIL demo.test.js\n  ● activo\n    expect(received).%s()\n    Received: %s\n' "$1" "$2" |
+    failure_signature 19 - raw
+}
+truthy="$(single_value toBeTruthy 0)"
+[ "$truthy" = "$(single_value toBeTruthy 0)" ]
+[ "$truthy" != "$(single_value toBeTruthy false)" ]
+[ "$truthy" != "$(single_value not.toBeTruthy 0)" ]
+for method in toBeFalsy toBeDefined toBeUndefined toBeNull toBeNaN; do
+  single_value "$method" 1 >/dev/null
+done
+if single_value toEqual 0 >/dev/null; then exit 1; fi
+if single_value toBeTruthy '' >/dev/null; then exit 1; fi
 for broken in 'FAIL demo.js\n  ● Console' 'FAIL demo.js\n  ● Console\n    console.log\n      debug\n  ● total' \
   'thread total panicked at src/lib.rs:9:5:' 'thread total panicked at src/lib.rs:9:5:\nnote: run with RUST_BACKTRACE=1'; do
   if printf '%b\n' "$broken" | failure_signature 19 - raw >/dev/null; then exit 1; fi

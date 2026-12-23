@@ -99,6 +99,7 @@ check_hook_changes() {
   paths="$(git config --local --get-all harness.mergeHookPath && printf .)" || rc=$?
   if [ "$rc" = 0 ]; then
     while IFS= read -r path; do
+      while [[ "$path" = ./* ]]; do path="${path#./}"; done
       case "/$path/" in
         //*|*/../*|*/./*|*/.git/*|*$'\r'*)
           echo 'harness.mergeHookPath requiere una ruta relativa a la raíz Git' >&2
@@ -108,6 +109,7 @@ check_hook_changes() {
     done <<<"${paths%$'\n.'}"
   elif [ "$rc" != 1 ]; then return 1
   fi
+  if [ "$1" = --validate ]; then return 0; fi
   [ "$#" -gt 2 ] || return 0
   changes="$(git -C "$top" --literal-pathspecs diff --no-renames --name-status "$1" "$2" -- "${@:3}")" || return 1
   if [ -n "$changes" ]; then
@@ -127,47 +129,85 @@ merge_config() {
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-def read(scope, pattern):
+
+def read(scope, pattern, cwd=None):
     result = subprocess.run(['git', 'config', *scope, '--null', '--get-regexp', pattern],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                            cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     if result.returncode == 1:
         return []
     if result.returncode or not result.stdout.endswith(b'\0'):
         sys.exit('No se pudo verificar la configuración de los hooks')
     return result.stdout[:-1].split(b'\0')
 
-local = ['--local']
-keys = read(local, r'^harness\.mergeconfigkey$')
-if not keys:
-    sys.exit('No se pudo verificar harness.mergeConfigKey')
-entries = {}
-for declaration in keys:
-    key = declaration.partition(b'\n')[2]
-    if not re.fullmatch(rb'[a-zA-Z][a-zA-Z0-9-]*\.[a-zA-Z][a-zA-Z0-9-]*', key):
-        sys.exit('Clave inválida en harness.mergeConfigKey')
-    section, name = key.split(b'.')
-    if section.lower() in b'core include includeif credential http alias filter remote harness extensions'.split():
-        sys.exit('Usa una clave propia del proyecto en harness.mergeConfigKey')
-    pattern = '^' + re.escape(key.decode('ascii').lower()) + '$'
-    values = read(local, pattern)
-    if not values:
-        sys.exit('Falta la clave local de Git requerida por los hooks: ' + key.decode('ascii'))
-    _, explicit, value = values[0].partition(b'\n')
-    if len(values) != 1 or b'\r' in value or b'\n' in value:
-        sys.exit('Se requiere un valor local único de una línea para ' + key.decode('ascii'))
+
+def scoped(pattern, cwd=None):
+    records = read(['--show-scope'], pattern, cwd)
+    if len(records) % 2:
+        sys.exit('Git no identificó los ámbitos de configuración')
+    return list(zip(records[::2], records[1::2]))
+
+
+def encode(key, scope, records):
+    if not records:
+        return b''
+    _, explicit, value = records[0].partition(b'\n')
+    if len(records) != 1 or b'\r' in value or b'\n' in value:
+        sys.exit(f'Se requiere una sola declaración de {key} en el ámbito {scope}')
+    section, name = key.encode('ascii').split(b'.')
     line = b'\n[' + section + b']\n\t' + name
     if explicit:
         line += b' = "' + value.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
-    entries[pattern] = (values, line + b'\n')
+    return line + b'\n'
+
+
+keys = read(['--local'], r'^harness\.mergeconfigkey$')
+if not keys:
+    sys.exit('No se pudo verificar harness.mergeConfigKey')
+extension = subprocess.run(['git', 'config', '--local', '--bool', '--get', 'extensions.worktreeConfig'],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+if extension.returncode not in (0, 1):
+    sys.exit('No se pudo verificar extensions.worktreeConfig')
+separate = extension.stdout == b'true\n'
+entries = {}
+for declaration in keys:
+    raw = declaration.partition(b'\n')[2]
+    if not re.fullmatch(rb'[a-zA-Z][a-zA-Z0-9-]*\.[a-zA-Z][a-zA-Z0-9-]*', raw):
+        sys.exit('Clave inválida en harness.mergeConfigKey')
+    key = raw.decode('ascii').lower()
+    if key.split('.')[0] in 'core include includeif credential http alias filter remote harness extensions'.split():
+        sys.exit('Usa una clave propia del proyecto en harness.mergeConfigKey')
+    pattern = '^' + re.escape(key) + '$'
+    shared = read(['--local'], pattern)
+    private = read(['--worktree'], pattern) if separate else []
+    effective = scoped(pattern)
+    # Un include condicional o una opción de comando puede alterar la
+    # regla aun cuando los archivos locales parezcan coincidir.
+    for scope, records in ((b'local', shared), (b'worktree', private)):
+        if [value for origin, value in effective if origin == scope] != records:
+            sys.exit(f'Conflicto de {key} en el ámbito {scope.decode()}')
+    if not shared and not private:
+        sys.exit('Falta la clave local de Git requerida por los hooks: ' + key)
+    if not effective or effective[-1][0] not in (b'local', b'worktree'):
+        scope = effective[-1][0].decode() if effective else 'desconocido'
+        sys.exit(f'Conflicto de {key} en el ámbito {scope}')
+    entries[key] = (pattern, effective, encode(key, 'local', shared), encode(key, 'worktree', private))
 
 if sys.argv[1]:
-    with open(sys.argv[1], 'ab') as dest:
-        for _, line in entries.values():
-            dest.write(line)
-    for pattern, (values, _) in entries.items():
-        if read(['--file', sys.argv[1]], pattern) != values:
-            sys.exit('Git interpretó una regla de forma distinta en la copia de hooks')
+    config = Path(sys.argv[1]).absolute()
+    with config.open('ab') as dest:
+        if separate:
+            dest.write(b'\n[extensions]\n\tworktreeConfig = true\n')
+        for _, _, shared_line, _ in entries.values():
+            dest.write(shared_line)
+    if separate:
+        with config.with_name('config.worktree').open('xb') as dest:
+            for _, _, _, private_line in entries.values():
+                dest.write(private_line)
+    for key, (pattern, expected, _, _) in entries.items():
+        if scoped(pattern, config.parent.parent) != expected:
+            sys.exit(f'Git interpretó {key} de forma distinta en la copia de hooks (ámbitos local/worktree)')
 PY
 }
 
@@ -176,10 +216,11 @@ PY
 run_merge_hook() (
   local config="$copy/.git/config" tmp
   umask 077
-  [ -f "$config" ] && [ ! -L "$config" ] || return 1
+  [ -f "$config" ] && [ ! -L "$config" ] &&
+    [ ! -e "$config.worktree" ] && [ ! -L "$config.worktree" ] || return 1
   tmp="$(mktemp "$dir/.config.XXXXXXXX")" || return 1
   cp "$config" "$tmp" || return 1
-  trap 'mv -f "$tmp" "$config" || exit 1' EXIT
+  trap 'mv -f "$tmp" "$config" && rm -f -- "$config.worktree" || exit 1' EXIT
   merge_config "$config" &&
     python3 -I "$ROOT/lib/harness/supervisor.py" --hook "$WORK" "$@"
 )
@@ -310,7 +351,10 @@ prepare_publication() {
   if [ -x "$hooks/pre-merge-commit" ] || [ -x "$hooks/prepare-commit-msg" ] || [ -x "$hooks/commit-msg" ]; then
     hook_inventory "$1" "$2" recheck || return 1
     estimate="$(git ls-tree -rl "$1" | awk '$2=="blob" {n+=int(($4+4095)/4096)} END {print int(n/256)+1}')" || return 1
-    disk_room "$WORK" "$estimate" || { echo "$DISK_REASON" >&2; return 1; }
+    disk_room "$WORK" "$estimate" || {
+      echo "$DISK_REASON. La nueva copia de hooks requiere unos $estimate MiB. Revisa las copias retenidas con team inventory." >&2
+      return 1
+    }
   fi
   dir="$(mktemp -d "$WORK/hooks.XXXXXXXX")" || return 1
   printf '%s\n' "$4" >"$dir/MERGE_MSG" || return 1

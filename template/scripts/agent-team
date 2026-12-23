@@ -2074,6 +2074,7 @@ cmd_doctor() {
   if git rev-parse -q --verify HEAD >/dev/null 2>&1; then say "OK repositorio git con commits"; else
     say "FALTA un repositorio git con al menos un commit: cada agente trabaja en una copia sacada de él"; ok=1; fi
   if hooks="$(git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)"; then
+    check_hook_changes --validate || ok=1
     (merge_config) || ok=1
     for hook in pre-merge-commit prepare-commit-msg commit-msg; do
       if [ -x "$hooks/$hook" ]; then

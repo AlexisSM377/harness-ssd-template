@@ -94,17 +94,25 @@ failure_signature() (
   awk -v code="$1" -v mode="${3:-summary}" "$(failure_filter)"'
     function flush_group() {
       if (group != "") {
-        if (expected!=received || pending || panic || (diff && !changes) ||
+        if ((unary ? (!received || expected) : expected!=received) ||
+            pending || panic || needs_detail || (diff && !changes) ||
             (titled && !cause) || (rust_pair && !(left && right))) incomplete=1
         print step, group
         diagnostic=1
       }
       group=header=""; expected=received=block=continuation=pending=diff=changes=0
       titled=cause=rust=rust_pair=left=right=panic=0
+      unary=panic_body=needs_detail=trace=panic_lines=panic_size=0
     }
     function append_line(s) {
       if (length(group)+length(s)>262144) {incomplete=1; return}
       group=group length(s) ":" s
+    }
+    function panic_line(s) {
+      panic=0; panic_body=1
+      if (++panic_lines>32 || (panic_size+=length(s))>8192) {incomplete=1; return}
+      needs_detail=(s ~ /:$/)
+      append_line(s)
     }
     BEGIN {print "exit",code; detail=(mode=="raw")}
     { $0=plain($0); sub(/\r$/, "") }
@@ -159,6 +167,27 @@ failure_signature() (
         flush_group()
         suite=""
       }
+      # Un matcher sin argumentos puede omitir Expected, pero sigue
+      # necesitando un valor recibido y una prueba identificable.
+      if (/^expect\(received\)([.](resolves|rejects))?([.]not)?[.](toBeTruthy|toBeFalsy|toBeDefined|toBeUndefined|toBeNull|toBeNaN)\(\)[[:space:]]*$/) {
+        if (suite=="" || group=="" || unary || block) incomplete=1
+        unary=1
+        append_line($0)
+        next
+      }
+      if (rust && /^(note:|stack backtrace:)/) {
+        if (panic || needs_detail) incomplete=1
+        trace=1; panic_body=0
+        next
+      }
+      if (trace && (indented || /^[0-9]+:/) && !/^(thread .* panicked at|FAIL )/) next
+      trace=0
+      if (panic_body && (indented || /^(reason|cause):/) &&
+          !/^(thread .* panicked at|test result:|failures:|ELIFECYCLE|FAIL |PASS )/) {
+        panic_line($0)
+        next
+      }
+      panic_body=0
       if (/^(left|right):/) {
         if (!rust || !/:[[:space:]]*[^[:space:]]/) incomplete=1
         rust_pair=1
@@ -180,8 +209,7 @@ failure_signature() (
       if (panic) {
         if (/^(note:|stack backtrace:|thread .* panicked at|test result:|failures:|ELIFECYCLE|FAIL )/ ||
             /^called .* on .* value:[[:space:]]*$/) incomplete=1
-        panic=0
-        append_line($0)
+        panic_line($0)
         next
       }
       # Conservar la multiplicidad sin reclasificar avisos idénticos.

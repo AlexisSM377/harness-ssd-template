@@ -256,7 +256,31 @@ E18-*)
   case "$mode" in
     E18-change|E18-helper|E18-outside)
       git config core.hooksPath .githooks
-      if [ "$mode" = E18-outside ]; then git config --local --add harness.mergeHookPath "$policy"; fi ;;
+      if [ "$mode" = E18-outside ]; then
+        git config --local --add harness.mergeHookPath "./$policy"
+        team doctor || fail 'doctor rechazó el prefijo ./'
+        git config --local harness.mergeHookPath ./../externa
+        if team doctor; then fail 'doctor aceptó una ruta externa'; fi
+        assert_contains "$OUTPUT_FILE" 'harness.mergeHookPath'
+        git config --local harness.mergeHookPath "./$policy"
+      fi ;;
+    E18-worktree)
+      git config extensions.worktreeConfig true
+      git config --local --add harness.mergeConfigKey proyecto.exigir
+      git config --local proyecto.exigir false
+      git config --worktree proyecto.exigir true
+      cat >"$FAKE/hooks/commit-msg" <<'SH'
+#!/bin/sh
+[ -n "$HARNESS_MERGE_BASE" ] || exit 0
+set -eu
+git diff --cached --name-only | grep -x src-a.txt >/dev/null
+shared=$(git config --local --bool --get proyecto.exigir)
+private=$(git config --worktree --bool --get proyecto.exigir)
+effective=$(git config --bool --get proyecto.exigir)
+echo "$shared $private $effective" >>"$FAKE/valores"
+[ "$effective" = false ]
+SH
+      chmod +x "$FAKE/hooks/commit-msg" ;;
     E18-bool)
       git config --local --add harness.mergeConfigKey proyecto.exigir
       printf '\n[proyecto]\n    exigir\n' >>.git/config
@@ -319,6 +343,10 @@ SH
   }
   veto
   case "$mode" in
+    E18-worktree)
+      grep -qx 'false true true' "$FAKE/valores" || fail 'el hook perdió la regla del worktree'
+      git config --local proyecto.exigir true
+      git config --worktree proyecto.exigir false ;;
     E18-bool)
       grep -qx true "$FAKE/valores" || fail 'se perdió el booleano implícito'
       git config --local proyecto.exigir true
@@ -381,7 +409,9 @@ SH
   team "${retry[@]}" || fail 'no se pudo reintentar'
   [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] && [ "$(wc -l <"$ledger")" -eq 2 ] &&
     [ -f src-a.txt ] && git diff --quiet HEAD || fail 'entrega incorrecta'
-  if [ "$mode" = E18-bool ]; then
+  if [ "$mode" = E18-worktree ]; then
+    grep -qx 'true false false' "$FAKE/valores" || fail 'no respetó la configuración inversa'
+  elif [ "$mode" = E18-bool ]; then
     [ "$(tail -1 "$FAKE/valores")" = false ] || fail 'cadena vacía convertida a verdadera'
   elif [ "$mode" = E18-helper ] || [ "$mode" = E18-outside ]; then
     [ -e "$FAKE/probado" ] && [ -e "$FAKE/ejecutado" ] || fail 'faltó probar la política revisada'
@@ -539,6 +569,7 @@ SH
           assert_contains "$OUTPUT_FILE" 'MERGE_HEAD'
           team cleanup --dry-run || fail inventario
           assert_contains "$OUTPUT_FILE" "${retained[0]}"
+          assert_contains "$OUTPUT_FILE" 'Checkout retenido'
           assert_contains "$OUTPUT_FILE" 'archivos nuevos'
           assert_contains "$OUTPUT_FILE" 'pre-merge-commit'
           if team integrate a --strict; then fail 'reintentó con una copia sin revisar'; fi
@@ -688,6 +719,12 @@ case "$CAUSE_MODE" in
   E10-valid) printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-stages) sleep 1.6; printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
+  E10-truthy-same)
+    printf 'FAIL demo.test.js\n  ● activo\n    expect(received).toBeTruthy()\n    Received: 0\n' ;;
+  E10-multiline)
+    error=Timeout
+    if [ "$(cat "$FAKE/case")" = beta ]; then error=NotFound; fi
+    printf 'thread total panicked at src/lib.rs:9:5:\nrequest failed:\n  reason: %s\nnote: %s\n' "$error" "$$" ;;
   E10-cases*)
     echo 'FAIL tests/demo.test.js'
     if [ ! -e "$FAKE/primero" ]; then printf '  ● Console\n    console.log\n      debug\n'; fi
@@ -791,6 +828,8 @@ CONFIG
     fi
     case "$1" in
       E10-cause*) cause="AssertionError: $name" ;;
+      E10-truthy-same) cause="Received: 0" ;;
+      E10-multiline) cause="reason:" ;;
       E10-jest*) cause="Received: $name" ;;
       E10-cases*) cause="Received: 41" ;;
       E10-unwrap) cause="unwrap()" ;;
@@ -810,8 +849,8 @@ CONFIG
       [ "$rc" = 3 ] || fail 'faltó una corrección'
     fi
   done
-  case "$1" in E10|E10-cause|E10-jest|E10-long|E10-diff|E10-cases|E10-rust|E10-unwrap) counts 5 2 ;; *-same) counts 4 1 ;; esac
-  if [ "$1" = E10-long ] || [ "$1" = E10-diff ] || [ "$1" = E10-unwrap ]; then
+  case "$1" in E10|E10-cause|E10-jest|E10-long|E10-diff|E10-cases|E10-rust|E10-unwrap|E10-multiline) counts 5 2 ;; *-same) counts 4 1 ;; esac
+  if [[ "$1" =~ ^E10-(long|diff|unwrap|multiline)$ ]]; then
     team review a codex || fail 'tercera revisión'
     rc=0
     team integrate a --strict || rc=$?

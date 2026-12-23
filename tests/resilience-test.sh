@@ -118,6 +118,40 @@ source scripts/team-control
   if grep -q privado "$tmp/log"; then fail "se imprimió el valor de la regla"; fi
   git config --replace-all proyecto.texto $'primera\nsegunda'
   if merge_config >"$tmp/log" 2>&1; then fail "se aceptó una regla multilínea"; fi
+  git config proyecto.texto normal
+  git config extensions.worktreeConfig true
+  git config --worktree proyecto.texto privado
+  git config --worktree --add proyecto.texto otro
+  if merge_config >"$tmp/log" 2>&1; then fail "se aceptó una regla ambigua del worktree"; fi
+  grep -q 'proyecto.texto.*worktree' "$tmp/log"
+  if grep -q privado "$tmp/log"; then fail "se imprimió la regla privada"; fi
+  git config --worktree --unset-all proyecto.texto
+  if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=proyecto.texto GIT_CONFIG_VALUE_0=privado merge_config >"$tmp/log" 2>&1; then
+    fail "se aceptó una regla sobrescrita en el comando"
+  fi
+  grep -q 'proyecto.texto.*command' "$tmp/log"
+  if grep -q privado "$tmp/log"; then fail "se imprimió la regla del comando"; fi
+  # El destino también puede ser un worktree enlazado, con su propio
+  # config.worktree y valores booleanos distintos de la copia principal.
+  git -c user.name=test -c user.email=test@example.org commit --allow-empty -qm base
+  git worktree add -q -b destino "$tmp/destino"
+  git init -q "$tmp/aislada"
+  (
+    cd "$tmp/destino"
+    printf '\n[proyecto]\n    exigir = ""\n    vacia\n' >>"$(git rev-parse --git-path config.worktree)"
+    merge_config "$tmp/aislada/.git/config"
+    for key in proyecto.exigir proyecto.vacia; do
+      [ "$(git config --bool --get "$key")" = "$(git -C "$tmp/aislada" config --bool --get "$key")" ]
+    done
+  )
+  [ "$(git -C "$tmp/aislada" config --bool --get proyecto.exigir)" = false ]
+  [ "$(git -C "$tmp/aislada" config --bool --get proyecto.vacia)" = true ]
+  [ "$(git config --bool --get proyecto.exigir)" = true ]
+  for path in /fuera ./../fuera reglas/../../fuera .git/config ./; do
+    git config --local harness.mergeHookPath "$path"
+    if check_hook_changes --validate >"$tmp/log" 2>&1; then fail "se aceptó $path"; fi
+  done
+  git config --local --unset-all harness.mergeHookPath
 
   mkdir -p .githooks/helpers reglas apps/api
   echo politica >.githooks/helpers/check

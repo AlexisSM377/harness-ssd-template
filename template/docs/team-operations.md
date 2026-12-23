@@ -150,7 +150,9 @@ El mensaje final debe contener texto después de ejecutar los hooks.
 
 Si el hook usa reglas fuera de esa carpeta, declara cada archivo o
 directorio versionado que deba revisarse por separado. Las rutas son
-literales y relativas a la raíz Git. El coordinador no puede deducir
+literales y relativas a la raíz Git. Tanto `team doctor` como la integración
+admiten el prefijo `./` y rechazan rutas absolutas o componentes `..`.
+El coordinador no puede deducir
 las dependencias externas de un script arbitrario.
 
 ```bash
@@ -167,7 +169,12 @@ bash scripts/harness team doctor
 ```
 
 Cada clave debe ser una opción del proyecto de la forma `seccion.clave`,
-con una única declaración local de una línea. En la sección `[proyecto]`,
+con una sola declaración de una línea por ámbito. Al activar
+`extensions.worktreeConfig`, el hook recibe por separado las reglas de
+`--local` y `--worktree` del destino. Git comprueba los ámbitos y su orden
+en la copia antes de ejecutar el hook. Si una inclusión local o una opción
+de comando impide reproducir la política, el diagnóstico indica la clave
+y el ámbito sin mostrar el valor. En la sección `[proyecto]`,
 `exigir` y `exigir = true` son verdaderos para Git, mientras que
 `exigir = ""` es falso. La copia conserva esa distinción. Si falta una
 clave o Git interpreta de forma distinta la copia, se bloquea la entrega.
@@ -202,6 +209,10 @@ pueden requerir espacio adicional.
 
 Cada hook puede guardar sus informes en `$HARNESS_HOOK_OUTPUT`. El
 inventario desglosa el espacio por productor, archivo heredado y parche.
+Las copias retenidas figuran aparte dentro del total de cada intento.
+Sus cachés consumen espacio libre aunque estén fuera del presupuesto de
+informes. Cada muestra recorre los informes en el supervisor, sin seguir
+enlaces simbólicos ni contar dos veces un enlace físico en la misma carpeta.
 Al alcanzar el presupuesto acumulado se bloquean nuevos intentos. Archiva
 los informes o los pares de parches con sus metadatos fuera de `.agent-team`
 y vuelve a consultar `team inventory`. Reconocer una copia mantiene sus
@@ -440,8 +451,13 @@ Antes de recortar el resumen, el coordinador calcula una firma local del
 registro depurado. Asocia las comparaciones `Expected:` y `Received:` y
 las líneas de diferencias de Jest al archivo y a cada título `●`.
 Reconoce la sección `● Console` por sus métodos de consola y su sangría.
+Acepta un único `Received:` si la prueba identifica un método sin argumentos
+como `expect(received).toBeTruthy()`. Un valor aislado requiere revisión.
 En Rust incluye los valores `left` y `right` de las aserciones y la causa
 que sigue a la ubicación de un pánico, incluidos los errores de `unwrap()`.
+Lee las continuaciones de la causa y descarta las notas y la traza.
+Si faltan detalles o la causa supera 32 líneas u 8192 caracteres, se
+detiene para revisión.
 Ordena los grupos y conserva los duplicados. Un cambio de orden no abre
 otra ronda. Si el registro alcanza el límite, una comparación está
 incompleta o un grupo supera 262 144 caracteres, solicita revisión.
