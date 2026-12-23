@@ -379,22 +379,26 @@ def vitest_report(args, path, limit):
     return report
 
 
-def mixed(directory, manifest, web_dir, limit):
+def mixed(directory, manifest, web_dir, limit, scope='all'):
     notify_supervisor(b'S', 1)
     cargo = ['cargo', 'test', '--locked', '--manifest-path', manifest,
              '--color', 'never', '--', '--format', 'pretty', '--color', 'never']
     web = ['pnpm', '--dir', web_dir, 'test', '--reporter=junit']
     # Un lanzador que salió con cero también puede dejar hijos activos.
     # La validación y la publicación siguen siendo parte de la prueba.
-    step = 'Cargo'
+    step = 'Selección de pruebas'
     try:
-        cargo_suite = cargo_report(cargo, limit)
-        step = 'Vitest'
-        web_suite = vitest_report(web, Path(directory)/'vitest.xml', limit)
-        step = 'JUnit combinado'
+        require(scope in ('all', 'frontend', 'backend'))
         root = ET.Element('testsuites')
-        ET.SubElement(root, 'testsuites', name='cargo').append(cargo_suite)
-        ET.SubElement(root, 'testsuites', name='vitest').append(web_suite)
+        if scope != 'frontend':
+            step = 'Cargo'
+            ET.SubElement(root, 'testsuites', name='cargo').append(cargo_report(cargo, limit))
+        if scope != 'backend':
+            step = 'Vitest'
+            web_suite = vitest_report(web, Path(directory)/'vitest.xml', limit)
+            ET.SubElement(root, 'testsuites', name='vitest').append(web_suite)
+        if scope == 'all':
+            step = 'JUnit combinado'
         write_junit(root, limit)
     except REPORT_ERRORS:
         discard_report(step, 'Informe inválido, incompleto o sin casos aprobados')
@@ -431,11 +435,12 @@ def merge_junit(paths, limit):
 if __name__ == '__main__':
     try:
         if sys.argv[1] == 'mixed':
-            directory, manifest, web_dir = sys.argv[2:]
+            directory, manifest, web_dir = sys.argv[2:5]
+            scope = sys.argv[5] if len(sys.argv) == 6 else 'all'
             for interruption in INTERRUPTIONS:
                 signal.signal(interruption, interrupted)
             try:
-                mixed(directory, manifest, web_dir, report_limit())
+                mixed(directory, manifest, web_dir, report_limit(), scope)
             finally:
                 # test-cargo-vitest cede su proceso: el temporal lo retira el adaptador.
                 for interruption in INTERRUPTIONS:

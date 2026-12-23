@@ -18,6 +18,12 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+En proyectos con frontend y backend, `bash scripts/harness check --brief`
+puede probar solo la parte modificada. La revisión repite esas pruebas
+de forma independiente. La integración y CI verifican las dos partes.
+Consulta [cómo separar los comandos](template/docs/verification.md#separar-las-pruebas-de-frontend-y-backend)
+y los [casos de prueba](plans/055-pruebas-por-area.md).
+
 La [revisión de `e0f9d00`](plans/054-revision-e0f9d00.md) verifica las reglas
 del worktree de destino, reduce el coste de medir los informes y amplía
 las pruebas de diagnóstico de Jest y Rust.

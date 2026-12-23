@@ -134,11 +134,51 @@ mixed
 [ "$(validate junit)" = 2 ]
 grep -q 'demo::pendiente' report
 rm report web-ran
+CARGO_EXIT=23 bash "$root/scripts/test-cargo-vitest" --frontend api/Cargo.toml web >output
+[ "$(validate junit)" = 1 ] && [ -f web-ran ] || exit 1
+rm report web-ran
+VITEST_EXIT=19 bash "$root/scripts/test-cargo-vitest" --backend api/Cargo.toml web >output
+[ "$(validate junit)" = 1 ] && [ ! -e web-ran ] || exit 1
+rm report
 bash "$root/scripts/test-cargo-vitest" cargo test --locked --manifest-path api/Cargo.toml -- pnpm --dir web test >output
 [ "$(validate junit)" = 2 ]
 rm report web-ran
 if bash "$root/scripts/test-cargo-vitest" cargo test --locked --manifest-path api/Cargo.toml -- pnpm --dir web build 2>/dev/null; then exit 1; fi
 [ ! -e report ]
+(
+  unset CI HARNESS_WORKER HARNESS_TEST_REPORT
+  git init -q proyecto
+  bash "$root/../apply-template.sh" proyecto demo >/dev/null
+  cd proyecto
+  echo '[]' >feature_list.json
+  mkdir api web
+  cp ../rust.log ../web.xml .
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=lite
+TEST_REPORT_FORMAT=junit
+TEST_CMD='bash scripts/test-cargo-vitest api/Cargo.toml web'
+CONFIG
+  git add -A
+  git -c user.name=t -c user.email=t@example.invalid commit -qm base
+  touch web/pagina
+  CARGO_EXIT=23 bash scripts/harness check --brief >../seleccion
+  grep -q 'Pruebas: frontend' ../seleccion
+  grep -q 'Pruebas acreditadas: 1' ../seleccion
+  rm web/pagina web-ran
+  echo "TEST_CMD='bash scripts/test-cargo-vitest cargo test --locked --manifest-path api/Cargo.toml -- pnpm --dir web test'" >>init.config.sh
+  git -c user.name=t -c user.email=t@example.invalid commit -qam largo
+  touch api/codigo
+  VITEST_EXIT=19 bash scripts/harness check --affected --fresh --brief >../seleccion
+  grep -q 'Pruebas: backend' ../seleccion
+  [ ! -e web-ran ]
+  rc=0
+  CARGO_EXIT=23 bash scripts/harness check --brief >../seleccion || rc=$?
+  [ "$rc" = 23 ] && [ ! -e web-ran ] || exit 1
+  bash scripts/harness check --fresh --brief >../seleccion
+  grep -q 'Pruebas acreditadas: 2' ../seleccion
+  [ -e web-ran ]
+  echo 'PASS: Cargo y Vitest independientes al desarrollar y juntos en el cierre'
+)
 CARGO_EXIT=23 reject_mixed
 [ ! -f web-ran ]
 VITEST_EXIT=19 reject_mixed

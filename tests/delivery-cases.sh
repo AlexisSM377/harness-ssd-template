@@ -1,6 +1,32 @@
 #!/usr/bin/env bash
 : "${state:?}" "${ledger:?}"
 case "$1" in
+E19)
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=full
+INSTALL_CMD=true
+BUILD_CMD=true
+LINT_CMD=true
+FORMAT_CMD=true
+TYPECHECK_CMD=true
+AUDIT_CMD=true
+TEST_CMD='echo completa >>"$FAKE/suites"; printf "1..2\nok 1 - web\nok 2 - api\n" >"$HARNESS_TEST_REPORT"'
+FRONTEND_TEST_CMD='echo web >>"$FAKE/suites"; printf "1..1\nok 1 - web\n" >"$HARNESS_TEST_REPORT"'
+BACKEND_TEST_CMD='exit 42'
+CONFIG
+  budget 100
+  echo frontend >"$FAKE/plan/a-implementer"
+  echo frontend >"$FAKE/plan/a-reviewer"
+  team start a claude && team review a codex || fail 'comprobación por área'
+  for role in implementer reviewer; do
+    assert_contains "$FAKE/pruebas-$role" 'Pruebas: frontend'
+    assert_contains "$FAKE/pruebas-$role" 'Resultado parcial'
+  done
+  (unset CI; HARNESS_CHECK_AFFECTED=1 team integrate a --strict) || fail 'integración completa'
+  printf 'web\nweb\ncompleta\n' >"$FAKE/esperado"
+  cmp "$FAKE/esperado" "$FAKE/suites" || fail 'se repitió o se omitió una suite'
+  [ -f web/pagina ] && [ "$(wc -l <"$ledger")" -eq 2 ] || fail 'entrega incorrecta'
+  exit 0 ;;
   *-sub)
     fake_subscriptions
     team quota claude included 15

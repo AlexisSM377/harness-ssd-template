@@ -263,6 +263,9 @@ En secciones separadas del perfil, sin instalar nada:
   `REQUIRED_TOOLS`, `INSTALL_CMD`, `BUILD_CMD`, `TEST_CMD`, `LINT_CMD` y
   `TYPECHECK_CMD` según el gestor de paquetes detectado (`pnpm`, `uv`, etc.) y
   los scripts que **existen** en los manifiestos. No inventes scripts.
+  Si hay frontend y backend con pruebas independientes, propón también
+  sus carpetas, comandos e informes según `docs/verification.md`. Conserva
+  el comando conjunto para la integración y CI.
 
 ### 10. Escribir el perfil y parar
 

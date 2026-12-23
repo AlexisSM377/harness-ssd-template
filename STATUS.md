@@ -8,6 +8,11 @@
 
 ---
 
+## Pruebas de frontend y backend
+
+El [plan 055](plans/055-pruebas-por-area.md) separa las pruebas por área
+durante el desarrollo y la revisión. La entrega y CI conservan la suite completa.
+
 ## Auditoría sobre `e0f9d00`
 
 La [revisión 054](plans/054-revision-e0f9d00.md) cubre la configuración

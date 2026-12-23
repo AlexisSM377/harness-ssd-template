@@ -11,9 +11,59 @@
 |---|---|---|
 | Arranque de sesión | Leader | `./init.sh --harness-only` comprueba el entorno, las specs, la trazabilidad y el conteo de features. |
 | Rojo, verde y refactor | Implementer | Ejecuta los tests del requisito y de los módulos afectados. |
-| Entrega de la feature integrada | Implementer | Ejecuta `bash scripts/harness check --fresh` una vez. En el reporte registra el resultado del build y la suite de esa ejecución. |
-| Revisión | Reviewer | Ejecuta personalmente `bash scripts/harness check --fresh` y registra su propio resultado antes de aprobar. |
+| Entrega para revisión | Implementer | Ejecuta `bash scripts/harness check --fresh --affected --brief` una vez. Anota el build, el área y el resultado. |
+| Revisión | Reviewer | Ejecuta personalmente `bash scripts/harness check --fresh --affected --brief` y registra su propio resultado antes de aprobar. |
+| Integración y CI | Coordinador | Ejecuta la suite completa del árbol combinado sin recibos. Con `team integrate` y `team run` es automático. A mano usa `bash scripts/harness check --fresh`. |
 | Cierre administrativo | Leader | Tras actualizar `feature_list.json` y `STATUS.md`, ejecuta `./init.sh --harness-only`. |
+
+### Separar las pruebas de frontend y backend
+
+Durante el desarrollo usa `bash scripts/harness check --brief`. Si todos los
+cambios pertenecen a una sola parte, se ejecutan sus pruebas. El indicador
+`Resultado parcial` deja visible que la integración sigue pendiente.
+`--fresh --affected` repite esa selección sin recibos, incluso en Full.
+`--fresh` por sí solo fuerza todos los comandos. Los demás controles del
+perfil, como build, lint, tipos y auditoría, se mantienen en los tres casos.
+
+Con [Cargo y Vitest](#cargo-y-vitest-en-un-mismo-proyecto), las dos formas
+literales de `TEST_CMD` de esta guía ya indican las carpetas. Por ejemplo,
+con `api/Cargo.toml web`, un cambio en `web/` ejecuta solo Vitest y uno en
+`api/` solo Cargo. La integración ejecuta ambos y valida el JUnit combinado.
+
+En otros proyectos mantén el `TEST_CMD` completo y añade los comandos que
+ya funcionan por separado. Este ejemplo usa Vitest y pytest con JUnit.
+
+```bash
+# init.config.sh
+FRONTEND_DIRS="apps/web"
+BACKEND_DIRS="services/api"
+FRONTEND_TEST_CMD='pnpm --dir apps/web exec vitest run --reporter=junit --outputFile="$HARNESS_TEST_REPORT"'
+BACKEND_TEST_CMD='python3 -m pytest services/api --junitxml="$HARNESS_TEST_REPORT"'
+FRONTEND_TEST_FORMAT=junit
+BACKEND_TEST_FORMAT=junit
+```
+
+Cada comando debe propagar los fallos y, si se exigen pruebas, acreditar
+casos reales en su propio informe. El formato predeterminado de cada área
+es `TEST_REPORT_FORMAT`. Las carpetas se indican desde la raíz del proyecto,
+separadas por espacios. Por defecto se reconocen `frontend web apps/frontend
+apps/web` y `backend api apps/backend apps/api` cuando hay comandos propios.
+
+El equipo compara con el commit que marcó el inicio del trabajo. Así incluye
+los commits que ya recibió el revisor, cambios locales y archivos nuevos sin
+ignorar. Fuera del equipo se compara con `HEAD`. Para incluir commits de una
+rama local usa `TEST_IMPACT_BASE=main bash scripts/harness check --brief`.
+Los informes de implementación y revisión y la trazabilidad pueden acompañar
+al código sin cambiar la selección.
+
+Se vuelve a la suite completa en CI, al integrar, con cambios mixtos,
+desconocidos o críticos y si falta una base, un cambio de código o el
+comando necesario. Incluye en `CRITICAL_PATHS` los contratos compartidos
+dentro de una sola carpeta, por ejemplo `services/api/contratos/*`.
+El selector usa rutas y no puede deducir dependencias entre servicios.
+Un recibo de un área nunca acredita la suite completa.
+
+### Salida breve y recibos
 
 Para acortar el resultado de una entrega usa `bash scripts/harness check --fresh --brief`.
 El filtro conserva el perfil, los avisos, el recuento de pruebas y el diagnóstico

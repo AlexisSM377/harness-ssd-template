@@ -107,7 +107,21 @@ case "$how" in
   colgado) echo a-medias >"medio-$f.txt"; exit 0 ;;
   atascado) echo "La spec se contradice" >.agent-team/bloqueo.md; exit 0 ;;
 esac
-if [ "$role" = spec_author ]; then
+if [ "$how" = frontend ]; then
+  # La primera variable entregada al panel es la base real del turno.
+  export HARNESS_TEAM_BASE="$(sed -n 's/^HARNESS_TEAM_BASE=//p' "$FAKE/pane/$pane.env")"
+  [ -n "$HARNESS_TEAM_BASE" ] || exit 1
+  grep -Fq 'check --fresh --affected --brief' .agent-team/encargo.md
+  if [ "$role" = implementer ]; then
+    mkdir -p web
+    echo R1 >web/pagina
+    printf '| R1 | web/pagina::R1 | abc123 feat: %s (R1) |\n' "$f" >"specs/$f/traceability.md"
+  fi
+  env -u CI HARNESS_WORKER=1 bash scripts/harness check --fresh --affected --brief >"$FAKE/pruebas-$role"
+  if [ "$role" = implementer ]; then echo listo >"progress/impl_$f.md"
+  else echo 'Veredicto: APROBADO' >"progress/review_$f.md"; fi
+  save "feat: $role (R1)"
+elif [ "$role" = spec_author ]; then
   mkdir -p "specs/$f" && rm -f "medio-$f.txt"
   printf -- '---\nstatus: draft\n---\n- **R1**: WHEN x THE SYSTEM SHALL y\n\n- [ ] Aprobado por humano (fecha: ____-__-__)\n' >"specs/$f/requirements.md"
   printf '| R1 | pendiente | pendiente |\n' >"specs/$f/traceability.md"

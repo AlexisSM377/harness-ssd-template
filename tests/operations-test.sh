@@ -121,6 +121,60 @@ CONFIG
   if grep -q 'Reutilizados' "$tmp/cold" "$tmp/fresh" "$tmp/ci"; then exit 1; fi
   [ "$(wc -l <"$COUNTER")" -eq 6 ]
   echo 'PASS: recibos visibles y cierre fresco'
+
+  # Los comandos por área tienen informes independientes. La prueba completa
+  # sigue siendo obligatoria ante dudas y nunca acepta un recibo parcial.
+  mkdir -p apps/web/src services/api shared
+  touch apps/web/src/previo services/api/previo
+  cat >>init.config.sh <<'CONFIG'
+FRONTEND_DIRS="apps/web"
+BACKEND_DIRS="services/api"
+FRONTEND_TEST_FORMAT=junit
+FRONTEND_TEST_CMD='echo web >>"$COUNTER"; printf "<testsuite><testcase name=\"ok\"/></testsuite>" >"$HARNESS_TEST_REPORT"'
+BACKEND_TEST_CMD='echo api >>"$COUNTER"; printf "1..1\nok 1 - api\n" >"$HARNESS_TEST_REPORT"'
+CRITICAL_PATHS="services/api/auth/*"
+CONFIG
+  git add -A
+  git -c user.name=test -c user.email=test@localhost commit -qm componentes
+  area_check() {
+    local expected="$1"
+    shift
+    : >"$COUNTER"
+    bash scripts/harness check --brief "$@" >"$tmp/area" || { cat "$tmp/area"; exit 1; }
+    [ "$(grep -v '^build$' "$COUNTER")" = "$expected" ] || { cat "$COUNTER" "$tmp/area"; exit 1; }
+    if [ "$expected" = test ]; then
+      if grep -q 'Resultado parcial' "$tmp/area"; then exit 1; fi
+    else
+      grep -q 'Resultado parcial' "$tmp/area"
+      grep -q 'Pruebas acreditadas: 1' "$tmp/area"
+    fi
+  }
+  echo edit >'apps/web/src/con espacios'
+  area_check web
+  bash scripts/harness check --brief >"$tmp/reuso-area"
+  grep -q 'pruebas ejecutadas ahora 0' "$tmp/reuso-area"
+  grep -q 'Resultado parcial' "$tmp/reuso-area"
+  bash init.sh >"$tmp/completa"
+  [ "$(grep -cx test "$COUNTER")" = 1 ] || exit 1
+  area_check test --fresh
+  CI=true area_check test --affected
+  git add apps/web
+  area_check web --affected --fresh
+  echo edit >services/api/previo
+  area_check test --affected --fresh
+  git restore --staged apps/web
+  rm 'apps/web/src/con espacios'
+  area_check api
+  mkdir services/api/auth
+  touch services/api/auth/login
+  area_check test --affected --fresh
+  rm services/api/auth/login
+  touch shared/contrato
+  area_check test --affected --fresh
+  rm shared/contrato
+  git mv services/api/previo apps/web/src/movido
+  area_check test --affected --fresh
+  echo 'PASS: selección por área, CI, cambios mixtos, críticos, compartidos y movimientos'
 )
 
 # Supervisor con un volumen temporal y límites artificiales. No llena el disco.

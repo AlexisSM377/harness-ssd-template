@@ -71,7 +71,7 @@ aquí, no se duplica.
 | `scripts/format` | Da formato al código con el formateador de cada lenguaje: oxfmt (JS/TS y web), ruff, gofmt, rustfmt… (`--check` solo comprueba; `--tools` dice cuáles hay) | Tras crear archivos con Bash y antes de entregar una feature (C10). El hook `.claude/hooks/format` lo aplica solo tras cada Edit o Write |
 | `scripts/stack-check` | Higiene del stack: pnpm en JS/TS, lockfile único, versiones fijadas, imágenes Docker con versión, Tailwind sin escanear `.claude/` | Al añadir dependencias y en cada revisión (C9) |
 | `scripts/agent-team` + `.claude/agent-team.md` | Reparte las features aprobadas entre los agentes instalados (Claude Code, Codex, OpenCode…) con herdr: una copia por feature, implementa uno, revisa otro, integra en local lo que pasa las pruebas. El segundo archivo es el equipo que aprobó el humano | Solo el leader, cuando hay 2 o más features independientes (skill `harness-agent-team`) |
-| `scripts/harness` | Una sola puerta: `status` (features, siguiente, equipo, coste de las skills), `check` (`./init.sh` compacto; `--fresh` sin recibos), `doctor`, `watch`, `team …`, `skills …`, `report` | Para orientarte rápido: `bash scripts/harness`. Antes de entregar: `bash scripts/harness check --fresh` |
+| `scripts/harness` | `status`, `check`, `doctor`, `watch`, `team …`, `skills …`, `report` | Desarrollo y revisión con `bash scripts/harness check --fresh --affected --brief`. Integración completa con `bash scripts/harness check --fresh` |
 | `init.config.sh` | Comandos de build/test/lint específicos de este proyecto | Antes de correr `init.sh` por primera vez |
 | ver `docs/architecture.md` | Dónde vive el código de la aplicación y cómo se organiza | Para implementar |
 
@@ -121,8 +121,9 @@ implementar. Ningún agente se auto-aprueba la spec.
 - **No se implementa sin spec aprobada.** Si la feature está `pending`, primero
   se escribe y aprueba la spec (ver §3).
 - **No declares una tarea `done` sin build verde y tests sin regresión.**
-  El implementer ejecuta `bash scripts/harness check --fresh` al entregar. Se puede añadir `--brief` para resumir la salida. El reviewer lo ejecuta
-  independientemente sobre esa versión y registra su veredicto.
+  El implementer y el reviewer ejecutan por separado `bash scripts/harness check --fresh --affected --brief`
+  y anotan qué área se probó. La integración ejecuta la suite completa
+  sobre el resultado combinado. Para integrar a mano usa `bash scripts/harness check --fresh`.
 - **Documenta lo que haces** en `progress/current.md` mientras trabajas, no al final.
 - **Deja el repositorio limpio** antes de cerrar la sesión (ver §6).
 - **Ninguna skill ni servidor MCP de terceros se instala sin aprobación humana**

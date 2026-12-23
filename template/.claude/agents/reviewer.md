@@ -42,11 +42,12 @@ el R-id correspondiente (ej: describe('R1: ...'))
 
 ### 4. Ejecutar verificación independiente
 ```bash
-bash scripts/harness check --fresh
+bash scripts/harness check --fresh --affected --brief
 ```
-Ejecuta el comando completo sobre la versión entregada y guarda tu propia
-salida. La comprobación de arranque con `--harness-only` cubre únicamente el
-estado del harness. Para aprobar, confirma el resultado del build y la suite.
+Ejecuta el comando sobre la versión entregada. Guarda tu propia salida,
+el resultado del build y el alcance de las pruebas. Si ves una dependencia
+compartida que el selector omitió, ejecuta `bash scripts/harness check --fresh`.
+El coordinador ejecuta la suite completa al integrar.
 
 ### 5. Correr el checklist de CHECKPOINTS
 Marca cada ítem relevante:

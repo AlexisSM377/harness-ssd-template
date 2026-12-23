@@ -1,25 +1,61 @@
 #!/usr/bin/env bash
-# Devuelve solo los archivos de prueba que cubren TODOS los cambios.
-# La salida es una ruta por línea, sin interpretar nunca las rutas como código.
+# Sin argumentos devuelve las pruebas del mapa. --area devuelve una única
+# área cuando cubre TODOS los cambios. Cualquier duda exige la suite completa.
 set -euo pipefail
 map=docs/test-impact.tsv
-[ -f "$map" ] && [ ! -L "$map" ] || exit 1
+area=""
+if [ "${1:-}" = --area ]; then
+  read -r -a frontend <<<"${FRONTEND_DIRS:-frontend web apps/frontend apps/web}"
+  read -r -a backend <<<"${BACKEND_DIRS:-backend api apps/backend apps/api}"
+else
+  [ "$#" = 0 ] && [ -f "$map" ] && [ ! -L "$map" ] || exit 1
+fi
+
+in_dirs() {
+  local dir
+  for dir in "$@"; do
+    dir="${dir#./}"
+    dir="${dir%/}"
+    case "/$dir/" in //*|*/../*|*/./*) exit 1 ;; esac
+    if [[ "$file" = "$dir/"* ]]; then return 0; fi
+  done
+  return 1
+}
+
 base="${TEST_IMPACT_BASE:-HEAD}"
 [[ "$base" != -* ]] || exit 1
-base="$(git merge-base HEAD "$base")" || exit 1
+base="$(git merge-base --all HEAD "$base")" || exit 1
+[[ "$base" != *$'\n'* ]] || exit 1
 changes="$(mktemp "${TMPDIR:-/tmp}/harness-impact.XXXXXX")"
 trap 'rm -f "$changes"' EXIT
-git diff --no-renames --name-only -z "$base" -- >"$changes"
-git ls-files --others --exclude-standard -z >>"$changes"
+prefix="$(git rev-parse --show-prefix)"
+top="$(git rev-parse --show-toplevel)"
+git -C "$top" diff --no-relative --no-renames --name-only -z "$base" -- >"$changes"
+git -C "$top" ls-files --others --exclude-standard -z >>"$changes"
 [ -s "$changes" ] || exit 1
 while IFS= read -r -d '' file; do
+  [[ "$file" = "$prefix"* ]] || exit 1
+  file="${file#"$prefix"}"
   case "$file" in
-    "$map"|init.sh|init.config.sh|scripts/*|.github/*|*.lock|*lock.json|package.json|*/package.json) exit 1 ;;
+    "$map"|init.sh|init.config.sh|scripts/*|.github/*|*.lock|*lock.json|*lock.yaml|package.json|*/package.json|*/Cargo.toml|*/pyproject.toml|*/go.mod|*/go.sum) exit 1 ;;
   esac
   if [ -n "${CRITICAL_PATHS:-}" ]; then
     read -r -a patterns <<<"$CRITICAL_PATHS"
     # shellcheck disable=SC2053 # Comodines configurados por el proyecto.
     for glob in "${patterns[@]}"; do [[ "$file" != $glob ]] || exit 1; done
+  fi
+  if [ "${1:-}" = --area ]; then
+    # La traza y los informes acompañan al código del agente en el mismo commit.
+    case "$file" in progress/current.md|progress/impl_*.md|progress/review_*.md|specs/*/traceability.md) continue ;; esac
+    current=""
+    if in_dirs "${frontend[@]}"; then current=frontend; fi
+    if in_dirs "${backend[@]}"; then
+      [ -z "$current" ] || exit 1
+      current=backend
+    fi
+    [ -n "$current" ] && [ "${area:-$current}" = "$current" ] || exit 1
+    area="$current"
+    continue
   fi
   covered=false
   while IFS=$'\t' read -r pattern test_path extra || [ -n "$pattern" ]; do
@@ -34,3 +70,7 @@ while IFS= read -r -d '' file; do
   done <"$map"
   [ "$covered" = true ] || exit 1
 done <"$changes"
+if [ "${1:-}" = --area ]; then
+  [ -n "$area" ] || exit 1
+  printf '%s\n' "$area"
+fi

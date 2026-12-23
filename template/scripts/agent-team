@@ -459,7 +459,7 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
         relevo|reinicio)
           printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
       esac
-      printf '3. Al terminar: `bash scripts/harness check --fresh --brief` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
+      printf '3. Al terminar: `bash scripts/harness check --fresh --affected --brief` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
       printf '   `progress/impl_%s.md` escrito. Haz commit de todo, también del informe y la\n' "$f"
       printf '   trazabilidad: lo que no esté en un commit no cuenta como terminado.\n\n'
     elif [ "$role" = spec_author ]; then
@@ -477,10 +477,13 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
     else
       printf '2. Revisa `%s` contra `specs/%s/` y `CHECKPOINTS.md`. La implementó otro\n' "$f" "$f"
       printf '   agente (%s). Sus cambios: `git diff %s...HEAD`.\n' "$(sget "$f" impl_agent)" "$base"
-      printf '3. Verifica independientemente con `bash scripts/harness check --fresh --brief`. No cambies código. En la cabecera de `progress/review_%s.md`, antes del análisis y fuera de ejemplos o comentarios, escribe una sola línea\n' "$f"
+      printf '3. Verifica independientemente con `bash scripts/harness check --fresh --affected --brief`. No cambies código. En la cabecera de `progress/review_%s.md`, antes del análisis y fuera de ejemplos o comentarios, escribe una sola línea\n' "$f"
       printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO`, sin más texto en ella (otro valor o dos líneas\n'
       printf '   detienen la entrega), y haz commit solo de ese archivo.\n'
       printf '   En C2, `progress/current.md` lo lleva el leader: N/A.\n\n'
+    fi
+    if [ "$role" != spec_author ]; then
+      printf 'Registra qué pruebas se ejecutaron. Si el resultado es parcial, la suite completa queda para la integración.\n\n'
     fi
     printf '## Reglas\n\n'
     printf -- '- No toques %s:\n  los actualiza el leader al integrar.\n' "$(coordination_list)"
@@ -667,6 +670,7 @@ launch_reserved() {
     python3 -I lib/harness/subscriptions.py guard "$kind" || die "Pausa antes de arrancar $kind. Revisa team quota."
   fi
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
+    --env "HARNESS_TEAM_BASE=$(sget "$f" test_base)" \
     --env "HARNESS_GUARD_MIN=$HARNESS_GUARD_MIN" --env "HARNESS_GUARD_TREE=$HARNESS_GUARD_TREE" \
     --env "HARNESS_GUARD_OUTPUT=$HARNESS_GUARD_OUTPUT" --env "HARNESS_GUARD_LEARN=$HARNESS_GUARD_LEARN" \
     --env "HARNESS_GUARD_CACHES=$HARNESS_GUARD_CACHES" --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_PROFILE=$FEATURE_PROFILE" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" ${clean_env[@]+"${clean_env[@]}"} --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
@@ -1307,6 +1311,11 @@ cmd_start() {
     git -C "$path" add -- feature_list.json
     commit_bookkeeping "$path" "chore(equipo): empieza $f"
   fi
+  # El cambio administrativo a in_progress es anterior al trabajo del agente.
+  # Conservar ese punto para que la revisión incluya también los commits ya hechos.
+  if [ -z "$(sget "$f" test_base)" ]; then
+    sset "$f" test_base "$(git -C "$path" rev-parse --verify HEAD)"
+  fi
   launch "$f" implementer "${kind:-$(pick_agent)}" nueva "" "" "$kind"
 }
 
@@ -1736,7 +1745,7 @@ cmd_integrate() {
   local limit
   limit="$(config_value LOG_MAX_KIB)"
   guard_policy || die "revisa los límites de disco"
-  (cd "$path" && HARNESS_RUN_DIR="$output" HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_COMPARE_FAILURES=1 HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" guard_command bash init.sh) </dev/null 2>&1 |
+  (cd "$path" && HARNESS_RUN_DIR="$output" HARNESS_WORKER="$(sget "$f" slot)" HARNESS_OUTPUT_MANIFEST="$WORK/outputs-$f" HARNESS_CHECK_AFFECTED=0 HARNESS_COMPARE_FAILURES=1 HARNESS_COMPACT=1 HARNESS_FRESH=1 HARNESS_PROFILE="$profile" guard_command bash init.sh) </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/init.log" || code=$?
   record_output "$f" .agent-team/init.log
   metric "$f" integrate "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/init.log")"

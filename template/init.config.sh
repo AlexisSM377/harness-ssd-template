@@ -70,6 +70,15 @@ BUILD_CMD=""
 # (predeterminado), jest, junit, trx o go-json. Ejemplos en docs/verification.md.
 # TEST_REPORT_FORMAT="tap"
 TEST_CMD=""
+# Solo para desarrollo y revisión. TEST_CMD sigue siendo la suite completa.
+# Indica los directorios relativos al proyecto y los comandos independientes.
+# FRONTEND_DIRS="frontend web apps/frontend apps/web"
+# BACKEND_DIRS="backend api apps/backend apps/api"
+# FRONTEND_TEST_CMD='bash scripts/test-web'
+# BACKEND_TEST_CMD='bash scripts/test-api'
+# FRONTEND_TEST_FORMAT=junit
+# BACKEND_TEST_FORMAT=tap
+# El adaptador scripts/test-cargo-vitest ya identifica ambas partes.
 LINT_CMD=""
 TYPECHECK_CMD=""
 

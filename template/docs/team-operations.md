@@ -3,7 +3,7 @@
 Al instalar o actualizar, consulta primero `bash scripts/harness team quota`.
 El [modo de suscripción](providers.md#antes-de-lanzar-el-equipo) pausa los
 lanzamientos si falta una declaración vigente del titular. La medición se
-activa para las rondas nuevas. Se conserva la suite completa.
+activa para las rondas nuevas. Se conserva la suite completa al integrar.
 
 El coordinador ajusta las plazas para nuevos trabajos según la RAM disponible
 sobre el mínimo y la carga media del último minuto. Por defecto en suscripción
@@ -519,7 +519,15 @@ actividad, la identidad, los enlaces o el contenido, se conservan los
 archivos. No se adoptan directorios por su nombre ni se limpian cachés.
 No modifiques manualmente las salidas durante la operación.
 
-## Pruebas por impacto solo durante el desarrollo
+## Pruebas por área y por archivo
+
+Para ejecutar frontend o backend durante el desarrollo y la revisión, sigue
+la [configuración por área](verification.md#separar-las-pruebas-de-frontend-y-backend).
+El equipo usa `check --fresh --affected --brief` en ambos turnos. La selección
+por área tiene prioridad cuando está configurada. La integración y CI
+ejecutan `TEST_CMD` completo.
+
+### Mapa por archivo solo para desarrollo local
 
 Define `IMPACT_TEST_CMD` como el comando que acepta una lista de rutas al final.
 Por ejemplo, para Node.js con TAP plano y pruebas obligatorias, configura:
@@ -549,7 +557,7 @@ Con `HEAD` se consideran cambios locales, incluidos archivos nuevos sin ignorar.
 Para incluir commits de una rama de trabajo, configura su rama base.
 
 Si falta cobertura, no hay cambios, faltan pruebas o Git no puede calcular la
-diferencia, se ejecuta la suite completa. También se conserva la suite completa
+diferencia, se ejecuta la suite completa. El mapa por archivo queda desactivado
 en Full, CI, los trabajadores del equipo y una verificación fresca. El resumen
 parcial no sirve como evidencia de cierre. No exportes el modo de desarrollo
 de forma permanente. Para la entrega usa `HARNESS_FRESH=1 bash init.sh`.

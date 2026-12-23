@@ -83,8 +83,8 @@ de harness-agent-team. Sin aprobar, propónselo al humano una vez.
    - inicio: <timestamp>
    - plan: <descripción breve de qué hará el implementer>
 9. Lanza implementer con instrucciones precisas (ver §Instrucciones para subagentes)
-   Si colaboran varios implementers, cada uno prueba su parte y uno se encarga
-   de ejecutar ./init.sh sobre el conjunto integrado antes de enviarlo a revisión.
+   Cada implementer prueba su parte. Para incluir todos sus commits, pasa a
+   ambos roles el mismo TEST_IMPACT_BASE del inicio de la implementación.
 10. Espera: implementer escribe progress/impl_<feature>.md y devuelve la ruta
 11. Lanza reviewer con referencia a ese archivo
 12. Espera: reviewer escribe progress/review_<feature>.md y devuelve veredicto
@@ -92,7 +92,9 @@ de harness-agent-team. Sin aprobar, propónselo al humano una vez.
 
 ### Cierre (solo si reviewer aprueba)
 ```
-13. Registra el cierre aprobado y sincroniza el conteo de STATUS.md con feature_list.json
+13. Comprueba el resultado combinado con bash scripts/harness check --fresh
+    antes de cerrar. Si integra agent-team, espera su verificación completa
+    sin duplicarla. Si pasa, registra el cierre y sincroniza STATUS.md con feature_list.json
 14. Mueve resumen de progress/current.md → progress/history.md (append)
 15. Limpia progress/current.md → deja solo la plantilla vacía
 16. Mapas del proyecto (skill docs-project-maps), en el mismo cierre:
@@ -136,6 +138,7 @@ Reglas críticas:
   - TDD por requisito: test rojo → verde → refactor (ver specs/<feature>/tasks.md)
   - Actualizar specs/<feature>/traceability.md tras cada commit
 Criterios de aceptación: <los R-ids de requirements.md>
+Verifica: bash scripts/harness check --fresh --affected --brief
 Al terminar: escribir resultado en progress/impl_<feature>.md y devolver solo la ruta
 ```
 
@@ -143,7 +146,7 @@ Al lanzar un `reviewer`, siempre incluye:
 ```
 Lee: progress/impl_<feature>.md
 Valida contra: CHECKPOINTS.md (C2..C11)
-Ejecuta: ./init.sh
+Ejecuta: bash scripts/harness check --fresh --affected --brief
 Escribe resultado en: progress/review_<feature>.md
 Devuelve: "aprobado" o "rechazado → <razón breve>"
 ```

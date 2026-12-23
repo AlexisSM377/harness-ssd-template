@@ -6,8 +6,8 @@
 #   harness                     Igual que "harness status".
 #   harness status [--json]     Features por estado, la siguiente, el equipo y
 #                               el contexto fijo de las skills.
-#   harness check [--fresh] [--brief]  ./init.sh con salida compacta. --fresh: sin
-#                               recibos (todo se vuelve a ejecutar).
+#   harness check [--fresh] [--affected] [--brief]  Por área en desarrollo.
+#                               --fresh: todo sin recibos. Añade --affected para limitar tests.
 #   harness doctor              Herramientas, equipo de agentes y mapas.
 #   harness watch [segundos]    "status" que se refresca solo (Ctrl-C para salir).
 #   harness team <orden…>       scripts/agent-team (plan, run, status, report…).
@@ -62,14 +62,17 @@ cmd_status() {
 }
 
 cmd_check() {
-  local fresh="${HARNESS_FRESH:-0}" brief=0 option
+  local fresh="${HARNESS_FRESH:-0}" brief=0 option affected=auto
   for option in "$@"; do
     case "$option" in
       --fresh) fresh=1 ;;
+      --affected) affected=1 ;;
       --brief) brief=1 ;;
-      *) echo "uso: harness check [--fresh] [--brief]" >&2; return 2 ;;
+      *) echo "uso: harness check [--fresh] [--affected] [--brief]" >&2; return 2 ;;
     esac
   done
+  if [ "$affected" = auto ] && [ "$fresh" = 1 ]; then affected=0; fi
+  export HARNESS_CHECK_AFFECTED="$affected"
   if [ "$brief" = 0 ]; then
     HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh
     return
@@ -88,7 +91,7 @@ cmd_check() {
     }
     /❌|falló \(exit/ { failed=1 }
     /Todo verde|Resultado parcial|Verde sin/ { receipts(); finished=1 }
-    failed || /⚠|Pruebas acreditadas|^  Perfil |^  Features:|Todo verde|Resultado parcial|Verde sin/ { print; next }
+    failed || /⚠|Pruebas acreditadas|^  Pruebas:|^  Perfil |^  Features:|Todo verde|Resultado parcial|Verde sin/ { print; next }
     { recent[++n%4]=$0 }
     END { receipts(); if (!finished && !failed) for (i=(n>4?n-3:1); i<=n; ++i) print recent[i%4] }
   '

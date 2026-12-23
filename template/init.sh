@@ -117,6 +117,8 @@ receipt_key() ( # paso comando
 
 run_step() { # paso comando
   local key="" tmp receipt=".harness-logs/recibos/$1"
+  # Un éxito parcial nunca puede acreditar otra área ni la suite completa.
+  if [ "$1" = test ] && [ -n "${test_area:-}" ]; then receipt="$receipt-$test_area"; fi
   case " ${RESULT_CACHE:-} " in
     *" $1 "*)
       if [[ " $EXTERNAL_INPUT_CHECKS " != *" $1 "* ]] && [ -z "${CI:-}" ] &&
@@ -806,13 +808,53 @@ else
 fi
 
 # ── 6. TESTS ─────────────────────────────────
+# Solo check solicita la selección por área. La entrega se ejecuta con
+# init.sh y siempre verifica el árbol combinado con TEST_CMD.
+select_test_area() {
+  local base="${HARNESS_TEAM_BASE:-${TEST_IMPACT_BASE:-HEAD}}" scope scoped_cmd scoped_format
+  local -a selector=(bash scripts/test-impact --area)
+  if [ -n "${HARNESS_WORKER:-}" ] && [ -z "${HARNESS_TEAM_BASE:-}" ]; then return 1; fi
+  # Solo reconocer las dos formas literales del adaptador incluido. Nunca
+  # interpretar un comando compuesto para deducir qué pasos se pueden omitir.
+  if [ -z "${FRONTEND_TEST_CMD:-}${BACKEND_TEST_CMD:-}" ]; then
+    [[ "$TEST_CMD" = 'bash scripts/test-cargo-vitest '* && "$TEST_CMD" != *[!a-zA-Z0-9_./\ -]* ]] || return 1
+    read -r -a mixed_args <<<"$TEST_CMD"
+    selector=(bash scripts/test-cargo-vitest --area "${mixed_args[@]:2}")
+  fi
+  scope="$(TEST_IMPACT_BASE="$base" CRITICAL_PATHS="${CRITICAL_PATHS:-}" \
+    FRONTEND_DIRS="${FRONTEND_DIRS:-}" BACKEND_DIRS="${BACKEND_DIRS:-}" "${selector[@]}")" || return 1
+  case "$scope" in
+    frontend) scoped_cmd="${FRONTEND_TEST_CMD:-}"; scoped_format="${FRONTEND_TEST_FORMAT:-}" ;;
+    backend) scoped_cmd="${BACKEND_TEST_CMD:-}"; scoped_format="${BACKEND_TEST_FORMAT:-}" ;;
+    *) return 1 ;;
+  esac
+  if [ "${selector[1]}" = scripts/test-cargo-vitest ]; then
+    scoped_cmd='bash scripts/test-cargo-vitest --'"$scope"' "${mixed_args[@]:2}"'
+    scoped_format=junit
+  fi
+  [[ "$scoped_cmd" =~ [^[:space:]] ]] || return 1
+  test_area="$scope"
+  test_command="$scoped_cmd"
+  TEST_REPORT_FORMAT="${scoped_format:-${TEST_REPORT_FORMAT:-tap}}"
+  echo "  Pruebas: $scope · cambios respecto a $base"
+}
+
 echo ""
 echo "→ Ejecutando tests..."
 if [ -n "$TEST_CMD" ]; then
   step_start=$SECONDS
   test_command="$TEST_CMD"
+  test_area=""
   partial=false
-  if [ "${HARNESS_DEVELOPMENT:-0}" = 1 ] && [ -n "${IMPACT_TEST_CMD:-}" ] &&
+  if [ "${HARNESS_CHECK_AFFECTED:-0}" != 0 ] && [ -z "${CI:-}" ] &&
+     [ "${HARNESS_COMPARE_FAILURES:-0}" != 1 ] &&
+     { [ -n "${FRONTEND_TEST_CMD:-}${BACKEND_TEST_CMD:-}" ] || [[ "$TEST_CMD" = 'bash scripts/test-cargo-vitest '* ]]; }; then
+    if select_test_area; then
+      partial=true
+    else
+      echo "  Pruebas: suite completa · sin un área aislada con comando propio"
+    fi
+  elif [ "${HARNESS_DEVELOPMENT:-0}" = 1 ] && [ -n "${IMPACT_TEST_CMD:-}" ] &&
      [ -z "${CI:-}${HARNESS_WORKER:-}" ] && [ "${HARNESS_FRESH:-0}" != 1 ] &&
      [ "$EFFECTIVE_PROFILE" != full ]; then
     if selected="$(CRITICAL_PATHS="${CRITICAL_PATHS:-}" TEST_IMPACT_BASE="${TEST_IMPACT_BASE:-HEAD}" bash scripts/test-impact)" &&
@@ -826,6 +868,8 @@ if [ -n "$TEST_CMD" ]; then
     else
       echo "Impacto incierto: se ejecuta la suite completa"
     fi
+  elif [ "${HARNESS_CHECK_AFFECTED:-0}" = 1 ]; then
+    echo "  Pruebas: suite completa · CI, integración o sin selección configurada"
   fi
   run_step test "$test_command"
   if [[ " $REQUIRED_CHECKS " = *" test "* ]]; then
