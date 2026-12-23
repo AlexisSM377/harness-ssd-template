@@ -26,6 +26,9 @@ REQUIRED_TOOLS=()
 # El supervisor comprueba el espacio y estos tamaños durante install e init.sh.
 # TEAM_WORKTREE_LIMIT_MIB=8192
 # TEAM_OUTPUT_LIMIT_MIB=4096
+# Los informes de hooks se suman entre intentos. Heredan TEAM_OUTPUT_LIMIT_MIB
+# si existe. En otro caso el límite es 256 MiB. Cero desactiva ese tope.
+# TEAM_HOOK_OUTPUT_LIMIT_MIB=256
 # Lo mismo con la memoria disponible para lanzar otro agente, en MiB (por
 # defecto 1024; 0 lo desactiva). Además, nunca va más de un agente por núcleo.
 # MIN_FREE_RAM_MIB=4096

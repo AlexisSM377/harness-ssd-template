@@ -19,6 +19,31 @@ alpha="$(comparison 'FAIL test' 42 alpha)"
 [ "$alpha" != "$(comparison 'FAIL test' 42 beta)" ]
 [ "$alpha" != "$(comparison 'FAIL test' 43 alpha)" ]
 if comparison 'PASS test' 42 alpha >/dev/null; then exit 1; fi
+jest_cases() {
+  local pair
+  {
+    echo "FAIL tests/demo.test.js${duration:-}"
+    for pair in "$@"; do
+      printf '  ● total %s\n    Expected: 42\n    Received: %s\n' "${pair%:*}" "${pair#*:}"
+    done
+    if [ -n "${footer:-}" ]; then printf 'Test Suites: 1 failed, 1 total\nTests: 2 failed, 2 total\n'; fi
+  } | failure_signature 19 - raw
+}
+cases="$(jest_cases A:41 B:43)"
+[ "$cases" = "$(jest_cases B:43 A:41)" ]
+[ "$cases" != "$(jest_cases B:41 A:43)" ]
+[ "$cases" != "$(jest_cases A:41 B:43 B:43)" ]
+[ "$(footer=1 jest_cases A:41 B:43)" = "$(footer=1 duration=' (6.25 s)' jest_cases B:43 A:41)" ]
+rust_assert() {
+  printf "thread 'total' panicked at src/lib.rs:32:8:\nassertion left == right failed\n  left: %s\n right: %s\n" "$1" "$2" | failure_signature 19 - raw
+}
+rust="$(rust_assert 41 42)"
+[ "$rust" = "$(rust_assert 41 42)" ]
+[ "$rust" != "$(rust_assert 43 42)" ]
+[ "$rust" != "$(rust_assert 41 44)" ]
+for broken in '● total A\nExpected: 42\nReceived: 41' 'FAIL demo.js\n● total A\n● total B' 'FAIL demo.js\n● total A\nReceived: 41' 'assertion failed\nleft: 41' 'left: 41\nright: 42'; do
+  if printf '%b\n' "$broken" | failure_signature 19 - raw >/dev/null; then exit 1; fi
+done
 grouped() {
   local test
   {

@@ -140,11 +140,28 @@ mismo archivo de mensaje.
 | `HARNESS_MERGE_BRANCH` | Nombre de la rama destino |
 | `HARNESS_MERGE_BASE` | Commit esperado en la rama destino |
 | `HARNESS_MERGE_HEAD` | Commit del candidato probado |
-| `HARNESS_HOOK_OUTPUT` | Directorio de informes fuera del checkout |
+| `HARNESS_HOOK_OUTPUT` | Directorio de informes exclusivo del hook, fuera del checkout |
 
-Revisa las reglas que dependan de rutas fijas, otras ramas, remotos o
-configuración local de Git. La copia recrea el contexto de fusión descrito
-arriba. Los hooks ejecutan código local con los permisos del usuario.
+Si la tarea modifica un hook de cierre en la ruta activa de Git, la
+integración se detiene con el nombre y el tipo de cambio. Revisa el diff
+y aplica la política por separado en la rama destino antes de reintentar.
+El mensaje final debe contener texto después de ejecutar los hooks.
+
+Para que una regla consulte una clave local como `proyecto.exigir`,
+declárala una vez en el repositorio principal.
+
+```bash
+git config --local --add harness.mergeConfigKey proyecto.exigir
+bash scripts/harness team doctor
+```
+
+Cada clave debe ser una opción del proyecto de la forma `seccion.clave`,
+con un único valor local de una línea. Si falta, el diagnóstico indica
+la clave y se bloquea la entrega. El valor se incorpora a la configuración
+privada durante el hook y se retira al terminar, incluso si hay veto.
+Declara solo opciones de política sin secretos. Los hooks se ejecutan
+con los permisos del usuario y pueden leerlas. Revisa las reglas que
+dependan de rutas fijas, otras ramas o remotos.
 
 Un veto detiene el cierre. Si el hook modifica el árbol, el coordinador
 guarda `indice.patch` y `archivos.patch` en la carpeta `.agent-team/hooks.*`
@@ -160,10 +177,20 @@ otro intento con el mismo árbol y la misma base antes de repetir las pruebas.
 Tras revisar y respaldar los archivos, puedes reconocer la copia creando
 el directorio `revisado` junto a `checkout` con la orden indicada en el
 aviso. Esto conserva los archivos. No hay borrado automático por antigüedad.
-Las carpetas antiguas sin registro aparecen con los datos disponibles.
+Si falta el registro, se consultan los padres de la fusión o el índice
+del worktree antiguo. Una copia de identidad incierta requiere revisión.
 Antes de crear una copia se comprueba el espacio libre mínimo más una
 estimación del tamaño de los archivos del árbol. Los informes generados
 pueden requerir espacio adicional.
+
+Cada hook puede guardar sus informes en `$HARNESS_HOOK_OUTPUT`. El
+inventario desglosa el espacio por productor. Al alcanzar el presupuesto
+acumulado se interrumpe el hook y se bloquean nuevos intentos. Archiva
+los informes que quieras conservar fuera de `.agent-team` y vuelve a
+consultar `team inventory`. Reconocer una copia mantiene sus informes en
+el cómputo. El supervisor mide al empezar, durante la ejecución y al
+terminar. Una escritura rápida puede superar el límite entre mediciones.
+Mantén un margen libre en el volumen.
 
 Si la base avanza durante las pruebas, el coordinador deshace el cierre
 que preparó en la copia cuando puede identificarlo y sigue intacto.
@@ -392,7 +419,9 @@ El filtro reconoce también `0 tests failed` de CTest. Estos resultados
 positivos por sí solos tampoco justifican gastar otra ronda.
 Antes de recortar el resumen, el coordinador calcula una firma local del
 registro depurado. Asocia las comparaciones `Expected:` y `Received:` y
-las líneas de diferencias de Jest a la prueba fallida. Ordena los grupos
+las líneas de diferencias de Jest al archivo y a cada título `●`.
+En las aserciones de Rust incluye los dos valores `left` y `right`.
+Ordena los grupos
 y conserva los duplicados. Un cambio de orden entre pruebas no abre
 otra ronda. Si el registro alcanza el límite, una comparación está
 incompleta o un grupo supera 262 144 caracteres, solicita revisión.
@@ -402,6 +431,7 @@ Se mantienen los límites de rondas y presupuesto.
 |---|---|
 | `TEAM_WORKTREE_LIMIT_MIB` | Tope de la copia completa, incluido su contenido inicial. Cero desactiva este tope. |
 | `TEAM_OUTPUT_LIMIT_MIB` | Tope separado de las salidas de la ejecución. Cero lo desactiva. |
+| `TEAM_HOOK_OUTPUT_LIMIT_MIB` | Tope acumulado de informes de hooks. Hereda `TEAM_OUTPUT_LIMIT_MIB` si se configuró. En otro caso aplica 256 MiB. Cero desactiva este tope. |
 | `WORKTREE_GROWTH_MIB=auto` | Guarda el pico observado de copia y salidas. Reserva por plaza el máximo de las últimas 20 ejecuciones cerradas con medición más un 25 %, redondeado hacia arriba. Sin muestras aporta cero. |
 
 Para una primera compilación grande conviene fijar un margen numérico.

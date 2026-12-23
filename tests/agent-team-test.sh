@@ -127,6 +127,12 @@ elif [ "$role" = implementer ]; then
   rm -f "medio-$f.txt"
   echo "$f" >"src-$f.txt"
   case "$how" in
+    hook)
+      cat >.githooks/pre-merge-commit <<'HOOK'
+#!/bin/sh
+if [ ! -e "$FAKE/listo" ]; then touch "$FAKE/ejecutado"; exit 1; fi
+HOOK
+      ;;
     a-carpeta) rm modulo; mkdir modulo; echo nuevo >modulo/index.js ;;
     a-archivo) rm modulo/index.js; rmdir modulo; echo nuevo >modulo ;;
   esac

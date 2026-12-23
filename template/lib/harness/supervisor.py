@@ -84,6 +84,40 @@ class Monitor:
             raise ValueError('se superó TEAM_OUTPUT_LIMIT_MIB')
 
 
+class HookMonitor:
+    """Presupuesto compartido por todos los informes retenidos del proyecto."""
+
+    def __init__(self, work):
+        self.work = Path(work)
+        self.minimum = amount('HARNESS_GUARD_MIN')
+        self.limit = amount('HARNESS_GUARD_HOOK_OUTPUT')
+
+    def sample(self):
+        owned(self.work, True)
+        if self.minimum and shutil.disk_usage(self.work).free < self.minimum * MIB:
+            raise ValueError('espacio libre por debajo del mínimo para los hooks')
+        if not self.limit:
+            return
+        total = 0
+        reports = []
+        for run in self.work.glob('hooks.*'):
+            if run.is_symlink() or not run.is_dir():
+                continue
+            path = run / 'informes'
+            if not os.path.lexists(path):
+                continue
+            owned(path, True)
+            size = allocated(path)
+            total += size
+            reports.append(path)
+        if total >= self.limit * MIB:
+            for path in reports:
+                for item in path.iterdir():
+                    print(f'{item}: {allocated(item) // 1024} KiB', file=sys.stderr)
+            raise ValueError(f'TEAM_HOOK_OUTPUT_LIMIT_MIB={self.limit}, {total // 1024} KiB acumulados. '
+                             'Revisa y archiva los informes fuera de .agent-team antes de reintentar.')
+
+
 def group_state(pgid):
     """El líder sigue sin recoger. Los zombis ya no pueden escribir."""
     rows = subprocess.check_output(['/bin/ps', '-ax', '-o', 'pgid=', '-o', 'pid=', '-o', 'stat='],
@@ -158,9 +192,9 @@ def retire_stages(session):
         time.sleep(0.02)
 
 
-def supervise(command, adapter=False):
+def supervise(command, adapter=False, hook=None):
     # El supervisor exterior sigue midiendo los recursos del proyecto.
-    monitor = None if adapter else Monitor()
+    monitor = hook or (None if adapter else Monitor())
     if monitor:
         monitor.sample()
     interrupted = None
@@ -179,8 +213,11 @@ def supervise(command, adapter=False):
     with os.fdopen(reader, 'rb', buffering=0) as failures:
         try:
             os.set_blocking(reader, False)
-            env = dict(os.environ, HARNESS_SUPERVISED='1', HARNESS_FAILURE_FD=str(writer))
-            child = subprocess.Popen(command, env=env, start_new_session=True, pass_fds=(writer,))
+            if hook:
+                child = subprocess.Popen(command, start_new_session=True)
+            else:
+                env = dict(os.environ, HARNESS_SUPERVISED='1', HARNESS_FAILURE_FD=str(writer))
+                child = subprocess.Popen(command, env=env, start_new_session=True, pass_fds=(writer,))
         finally:
             os.close(writer)
         return watch(child, monitor, failures, lambda: interrupted)
@@ -205,7 +242,8 @@ def watch(child, monitor, failures, interruption):
     deadline = None
     # Cada --adapter posee una sesión privada. También puede recibir
     # etapas directamente un supervisor de recursos mediante el aviso S.
-    stages = monitor is None
+    hook = isinstance(monitor, HookMonitor)
+    stages = monitor is None or hook
 
     def receive():
         nonlocal failure, deadline, stages
@@ -226,7 +264,8 @@ def watch(child, monitor, failures, interruption):
             os.write(int(os.environ['HARNESS_FAILURE_FD']), b'D' + bytes([failure]))
 
     try:
-        sample_at = time.monotonic() + 1
+        interval = 0.2 if hook else 1
+        sample_at = time.monotonic() + interval
         can_peek = hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')
         leader_done = False
         while True:
@@ -250,8 +289,8 @@ def watch(child, monitor, failures, interruption):
                 receive()
                 complete = True
                 break
-            if not monitor and not alive:
-                # Solo --adapter tiene este contrato. El líder ya publicó
+            if (not monitor or hook) and not alive:
+                # Los adaptadores y hooks son finitos. El líder ya publicó
                 # el informe y terminó. Su PID sigue reservado hasta wait().
                 receive()
                 if not failure:
@@ -262,7 +301,7 @@ def watch(child, monitor, failures, interruption):
                 sample_at = 0
             if monitor and time.monotonic() >= sample_at:
                 monitor.sample()
-                sample_at = time.monotonic() + 1
+                sample_at = time.monotonic() + interval
             time.sleep(0.05 if not leader_done else 0.1)
     except RESOURCE_ERRORS as exc:
         receive()
@@ -296,6 +335,12 @@ if __name__ == '__main__':
             print(forecast())
         elif sys.argv[1:2] == ['--adapter']:
             sys.exit(supervise(sys.argv[2:], adapter=True))
+        elif sys.argv[1:2] == ['--hook']:
+            guard = HookMonitor(sys.argv[2])
+            if len(sys.argv) == 3:
+                guard.sample()
+            else:
+                sys.exit(supervise(sys.argv[3:], hook=guard))
         else:
             sys.exit(supervise(sys.argv[1:]))
     except RESOURCE_ERRORS as exc:

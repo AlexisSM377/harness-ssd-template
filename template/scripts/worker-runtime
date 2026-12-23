@@ -94,11 +94,13 @@ failure_signature() (
   awk -v code="$1" -v mode="${3:-summary}" "$(failure_filter)"'
     function flush_group() {
       if (group != "") {
-        if ((expected && !received) || pending || (diff && !changes)) incomplete=1
+        if (expected!=received || pending || (diff && !changes) ||
+            (titled && !cause) || (rust_pair && !(left && right))) incomplete=1
         print step, group
         diagnostic=1
       }
       group=header=""; expected=received=block=continuation=pending=diff=changes=0
+      titled=cause=rust=rust_pair=left=right=0
     }
     function append_line(s) {
       if (length(group)+length(s)>262144) {incomplete=1; return}
@@ -108,7 +110,7 @@ failure_signature() (
     { $0=plain($0); sub(/\r$/, "") }
     /Registro incompleto:/ {incomplete=1}
     /(pnpm|cargo) falló \(exit [0-9]+\). Informe descartado/ {next}
-    mode!="raw" && /^  [^ ]+ falló \(exit/ {flush_group(); step=$1; detail=1; next}
+    mode!="raw" && /^  [^ ]+ falló \(exit/ {flush_group(); suite=""; step=$1; detail=1; next}
     mode!="raw" && /❌/ && !detail {gsub(/\([0-9]+ s\)/,""); print; diagnostic=1; next}
     mode=="report" {
       if (/^  Firma local /) {
@@ -123,6 +125,33 @@ failure_signature() (
       indented=($0 ~ /^[[:space:]]/)
       sub(/^[[:space:]]+/, "")
       if ($0=="") next
+      # Jest imprime una sola cabecera de archivo para varios casos.
+      if (/^●([[:space:]]|$)/) {
+        flush_group()
+        if (suite=="" || !/^●[[:space:]]+[^[:space:]]/) incomplete=1
+        append_line(suite); append_line($0); titled=1
+        next
+      }
+      # El resumen pertenece a toda la ejecución, nunca al último título.
+      if (suite!="" && /^(Test Suites|Tests|Snapshots|Time):[[:space:]]/) {
+        flush_group()
+        suite=""
+      }
+      if (/^(left|right):/) {
+        if (!rust || !/:[[:space:]]*[^[:space:]]/) incomplete=1
+        rust_pair=1
+        if (/^left:/) left=1
+        else right=1
+        append_line($0)
+        next
+      }
+      if (/^assertion / && /failed/) {
+        if (!rust && !titled) flush_group()
+        if (/left.*right/) rust_pair=1
+        rust=cause=1
+        append_line($0)
+        next
+      }
       # Conservar la multiplicidad sin reclasificar avisos idénticos.
       if (header!="" && $0==header) {print step,group; next}
       header=""
@@ -131,7 +160,7 @@ failure_signature() (
         if (pending) incomplete=1
         if ($0 ~ /^(Expected:|- Expected)/) {expected=1; received=0}
         else received=1
-        block=1
+        block=cause=1
         if ($0 ~ /^[-+]/) diff=1
         pending=continuation=($0 ~ /^(Expected|Received):[[:space:]]*$/)
         append_line($0)
@@ -140,15 +169,22 @@ failure_signature() (
       if (block && /^[-+][[:space:]]/) {changes=1; pending=0; append_line($0); next}
       if (continuation && indented && $0 !~ /^(FAIL|PASS)[[:space:]]/) {pending=0; append_line($0); next}
       continuation=0
+      if (/^FAIL[[:space:]]/) sub(/ \([0-9]+([.][0-9]+)? s\)$/, "")
       gsub(/[0-9]+([.][0-9]+)? *(ms|s)([ )]|$)/, "", $0)
       gsub(/[[:space:]]+/, " ")
       sub(/ $/, "")
       msg=tolower($0)
+      # Cargo puede incluir un identificador de hilo distinto en cada ejecución.
+      if (msg ~ /^thread .* panicked at/) sub(/ \([0-9]+\) panicked at/, " panicked at")
       if (msg ~ /elifecycle|^test failed[.]? see above|^command failed with exit code/) next
-      if (quiet($0)) {flush_group(); next}
+      if (quiet($0)) {flush_group(); suite=""; next}
       if (failing($0) || msg ~ /panicked at|command not found|informe (inválido|descartado)/) {
-        if (!block && group!="" && $0 ~ /^[[:alpha:]]*Error:/) {append_line($0); next}
+        if ((titled && !/^FAIL[[:space:]]/) || (!block && group!="" && $0 ~ /^[[:alpha:]]*Error:/)) {
+          append_line($0); cause=1; next
+        }
         flush_group()
+        if (/^FAIL[[:space:]]/) suite=$0
+        if (msg ~ /panicked at/) rust=1
         append_line($0)
         if ($0 !~ /^[[:alpha:]]*Error:/) header=$0
       }

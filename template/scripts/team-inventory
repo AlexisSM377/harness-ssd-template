@@ -44,30 +44,47 @@ allocated_kib() {
 # Las carpetas de hooks son de recuperación manual. El árbol identifica
 # reintentos del mismo contenido aunque cambie la fecha del commit de cierre.
 hook_inventory() {
-  local dir tree base candidate created hook reason age size path now state
+  local dir tree base candidate created hook reason age size path now state report unknown
+  if [ -n "${1:-}" ]; then
+    HARNESS_GUARD_HOOK_OUTPUT="$(config_value TEAM_HOOK_OUTPUT_LIMIT_MIB strict)" || return 1
+    if [ -z "$HARNESS_GUARD_HOOK_OUTPUT" ]; then
+      HARNESS_GUARD_HOOK_OUTPUT="$(config_value TEAM_OUTPUT_LIMIT_MIB strict)" || return 1
+    fi
+    export HARNESS_GUARD_HOOK_OUTPUT="${HARNESS_GUARD_HOOK_OUTPUT:-256}"
+    python3 -I "$ROOT/lib/harness/supervisor.py" --hook "$WORK" || return 1
+  fi
   now="$(date +%s)"
   for dir in "$WORK"/hooks.*; do
     [ -d "$dir" ] && [ ! -L "$dir" ] || continue
     path="$dir/checkout"
-    state="pendiente"
+    state="pendiente" unknown=0
     if [ -d "$dir/revisado" ] && [ ! -L "$dir/revisado" ]; then state=revisado; fi
     if [ ! -f "$dir/metadata" ] || [ -L "$dir/metadata" ] ||
        ! { IFS= read -r tree && IFS= read -r base && IFS= read -r candidate &&
            IFS= read -r created && IFS= read -r hook && IFS= read -r reason; } <"$dir/metadata" ||
-       ! [[ "$created" =~ ^[0-9]{1,12}$ ]]; then
+       ! [[ "$created" =~ ^[0-9]{1,12}$ && "$tree" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ &&
+            "$base" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ && "$candidate" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
       tree="" base="" candidate=desconocido hook=desconocido reason="registro anterior o incompleto"
+      unknown=1
       created="$(stat -c '%Y' "$dir" 2>/dev/null || stat -f '%m' "$dir" 2>/dev/null || true)"
-      # Las copias antiguas eran worktrees con HEAD en la base. Consultar
-      # solo su índice, sin refrescarlo ni reconstruir el commit de cierre.
-      if [ -n "${1:-}" ] && [ -d "$path" ] && [ ! -L "$path" ] &&
-         [ -f "$path/.git" ] && [ ! -L "$path/.git" ] &&
-         [ "$(git -C "$path" rev-parse HEAD 2>/dev/null)" = "$2" ] &&
-         git -C "$path" diff --cached --no-ext-diff --quiet "$1" --; then
-        tree="$1" base="$2"
+      # El repositorio privado conserva los dos padres. En los worktrees
+      # antiguos solo se puede contrastar la base y el índice.
+      if [ -d "$path" ] && [ ! -L "$path" ] && [ ! -L "$path/.git" ] &&
+         [ -e "$path/.git" ] && base="$(git -C "$path" rev-parse --verify HEAD 2>/dev/null)"; then
+        if [ -d "$path/.git" ] &&
+           candidate="$(git -C "$path" rev-parse --verify MERGE_HEAD 2>/dev/null)" &&
+           tree="$(git -C "$path" rev-parse --verify "$candidate^{tree}" 2>/dev/null)"; then
+          unknown=0
+        elif [ -f "$path/.git" ] && [ -n "${1:-}" ] && [ "$base" = "$2" ] &&
+             git -C "$path" diff --cached --no-ext-diff --quiet "$1" --; then
+          tree="$1" unknown=0
+        else
+          candidate=desconocido
+        fi
       fi
     fi
     if [ -n "${1:-}" ]; then
-      if [ "$tree" = "$1" ] && [ "$base" = "$2" ] && [ "$state" = pendiente ] &&
+      if { [ "$unknown" = 1 ] || { [ "$tree" = "$1" ] && [ "$base" = "$2" ]; }; } && [ "$state" = pendiente ] &&
          { [ -e "$path" ] || [ -L "$path" ]; }; then
         printf 'Copia de hooks pendiente en %q. Revisa los archivos antes de repetir. Para reconocerla sin borrarla usa mkdir %q\n' "$path" "$dir/revisado" >&2
         return 1
@@ -80,6 +97,15 @@ hook_inventory() {
     if [ ! -d "$path" ]; then path="$dir"; state="sin checkout"; fi
     printf 'hooks %s · %s KiB · %s min · %s · %s · candidato %s · %s · %q\n' \
       "${dir##*/}" "$size" "$age" "$hook" "$state" "$candidate" "$reason" "$path"
+    if [ "$state" = pendiente ]; then
+      printf '  Tras revisar la copia, reconócela sin borrarla con mkdir %q\n' "$dir/revisado"
+    fi
+    if [ -d "$dir/informes" ] && [ ! -L "$dir/informes" ]; then
+      for report in "$dir"/informes/*; do
+        [ -d "$report" ] && [ ! -L "$report" ] || continue
+        printf '  Informe %s · %s KiB · %q\n' "${report##*/}" "$(allocated_kib "$report")" "$report"
+      done
+    fi
   done
   return 0
 }

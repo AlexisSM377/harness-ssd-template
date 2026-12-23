@@ -1723,9 +1723,9 @@ cmd_integrate() {
   git -C "$path" add -- feature_list.json STATUS.md || die "no se pudo preparar el candidato"
   tree="$(git -C "$path" write-tree)" || die "no se pudo identificar el candidato"
   git -C "$path" diff --quiet || die "hay cambios sin guardar en $path"
-  if ! hook_inventory "$tree" "$target"; then
+  if ! check_hook_changes "$target" "$tree" || ! merge_config || ! hook_inventory "$tree" "$target"; then
     restore_reviewed "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
-    die "revisa la copia de hooks pendiente de $f con team inventory"
+    die "revisa los hooks de $f y las copias pendientes con team inventory"
   fi
   # Las dependencias del candidato las instala ./init.sh (INSTALL_CMD), una vez
 
@@ -1766,6 +1766,10 @@ cmd_integrate() {
     return 0
   fi
   guard_closing_paths "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
+  if ! check_hook_changes "$target" "$tree"; then
+    restore_reviewed "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
+    die "revisa los hooks antes de integrar $f"
+  fi
   if [ "$merged" = true ] || [ "$tree" != "$(git -C "$path" rev-parse 'HEAD^{tree}')" ]; then
     (commit_bookkeeping "$path" "chore(equipo): cierra $f") || {
       restore_reviewed "$f" "$path" "$target" "$reviewed" "$tree" "$merged"
@@ -2070,6 +2074,7 @@ cmd_doctor() {
   if git rev-parse -q --verify HEAD >/dev/null 2>&1; then say "OK repositorio git con commits"; else
     say "FALTA un repositorio git con al menos un commit: cada agente trabaja en una copia sacada de él"; ok=1; fi
   if hooks="$(git rev-parse --path-format=absolute --git-path hooks 2>/dev/null)"; then
+    (merge_config) || ok=1
     for hook in pre-merge-commit prepare-commit-msg commit-msg; do
       if [ -x "$hooks/$hook" ]; then
         say "Hook de fusión $hook en $hooks. Se ejecuta en una copia aislada con la rama destino y MERGE_HEAD. Revisa las rutas absolutas y consulta team inventory."

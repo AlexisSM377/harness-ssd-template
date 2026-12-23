@@ -8,6 +8,12 @@
 
 ---
 
+## Auditoría sobre `78df057`
+
+La [revisión 052](plans/052-revision-78df057.md) cubre las reglas locales
+de fusión, los fallos por caso de Jest y Rust y el presupuesto de informes
+de hooks. Se mantienen las comprobaciones del perfil Full.
+
 ## Auditoría sobre `27ab26b`
 
 La [revisión 051](plans/051-revision-27ab26b.md) cubre el contexto de los

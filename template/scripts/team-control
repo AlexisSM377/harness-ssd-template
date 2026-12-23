@@ -74,6 +74,75 @@ team_lock() {
   trap 'if [ "$(cat "$WORK/coordinator.lock/pid" 2>/dev/null)" = "$$" ]; then rm -f "$WORK/coordinator.lock/pid"; rmdir "$WORK/coordinator.lock"; fi' EXIT
 }
 
+# No ejecutar una política introducida en la misma entrega que debe validar.
+# La ruta es la del repositorio principal, también en proyectos anidados.
+check_hook_changes() {
+  local top hooks rel changes
+  top="$(git rev-parse --show-toplevel)" &&
+    hooks="$(git rev-parse --path-format=absolute --git-path hooks)" || return 1
+  case "$hooks/" in
+    "$top/.git/"*) return 0 ;;
+    "$top/"*) rel="${hooks#"$top"/}/" ;;
+    *) return 0 ;;
+  esac
+  changes="$(git -C "$top" --literal-pathspecs diff --no-renames --name-status "$1" "$2" -- \
+    "${rel}pre-merge-commit" "${rel}prepare-commit-msg" "${rel}commit-msg" \
+    "${rel}pre-commit" "${rel}post-commit" "${rel}post-merge" "${rel}reference-transaction" \
+    "${rel}post-index-change" "${rel}post-checkout")" || return 1
+  if [ -n "$changes" ]; then
+    printf 'Cambia la política de hooks de Git. Revisa y aplica el cambio por separado antes de integrar.\n%s\n' "$changes" >&2
+    return 1
+  fi
+}
+
+# Solo se admiten opciones simples de proyecto elegidas en la base. El
+# valor nunca forma parte de la línea de órdenes ni del diagnóstico.
+merge_config() {
+  local keys key value rc=0
+  keys="$(git config --local --get-all harness.mergeConfigKey)" || rc=$?
+  if [ "$rc" = 1 ]; then return 0; fi
+  [ "$rc" = 0 ] || return 1
+  while IFS= read -r key; do
+    if ! [[ "$key" =~ ^[a-zA-Z][a-zA-Z0-9-]*\.[a-zA-Z][a-zA-Z0-9-]*$ ]]; then
+      echo 'Clave inválida en harness.mergeConfigKey' >&2
+      return 1
+    fi
+    case "$(printf '%s' "${key%%.*}" | tr '[:upper:]' '[:lower:]')" in
+      core|include|includeif|credential|http|alias|filter|remote|harness|extensions)
+        echo "Usa una clave propia del proyecto en harness.mergeConfigKey" >&2
+        return 1 ;;
+    esac
+    value="$(git config --local --get "$key" && printf .)" ||
+      { echo "Falta la clave local de Git requerida por los hooks: $key" >&2; return 1; }
+    value="${value%$'\n.'}"
+    # Una regla por clave. Rechazar valores múltiples o multilínea en
+    # vez de alterar su significado o inyectar otra sección de Git.
+    if [[ "$value" = *$'\n'* || "$value" = *$'\r'* ]] ||
+       [ "$(git config --local --get-all "$key" | wc -l)" -ne 1 ]; then
+      echo "Se requiere un valor local único de una línea para $key" >&2
+      return 1
+    fi
+    if [ -n "${1:-}" ]; then
+      value="${value//\\/\\\\}"
+      value="${value//\"/\\\"}"
+      printf '\n[%s]\n\t%s = "%s"\n' "${key%%.*}" "${key#*.}" "$value" >>"$1" || return 1
+    fi
+  done <<<"$keys"
+}
+
+# También git config --local debe leer la regla. Restaurar la configuración
+# privada antes de decidir si la copia queda retenida, incluso tras un veto.
+run_merge_hook() (
+  local config="$copy/.git/config" tmp
+  umask 077
+  [ -f "$config" ] && [ ! -L "$config" ] || return 1
+  tmp="$(mktemp "$dir/.config.XXXXXXXX")" || return 1
+  cp "$config" "$tmp" || return 1
+  trap 'mv -f "$tmp" "$config" || exit 1' EXIT
+  merge_config "$config" &&
+    python3 -I "$ROOT/lib/harness/supervisor.py" --hook "$WORK" "$@"
+)
+
 # Referencias privadas para que un hook pueda consultar la rama real de
 # destino y ambos padres sin apuntar HEAD al índice de la copia principal.
 merge_hooks() (
@@ -85,14 +154,17 @@ merge_hooks() (
   format="$(git rev-parse --show-object-format)" || return 1
   unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
   export HARNESS_MERGE_BRANCH="$branch" HARNESS_MERGE_BASE="$base" HARNESS_MERGE_HEAD="$candidate"
-  export HARNESS_HOOK_OUTPUT="$dir/informes"
+  local reports="$dir/informes" producers=""
   created="$(date +%s)" || return 1
   hook=inicio reason="preparación interrumpida"
   save_hook_state() {
-    printf '%s\n' "$tree" "$base" "$candidate" "$created" "$hook" "$reason" >"$dir/metadata"
+    local tmp
+    tmp="$(mktemp "$dir/.metadata.XXXXXXXX")" &&
+      printf '%s\n' "$tree" "$base" "$candidate" "$created" "$hook" "$reason" >"$tmp" &&
+      mv -f "$tmp" "$dir/metadata"
   }
   save_hook_state || return 1
-  mkdir "$HARNESS_HOOK_OUTPUT" "$copy" || return 1
+  mkdir "$reports" "$copy" || return 1
   identity="$(disk_identity "$copy")" || return 1
   # Compartir solo la lectura de objetos. No duplicar el historial del proyecto.
   git init -q --template= --object-format="$format" -b "$branch" "$copy" &&
@@ -104,6 +176,9 @@ merge_hooks() (
     "${cmd[@]}" update-ref HEAD "$base" &&
     "${cmd[@]}" read-tree --reset -u "$tree" || return 1
   for hook in pre-merge-commit prepare-commit-msg commit-msg; do
+    [ -x "$hooks/$hook" ] || continue
+    export HARNESS_HOOK_OUTPUT="$reports/$hook"
+    mkdir "$HARNESS_HOOK_OUTPUT" || return 1
     reason="ejecución interrumpida"
     save_hook_state || return 1
     [ "$("${cmd[@]}" symbolic-ref HEAD)" = "refs/heads/$branch" ] &&
@@ -115,7 +190,8 @@ merge_hooks() (
       prepare-commit-msg) set -- -- "$message" merge ;;
       commit-msg) set -- -- "$message" ;;
     esac
-    "${cmd[@]}" hook run --ignore-missing "$hook" "$@" || rc=$?
+    run_merge_hook "${cmd[@]}" hook run "$hook" "$@" || rc=$?
+    rmdir "$HARNESS_HOOK_OUTPUT" 2>/dev/null || producers="${producers:+$producers,}$hook"
     if [ "$rc" != 0 ]; then echo "El hook $hook rechazó la entrega"; fi
     # Un veto también puede dejar ediciones. Distinguir una modificación
     # preparada de otra posterior, aunque ambas se compensen.
@@ -138,13 +214,17 @@ merge_hooks() (
     fi
     [ "$rc" = 0 ] || break
   done
-  if [ "$rc" = 0 ]; then cp "$message" "$dir/MERGE_MSG" || return 1; fi
+  if [ "$rc" = 0 ]; then
+    [ -f "$message" ] && [ ! -L "$message" ] && cp "$message" "$dir/MERGE_MSG" || return 1
+  fi
   [ ! -L "$copy" ] && [ "$(disk_identity "$copy")" = "$identity" ] || return 1
   # Solo el checkout recién creado y comprobado, nunca las copias retenidas.
   rm -rf -- "$copy" || return 1
   rm -f "$dir/nuevos"
-  if ! rmdir "$HARNESS_HOOK_OUTPUT" 2>/dev/null; then reason="informes del hook"; fi
-  if [ -d "$HARNESS_HOOK_OUTPUT" ] || [ -f "$dir/indice.patch" ]; then
+  if ! rmdir "$reports" 2>/dev/null; then
+    if [ ! -f "$dir/indice.patch" ]; then hook="${producers:-desconocido}" reason="informes por hook"; fi
+  fi
+  if [ -d "$reports" ] || [ -f "$dir/indice.patch" ]; then
     save_hook_state || return 1
   else
     rm -f "$dir/metadata"
@@ -154,6 +234,7 @@ merge_hooks() (
 
 prepare_publication() {
   local dir hooks estimate rc=0
+  check_hook_changes "$2" "$1" || return 1
   hooks="$(git rev-parse --path-format=absolute --git-path hooks)" || return 1
   if [ -x "$hooks/pre-merge-commit" ] || [ -x "$hooks/prepare-commit-msg" ] || [ -x "$hooks/commit-msg" ]; then
     hook_inventory "$1" "$2" || return 1
@@ -164,6 +245,12 @@ prepare_publication() {
   printf '%s\n' "$4" >"$dir/MERGE_MSG" || return 1
   if [ -n "${estimate:-}" ]; then
     merge_hooks "$1" "$2" "$dir" "$hooks" "$5" "$3" >&2 || rc=$?
+  fi
+  if [ "$rc" = 0 ]; then
+    if [ ! -f "$dir/MERGE_MSG" ] || [ -L "$dir/MERGE_MSG" ] || ! grep -q '[^[:space:]]' "$dir/MERGE_MSG"; then
+      echo 'Git rechazó el mensaje de fusión vacío o inválido' >&2
+      rc=1
+    fi
   fi
   if [ "$rc" = 0 ]; then
     git commit-tree "$1" -p "$2" -p "$3" -F "$dir/MERGE_MSG" || rc=$?

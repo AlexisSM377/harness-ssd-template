@@ -224,6 +224,97 @@ E12*)
   counts "$rounds" 0
   [ "$(awk '{n+=$6} END{print n}' "$ledger")" -eq "$((rounds * 50))" ] || fail 'reserva adicional'
   [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] || fail 'entrega indebida' ;;
+E18-*)
+  mode="${1%-run}"
+  retry=(integrate a --strict)
+  if [[ "$1" = *-run ]]; then retry=(run); fi
+  case "$mode" in
+    E18-change)
+      printf '#!/bin/sh\nexit 0\n' >.githooks/pre-merge-commit
+      chmod +x .githooks/pre-merge-commit
+      echo hook >"$FAKE/plan/a-implementer" ;;
+    E18-limit) echo TEAM_HOOK_OUTPUT_LIMIT_MIB=3 >>init.config.sh ;;
+  esac
+  budget 200
+  team start a claude && team review a codex || fail preparación
+  reviewed="$(git -C "$TMP_COPIES/a" rev-parse HEAD)"
+  base="$(git rev-parse HEAD)"
+  index="$(git write-tree)"
+  mkdir "$FAKE/hooks"
+  git config core.hooksPath "$FAKE/hooks"
+  case "$mode" in
+    E18-change) git config core.hooksPath .githooks ;;
+    E18-config)
+      git config --local --add harness.mergeConfigKey proyecto.exigir
+      git config --local proyecto.exigir regla-privada
+      cat >"$FAKE/hooks/commit-msg" <<'SH'
+#!/bin/sh
+[ -z "$HARNESS_MERGE_BASE" ] && exit 0
+[ "$(git config --local --get proyecto.exigir)" = "$(git config --get proyecto.exigir)" ] || exit 2
+if [ "$(git config --get proyecto.exigir)" = regla-privada ]; then touch "$FAKE/veto"; exit 1; fi
+SH
+      chmod +x "$FAKE/hooks/commit-msg" ;;
+    E18-empty)
+      cat >"$FAKE/hooks/commit-msg" <<'SH'
+#!/bin/sh
+if [ -n "$HARNESS_MERGE_BASE" ] && [ ! -e "$FAKE/listo" ]; then printf '   \t\n' >"$1"; fi
+SH
+      chmod +x "$FAKE/hooks/commit-msg" ;;
+    E18-limit)
+      cat >"$FAKE/hooks/pre-merge-commit" <<'SH'
+#!/bin/sh
+echo intento >>"$FAKE/intentos"
+if [ -f "$FAKE/listo" ]; then echo ok >"$HARNESS_HOOK_OUTPUT/ok"; exit 0; fi
+dd if=/dev/zero of="$HARNESS_HOOK_OUTPUT/informe" bs=1048576 count=2 2>/dev/null || exit 2
+if [ -f "$FAKE/segundo" ]; then sleep 3; touch "$FAKE/tarde"; fi
+exit 1
+SH
+      chmod +x "$FAKE/hooks/pre-merge-commit" ;;
+  esac
+  veto() {
+    if team "${retry[@]}"; then fail 'entrega sin veto'; fi
+    [ "$(git rev-parse HEAD)" = "$base" ] && [ "$(git write-tree)" = "$index" ] &&
+      [ ! -s .agent-team/history.tsv ] && [ ! -e src-a.txt ] &&
+      [ "$(git -C "$TMP_COPIES/a" rev-parse HEAD)" = "$reviewed" ] || fail 'se perdió el estado revisado'
+    counts 2 0
+  }
+  veto
+  case "$mode" in
+    E18-change)
+      assert_contains "$OUTPUT_FILE" '.githooks/pre-merge-commit'
+      [ ! -e "$FAKE/ejecutado" ] || fail 'se ejecutó el hook nuevo'
+      # El humano revisó y aplicó el hook por separado.
+      git checkout "$reviewed" -- .githooks/pre-merge-commit
+      git commit -qm 'política revisada' ;;
+    E18-config)
+      [ -e "$FAKE/veto" ] || fail 'se perdió la clave local'
+      refute_contains "$OUTPUT_FILE" regla-privada
+      git config --unset proyecto.exigir
+      veto
+      assert_contains "$OUTPUT_FILE" proyecto.exigir
+      git config proyecto.exigir permitido ;;
+    E18-empty) assert_contains "$OUTPUT_FILE" 'mensaje de fusión vacío' ;;
+    E18-limit)
+      first=(.agent-team/hooks.*/informes/pre-merge-commit/informe)
+      touch "$FAKE/segundo"
+      veto
+      assert_contains "$OUTPUT_FILE" TEAM_HOOK_OUTPUT_LIMIT_MIB
+      [ ! -e "$FAKE/tarde" ] && [ "$(wc -c <"${first[0]}")" -eq 2097152 ] || fail 'presupuesto ignorado'
+      veto
+      assert_contains "$OUTPUT_FILE" pre-merge-commit
+      [ "$(wc -l <"$FAKE/intentos")" -eq 2 ] || fail 'repitió con el límite agotado'
+      mv "${first[0]}" "$FAKE/archivado" ;;
+  esac
+  touch "$FAKE/listo"
+  team "${retry[@]}" || fail 'no se pudo reintentar'
+  [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] && [ "$(wc -l <"$ledger")" -eq 2 ] &&
+    [ -f src-a.txt ] && git diff --quiet HEAD || fail 'entrega incorrecta'
+  if [ "$mode" = E18-limit ]; then
+    team cleanup --dry-run
+    assert_contains "$OUTPUT_FILE" 'pre-merge-commit'
+    refute_contains "$OUTPUT_FILE" 'commit-msg'
+    [ -s "$FAKE/archivado" ] && grep -qx ok .agent-team/hooks.*/informes/pre-merge-commit/ok || fail 'informe perdido'
+  fi ;;
 E17-file|E17-dir)
   if [ "$1" = E17-dir ]; then
     echo original >modulo
@@ -374,6 +465,13 @@ SH
           assert_contains "$OUTPUT_FILE" 'archivos nuevos'
           assert_contains "$OUTPUT_FILE" 'pre-merge-commit'
           if team integrate a --strict; then fail 'reintentó con una copia sin revisar'; fi
+          : >"${retained[0]}/../metadata"
+          team inventory
+          assert_contains "$OUTPUT_FILE" 'registro anterior o incompleto'
+          assert_contains "$OUTPUT_FILE" 'mkdir'
+          if team integrate a --strict; then fail 'duplicó la copia sin metadatos'; fi
+          mv "${retained[0]}/.git/MERGE_HEAD" "$FAKE/padre"
+          if team integrate a --strict; then fail 'duplicó una copia sin identidad'; fi
           retained=(.agent-team/hooks.*/checkout)
           [ "${#retained[@]}" = 1 ] && grep -qx propio "${retained[0]}/reporte-hook.txt" || fail 'se duplicó la copia'
           counts 2 0
@@ -398,8 +496,10 @@ SH
   touch "$FAKE/admitido"
   team "${retry[@]}" || fail 'no se pudo repetir el cierre'
   if [ "$1" = E16-retained ]; then
-    grep -qx propio "${retained[0]}/reporte-hook.txt" && grep -qx informe .agent-team/hooks.*/informes/resultado ||
-      fail 'faltan los archivos conservados'
+    grep -qx propio "${retained[0]}/reporte-hook.txt" || fail 'falta el archivo conservado'
+    for hook in pre-merge-commit prepare-commit-msg commit-msg; do
+      grep -qx informe .agent-team/hooks.*/informes/"$hook"/resultado || fail "falta el informe de $hook"
+    done
   fi
   if [ -d "$FAKE/hooks" ]; then
     [ "$(wc -l <"$FAKE/arboles")" -eq 2 ] || fail 'no repitió las pruebas tras resolver el hook'
@@ -511,6 +611,22 @@ case "$CAUSE_MODE" in
   E10-valid) printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-stages) sleep 1.6; printf '<testsuite><testcase name="ok"/></testsuite>' >"${5#--outputFile=}"; exit 0 ;;
   E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
+  E10-cases*)
+    echo 'FAIL tests/demo.test.js'
+    pairs='A:41 B:43'
+    if [ -e "$FAKE/primero" ]; then
+      pairs='B:43 A:41'
+      if [ "$CAUSE_MODE" = E10-cases ]; then pairs='B:41 A:43'; fi
+    fi
+    touch "$FAKE/primero"
+    for pair in $pairs; do
+      printf '  ● total %s\n    Expected: 42\n    Received: %s\n' "${pair%:*}" "${pair#*:}"
+    done
+    printf 'Test Suites: 1 failed, 1 total\nTests: 2 failed, 2 total\n' ;;
+  E10-rust)
+    left=41
+    if [ "$(cat "$FAKE/case")" = beta ]; then left=43; fi
+    printf "thread 'total' panicked at src/lib.rs:32:8:\nassertion left == right failed\n  left: %s\n right: 42\n" "$left" ;;
   E10-order-same)
     order='A B'
     if [ -e "$FAKE/primero" ]; then order='B A'; fi
@@ -594,6 +710,8 @@ CONFIG
     case "$1" in
       E10-cause*) cause="AssertionError: $name" ;;
       E10-jest*) cause="Received: $name" ;;
+      E10-cases*) cause="Received: 41" ;;
+      E10-rust) cause="right: 42" ;;
       E10-order-same) cause="Received: wrong-A" ;;
       E10-long) cause="Received: 000"; assert_contains "$out" "-$name" ;;
       E10-diff) cause="amount" ;;
@@ -609,7 +727,7 @@ CONFIG
       [ "$rc" = 3 ] || fail 'faltó una corrección'
     fi
   done
-  case "$1" in E10|E10-cause|E10-jest|E10-long|E10-diff) counts 5 2 ;; *-same) counts 4 1 ;; esac
+  case "$1" in E10|E10-cause|E10-jest|E10-long|E10-diff|E10-cases|E10-rust) counts 5 2 ;; *-same) counts 4 1 ;; esac
   if [ "$1" = E10-long ] || [ "$1" = E10-diff ]; then
     team review a codex || fail 'tercera revisión'
     rc=0

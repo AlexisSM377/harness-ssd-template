@@ -18,6 +18,10 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `78df057`](plans/052-revision-78df057.md) comprueba los
+cambios en los hooks activos y el mensaje final de Git, limita los
+informes acumulados y compara por separado los fallos dentro de un archivo.
+
 La [revisión de `27ab26b`](plans/051-revision-27ab26b.md) reproduce la rama
 y los padres de la fusión para los hooks, registra sus copias retenidas y
 compara fallos por prueba. Cubre también los auxiliares que cambian de
