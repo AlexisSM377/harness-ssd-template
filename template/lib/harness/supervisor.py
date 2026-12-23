@@ -85,7 +85,7 @@ class Monitor:
 
 
 class HookMonitor:
-    """Presupuesto compartido por todos los informes retenidos del proyecto."""
+    """Presupuesto de informes y parches retenidos de todos los intentos."""
 
     def __init__(self, work):
         self.work = Path(work)
@@ -103,6 +103,11 @@ class HookMonitor:
         for run in self.work.glob('hooks.*'):
             if run.is_symlink() or not run.is_dir():
                 continue
+            for name in ('indice.patch', 'archivos.patch'):
+                patch = run / name
+                if os.path.lexists(patch):
+                    total += owned(patch).st_blocks * 512
+                    reports.append(patch)
             path = run / 'informes'
             if not os.path.lexists(path):
                 continue
@@ -112,10 +117,10 @@ class HookMonitor:
             reports.append(path)
         if total >= self.limit * MIB:
             for path in reports:
-                for item in path.iterdir():
+                for item in (path.iterdir() if path.is_dir() else [path]):
                     print(f'{item}: {allocated(item) // 1024} KiB', file=sys.stderr)
             raise ValueError(f'TEAM_HOOK_OUTPUT_LIMIT_MIB={self.limit}, {total // 1024} KiB acumulados. '
-                             'Revisa y archiva los informes fuera de .agent-team antes de reintentar.')
+                             'Archiva los informes o los pares de parches fuera de .agent-team antes de reintentar.')
 
 
 def group_state(pgid):

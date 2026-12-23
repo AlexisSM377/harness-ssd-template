@@ -18,6 +18,11 @@ se desarrollaría en otro repositorio.
 
 ### Estado de la plantilla
 
+La [revisión de `666f48e`](plans/053-revision-666f48e.md) conserva las
+reglas booleanas de Git, verifica los auxiliares de los hooks, incluye
+los parches en el presupuesto de disco y distingue los mensajes de
+consola de Jest y las causas de pánico de Rust.
+
 La [revisión de `78df057`](plans/052-revision-78df057.md) comprueba los
 cambios en los hooks activos y el mensaje final de Git, limita los
 informes acumulados y compara por separado los fallos dentro de un archivo.

@@ -98,6 +98,47 @@ cp "$tmp/config" init.config.sh
 
 # Competencia entre coordinadores. Todos intentan entrar mientras el titular sigue vivo.
 source scripts/team-control
+(
+  git init -q "$tmp/origen"
+  git init -q "$tmp/copia"
+  cd "$tmp/origen"
+  git config --local --add harness.mergeConfigKey Proyecto.Exigir
+  git config --local --add harness.mergeConfigKey proyecto.vacia
+  git config --local --add harness.mergeConfigKey proyecto.texto
+  printf '\n[proyecto]\n    exigir\n    vacia = ""\n' >>.git/config
+  git config proyecto.texto '  regla "local" # comentario \ fin  '
+  git config proyecto.otra privada
+  merge_config "$tmp/copia/.git/config"
+  [ "$(git -C "$tmp/copia" config --local --bool --get proyecto.exigir)" = true ]
+  [ "$(git -C "$tmp/copia" config --local --bool --get proyecto.vacia)" = false ]
+  [ "$(git -C "$tmp/copia" config --local --get proyecto.texto)" = "$(git config proyecto.texto)" ]
+  if grep -q privada "$tmp/copia/.git/config"; then fail "se copió una clave ajena"; fi
+  git config --add proyecto.texto privado
+  if merge_config >"$tmp/log" 2>&1; then fail "se aceptó una regla ambigua"; fi
+  if grep -q privado "$tmp/log"; then fail "se imprimió el valor de la regla"; fi
+  git config --replace-all proyecto.texto $'primera\nsegunda'
+  if merge_config >"$tmp/log" 2>&1; then fail "se aceptó una regla multilínea"; fi
+
+  mkdir -p .githooks/helpers reglas apps/api
+  echo politica >.githooks/helpers/check
+  ln -s .githooks activos
+  git config core.hooksPath activos
+  git add -A
+  before="$(git write-tree)"
+  ln -sfn reglas activos
+  git add activos
+  after="$(git write-tree)"
+  ln -sfn .githooks activos
+  if (cd apps/api && check_hook_changes "$before" "$after") >"$tmp/log" 2>&1; then
+    fail "cambió el enlace al directorio de hooks"
+  fi
+  grep -q activos "$tmp/log"
+  git add activos
+  echo codigo >apps/api/normal
+  git add apps/api/normal
+  after="$(git write-tree)"
+  (cd apps/api && check_hook_changes "$before" "$after")
+)
 export WORK="$tmp/work"
 export ROOT="$tmp/dev"
 has() { command -v "$1" >/dev/null; }

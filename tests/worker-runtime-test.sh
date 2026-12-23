@@ -23,6 +23,9 @@ jest_cases() {
   local pair
   {
     echo "FAIL tests/demo.test.js${duration:-}"
+    if [ -n "${with_console:-}" ]; then
+      printf '  ● Console\n\n    console.log\n      debug\n    console.error\n      FAIL falso\n      ● otro\n'
+    fi
     for pair in "$@"; do
       printf '  ● total %s\n    Expected: 42\n    Received: %s\n' "${pair%:*}" "${pair#*:}"
     done
@@ -31,6 +34,7 @@ jest_cases() {
 }
 cases="$(jest_cases A:41 B:43)"
 [ "$cases" = "$(jest_cases B:43 A:41)" ]
+[ "$cases" = "$(with_console=1 jest_cases B:43 A:41)" ]
 [ "$cases" != "$(jest_cases B:41 A:43)" ]
 [ "$cases" != "$(jest_cases A:41 B:43 B:43)" ]
 [ "$(footer=1 jest_cases A:41 B:43)" = "$(footer=1 duration=' (6.25 s)' jest_cases B:43 A:41)" ]
@@ -41,6 +45,21 @@ rust="$(rust_assert 41 42)"
 [ "$rust" = "$(rust_assert 41 42)" ]
 [ "$rust" != "$(rust_assert 43 42)" ]
 [ "$rust" != "$(rust_assert 41 44)" ]
+panic_signature() {
+  printf 'thread total (%s) panicked at src/lib.rs:9:5:\ncalled `Result::unwrap()` on an `Err` value: %s\n' "$1" "$2" |
+    failure_signature 19 - raw
+}
+timeout="$(panic_signature 1 Timeout)"
+[ "$timeout" = "$(panic_signature 2 Timeout)" ]
+[ "$timeout" != "$(panic_signature 1 NotFound)" ]
+for broken in 'FAIL demo.js\n  ● Console' 'FAIL demo.js\n  ● Console\n    console.log\n      debug\n  ● total' \
+  'thread total panicked at src/lib.rs:9:5:' 'thread total panicked at src/lib.rs:9:5:\nnote: run with RUST_BACKTRACE=1'; do
+  if printf '%b\n' "$broken" | failure_signature 19 - raw >/dev/null; then exit 1; fi
+done
+console_case() {
+  printf 'FAIL demo.js\n  ● Console\n    Expected: 1\n    Received: %s\n' "$1" | failure_signature 19 - raw
+}
+[ "$(console_case 2)" != "$(console_case 3)" ]
 for broken in '● total A\nExpected: 42\nReceived: 41' 'FAIL demo.js\n● total A\n● total B' 'FAIL demo.js\n● total A\nReceived: 41' 'assertion failed\nleft: 41' 'left: 41\nright: 42'; do
   if printf '%b\n' "$broken" | failure_signature 19 - raw >/dev/null; then exit 1; fi
 done

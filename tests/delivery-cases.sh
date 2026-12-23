@@ -229,6 +229,17 @@ E18-*)
   retry=(integrate a --strict)
   if [[ "$1" = *-run ]]; then retry=(run); fi
   case "$mode" in
+    E18-helper|E18-outside)
+      policy=.githooks/politica.sh
+      if [ "$mode" = E18-outside ]; then policy='reglas locales/politica.sh'; fi
+      mkdir -p "$(dirname "$policy")"
+      printf 'exit 0\n' >"$policy"
+      printf '%s\n' "$policy" >"$FAKE/politica"
+      printf '%s\n' '#!/bin/sh' 'exec sh "$(dirname "$0")/../$(cat "$FAKE/politica")"' >.githooks/pre-merge-commit
+      chmod +x .githooks/pre-merge-commit
+      echo politica >"$FAKE/plan/a-implementer"
+      echo "TEST_CMD='touch \"\$FAKE/probado\"'" >>init.config.sh ;;
+    E18-patch) echo TEAM_HOOK_OUTPUT_LIMIT_MIB=1 >>init.config.sh ;;
     E18-change)
       printf '#!/bin/sh\nexit 0\n' >.githooks/pre-merge-commit
       chmod +x .githooks/pre-merge-commit
@@ -243,7 +254,22 @@ E18-*)
   mkdir "$FAKE/hooks"
   git config core.hooksPath "$FAKE/hooks"
   case "$mode" in
-    E18-change) git config core.hooksPath .githooks ;;
+    E18-change|E18-helper|E18-outside)
+      git config core.hooksPath .githooks
+      if [ "$mode" = E18-outside ]; then git config --local --add harness.mergeHookPath "$policy"; fi ;;
+    E18-bool)
+      git config --local --add harness.mergeConfigKey proyecto.exigir
+      printf '\n[proyecto]\n    exigir\n' >>.git/config
+      cat >"$FAKE/hooks/commit-msg" <<'SH'
+#!/bin/sh
+[ -n "$HARNESS_MERGE_BASE" ] || exit 0
+set -eu
+git diff --cached --name-only | grep -x src-a.txt >/dev/null
+v=$(git config --bool --get proyecto.exigir)
+echo "$v" >>"$FAKE/valores"
+[ "$v" = false ]
+SH
+      chmod +x "$FAKE/hooks/commit-msg" ;;
     E18-config)
       git config --local --add harness.mergeConfigKey proyecto.exigir
       git config --local proyecto.exigir regla-privada
@@ -260,6 +286,19 @@ SH
 if [ -n "$HARNESS_MERGE_BASE" ] && [ ! -e "$FAKE/listo" ]; then printf '   \t\n' >"$1"; fi
 SH
       chmod +x "$FAKE/hooks/commit-msg" ;;
+    E18-patch)
+      echo A >"$FAKE/version"
+      cat >"$FAKE/hooks/pre-merge-commit" <<'SH'
+#!/bin/sh
+set -eu
+echo intento >>"$FAKE/intentos"
+case "$(cat "$FAKE/version")" in
+  A) echo ajuste-A >>src-a.txt ;;
+  B) echo ajuste-B >>src-a.txt; git add src-a.txt; echo extra >>src-a.txt ;;
+  C) python3 -c 'print("x" * 2097152)' >>src-a.txt ;;
+esac
+SH
+      chmod +x "$FAKE/hooks/pre-merge-commit" ;;
     E18-limit)
       cat >"$FAKE/hooks/pre-merge-commit" <<'SH'
 #!/bin/sh
@@ -280,6 +319,17 @@ SH
   }
   veto
   case "$mode" in
+    E18-bool)
+      grep -qx true "$FAKE/valores" || fail 'se perdió el booleano implícito'
+      git config --local proyecto.exigir true
+      veto
+      [ "$(cat "$FAKE/valores")" = "$(printf 'true\ntrue')" ] || fail 'faltó el veto explícito'
+      git config --local proyecto.exigir "" ;;
+    E18-helper|E18-outside)
+      assert_contains "$OUTPUT_FILE" "$policy"
+      [ ! -e "$FAKE/probado" ] && [ ! -e "$FAKE/ejecutado" ] || fail 'ejecutó el candidato sin revisar la política'
+      git checkout "$reviewed" -- "$policy"
+      git commit -qm 'auxiliar revisado' ;;
     E18-change)
       assert_contains "$OUTPUT_FILE" '.githooks/pre-merge-commit'
       [ ! -e "$FAKE/ejecutado" ] || fail 'se ejecutó el hook nuevo'
@@ -294,6 +344,28 @@ SH
       assert_contains "$OUTPUT_FILE" proyecto.exigir
       git config proyecto.exigir permitido ;;
     E18-empty) assert_contains "$OUTPUT_FILE" 'mensaje de fusión vacío' ;;
+    E18-patch)
+      veto
+      assert_contains "$OUTPUT_FILE" 'parche pendiente'
+      copies=(.agent-team/hooks.*/archivos.patch)
+      [ "${#copies[@]}" -eq 1 ] && grep -qx '+ajuste-A' "${copies[0]}" || fail 'parche duplicado o perdido'
+      echo B >"$FAKE/version"
+      veto
+      grep -qx '+ajuste-A' "${copies[0]}" && grep -qx '+ajuste-B' .agent-team/hooks.*/indice.patch &&
+        grep -qx '+extra' .agent-team/hooks.*/archivos.patch || fail 'se perdió la versión distinta'
+      echo C >"$FAKE/version"
+      veto
+      veto
+      assert_contains "$OUTPUT_FILE" TEAM_HOOK_OUTPUT_LIMIT_MIB
+      [ "$(wc -l <"$FAKE/intentos")" -eq 4 ] || fail 'repitió sin espacio'
+      team cleanup --dry-run
+      assert_contains "$OUTPUT_FILE" archivos.patch
+      assert_contains "$OUTPUT_FILE" indice.patch
+      for patch in .agent-team/hooks.*/archivos.patch; do
+        if [ "$(wc -c <"$patch")" -gt 1048576 ]; then mv "$patch" "$FAKE/respaldo"; fi
+      done
+      [ -s "$FAKE/respaldo" ] || fail 'parche grande perdido'
+      echo listo >"$FAKE/version" ;;
     E18-limit)
       first=(.agent-team/hooks.*/informes/pre-merge-commit/informe)
       touch "$FAKE/segundo"
@@ -309,6 +381,11 @@ SH
   team "${retry[@]}" || fail 'no se pudo reintentar'
   [ "$(wc -l <.agent-team/history.tsv)" -eq 1 ] && [ "$(wc -l <"$ledger")" -eq 2 ] &&
     [ -f src-a.txt ] && git diff --quiet HEAD || fail 'entrega incorrecta'
+  if [ "$mode" = E18-bool ]; then
+    [ "$(tail -1 "$FAKE/valores")" = false ] || fail 'cadena vacía convertida a verdadera'
+  elif [ "$mode" = E18-helper ] || [ "$mode" = E18-outside ]; then
+    [ -e "$FAKE/probado" ] && [ -e "$FAKE/ejecutado" ] || fail 'faltó probar la política revisada'
+  fi
   if [ "$mode" = E18-limit ]; then
     team cleanup --dry-run
     assert_contains "$OUTPUT_FILE" 'pre-merge-commit'
@@ -613,6 +690,7 @@ case "$CAUSE_MODE" in
   E10-cause*) echo 'FAIL demo.test.js > comprobación'; echo "AssertionError: $(cat "$FAKE/case")" ;;
   E10-cases*)
     echo 'FAIL tests/demo.test.js'
+    if [ ! -e "$FAKE/primero" ]; then printf '  ● Console\n    console.log\n      debug\n'; fi
     pairs='A:41 B:43'
     if [ -e "$FAKE/primero" ]; then
       pairs='B:43 A:41'
@@ -623,6 +701,10 @@ case "$CAUSE_MODE" in
       printf '  ● total %s\n    Expected: 42\n    Received: %s\n' "${pair%:*}" "${pair#*:}"
     done
     printf 'Test Suites: 1 failed, 1 total\nTests: 2 failed, 2 total\n' ;;
+  E10-unwrap)
+    error=Timeout
+    if [ "$(cat "$FAKE/case")" = beta ]; then error=NotFound; fi
+    printf 'thread total panicked at src/lib.rs:9:5:\ncalled `Result::unwrap()` on an `Err` value: %s\n' "$error" ;;
   E10-rust)
     left=41
     if [ "$(cat "$FAKE/case")" = beta ]; then left=43; fi
@@ -711,6 +793,7 @@ CONFIG
       E10-cause*) cause="AssertionError: $name" ;;
       E10-jest*) cause="Received: $name" ;;
       E10-cases*) cause="Received: 41" ;;
+      E10-unwrap) cause="unwrap()" ;;
       E10-rust) cause="right: 42" ;;
       E10-order-same) cause="Received: wrong-A" ;;
       E10-long) cause="Received: 000"; assert_contains "$out" "-$name" ;;
@@ -727,8 +810,8 @@ CONFIG
       [ "$rc" = 3 ] || fail 'faltó una corrección'
     fi
   done
-  case "$1" in E10|E10-cause|E10-jest|E10-long|E10-diff|E10-cases|E10-rust) counts 5 2 ;; *-same) counts 4 1 ;; esac
-  if [ "$1" = E10-long ] || [ "$1" = E10-diff ]; then
+  case "$1" in E10|E10-cause|E10-jest|E10-long|E10-diff|E10-cases|E10-rust|E10-unwrap) counts 5 2 ;; *-same) counts 4 1 ;; esac
+  if [ "$1" = E10-long ] || [ "$1" = E10-diff ] || [ "$1" = E10-unwrap ]; then
     team review a codex || fail 'tercera revisión'
     rc=0
     team integrate a --strict || rc=$?

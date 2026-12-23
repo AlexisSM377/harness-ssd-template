@@ -127,6 +127,8 @@ elif [ "$role" = implementer ]; then
   rm -f "medio-$f.txt"
   echo "$f" >"src-$f.txt"
   case "$how" in
+    politica)
+      printf '%s\n' 'touch "$FAKE/ejecutado"' 'test -f "$FAKE/listo"' >"$(cat "$FAKE/politica")" ;;
     hook)
       cat >.githooks/pre-merge-commit <<'HOOK'
 #!/bin/sh

@@ -94,13 +94,13 @@ failure_signature() (
   awk -v code="$1" -v mode="${3:-summary}" "$(failure_filter)"'
     function flush_group() {
       if (group != "") {
-        if (expected!=received || pending || (diff && !changes) ||
+        if (expected!=received || pending || panic || (diff && !changes) ||
             (titled && !cause) || (rust_pair && !(left && right))) incomplete=1
         print step, group
         diagnostic=1
       }
       group=header=""; expected=received=block=continuation=pending=diff=changes=0
-      titled=cause=rust=rust_pair=left=right=0
+      titled=cause=rust=rust_pair=left=right=panic=0
     }
     function append_line(s) {
       if (length(group)+length(s)>262144) {incomplete=1; return}
@@ -123,8 +123,30 @@ failure_signature() (
     detail && (mode=="raw" || /^    /) {
       if (mode=="summary") sub(/^    ([0-9]+:)?/, "")
       indented=($0 ~ /^[[:space:]]/)
+      indent=length($0)
       sub(/^[[:space:]]+/, "")
+      indent-=length($0)
       if ($0=="") next
+      # Console también puede ser el nombre de una prueba. Solo ignorar
+      # una sección con métodos de consola y su contenido más sangrado.
+      if (console_title) {
+        console_title=0
+        if (indent>console_indent && /^console[.][[:alpha:]]+[[:space:]]*$/) {
+          console_body=1
+          next
+        }
+        if (suite=="") incomplete=1
+        append_line(suite); append_line("● Console"); titled=1
+      }
+      if (console_body) {
+        if (indent>console_indent) next
+        console_body=0
+      }
+      if (/^●[[:space:]]+Console[[:space:]]*$/) {
+        flush_group()
+        console_title=1; console_indent=indent
+        next
+      }
       # Jest imprime una sola cabecera de archivo para varios casos.
       if (/^●([[:space:]]|$)/) {
         flush_group()
@@ -148,7 +170,17 @@ failure_signature() (
       if (/^assertion / && /failed/) {
         if (!rust && !titled) flush_group()
         if (/left.*right/) rust_pair=1
+        panic=0
         rust=cause=1
+        append_line($0)
+        next
+      }
+      # Rust imprime la causa en la línea posterior a la ubicación del
+      # pánico. Conservarla antes de normalizar tiempos y mensajes genéricos.
+      if (panic) {
+        if (/^(note:|stack backtrace:|thread .* panicked at|test result:|failures:|ELIFECYCLE|FAIL )/ ||
+            /^called .* on .* value:[[:space:]]*$/) incomplete=1
+        panic=0
         append_line($0)
         next
       }
@@ -184,11 +216,11 @@ failure_signature() (
         }
         flush_group()
         if (/^FAIL[[:space:]]/) suite=$0
-        if (msg ~ /panicked at/) rust=1
+        if (msg ~ /panicked at/) {rust=1; panic=($0 ~ /:$/)}
         append_line($0)
         if ($0 !~ /^[[:alpha:]]*Error:/) header=$0
       }
     }
-    END {flush_group(); if (incomplete || !diagnostic) exit 1}
+    END {flush_group(); if (console_title || incomplete || !diagnostic) exit 1}
   ' "$2" | LC_ALL=C sort | git hash-object --stdin
 )

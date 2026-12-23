@@ -1,12 +1,18 @@
 # harness-sdd-template — Status
 
-**Última actualización**: 2026-12-22
+**Última actualización**: 2026-12-23
 **Versión**: Harness SDD 2.1 — `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
 **Pruebas**: 30 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Auditoría sobre `666f48e`
+
+La [revisión 053](plans/053-revision-666f48e.md) cubre las reglas booleanas
+y los auxiliares de Git, el presupuesto de recuperación de los hooks y
+los diagnósticos de Jest y Rust.
 
 ## Auditoría sobre `78df057`
 

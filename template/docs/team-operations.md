@@ -142,10 +142,21 @@ mismo archivo de mensaje.
 | `HARNESS_MERGE_HEAD` | Commit del candidato probado |
 | `HARNESS_HOOK_OUTPUT` | Directorio de informes exclusivo del hook, fuera del checkout |
 
-Si la tarea modifica un hook de cierre en la ruta activa de Git, la
-integración se detiene con el nombre y el tipo de cambio. Revisa el diff
-y aplica la política por separado en la rama destino antes de reintentar.
+Si la tarea modifica cualquier archivo versionado del directorio activo
+de hooks, la integración se detiene antes de probar el candidato. El aviso
+identifica la ruta y el tipo de cambio. Revisa el diff y aplica la política
+por separado en la rama destino antes de reintentar.
 El mensaje final debe contener texto después de ejecutar los hooks.
+
+Si el hook usa reglas fuera de esa carpeta, declara cada archivo o
+directorio versionado que deba revisarse por separado. Las rutas son
+literales y relativas a la raíz Git. El coordinador no puede deducir
+las dependencias externas de un script arbitrario.
+
+```bash
+git config --local --add harness.mergeHookPath reglas/politica.sh
+git config --local --add harness.mergeHookPath "reglas compartidas"
+```
 
 Para que una regla consulte una clave local como `proyecto.exigir`,
 declárala una vez en el repositorio principal.
@@ -156,8 +167,11 @@ bash scripts/harness team doctor
 ```
 
 Cada clave debe ser una opción del proyecto de la forma `seccion.clave`,
-con un único valor local de una línea. Si falta, el diagnóstico indica
-la clave y se bloquea la entrega. El valor se incorpora a la configuración
+con una única declaración local de una línea. En la sección `[proyecto]`,
+`exigir` y `exigir = true` son verdaderos para Git, mientras que
+`exigir = ""` es falso. La copia conserva esa distinción. Si falta una
+clave o Git interpreta de forma distinta la copia, se bloquea la entrega.
+El valor se incorpora a la configuración
 privada durante el hook y se retira al terminar, incluso si hay veto.
 Declara solo opciones de política sin secretos. Los hooks se ejecutan
 con los permisos del usuario y pueden leerlas. Revisa las reglas que
@@ -170,6 +184,9 @@ también la copia temporal para examinarlos. Revisa los parches antes de
 aplicar cambios en la rama de trabajo. Si decides cambiar la implementación,
 pide una nueva revisión. Si ajustas el hook y el código aprobado sigue
 intacto, repite la integración para volver a probarlo con la misma reserva.
+El coordinador avisa si hay parches pendientes para el mismo candidato.
+Si coinciden la base, el árbol, el hook y ambos parches, conserva el par
+anterior. Si cambia alguno de los dos parches, guarda otra versión del par.
 
 `team inventory` y `team cleanup --dry-run` muestran las copias de hooks,
 su tamaño, antigüedad, candidato y motivo. Una copia pendiente bloquea
@@ -184,12 +201,14 @@ estimación del tamaño de los archivos del árbol. Los informes generados
 pueden requerir espacio adicional.
 
 Cada hook puede guardar sus informes en `$HARNESS_HOOK_OUTPUT`. El
-inventario desglosa el espacio por productor. Al alcanzar el presupuesto
-acumulado se interrumpe el hook y se bloquean nuevos intentos. Archiva
-los informes que quieras conservar fuera de `.agent-team` y vuelve a
-consultar `team inventory`. Reconocer una copia mantiene sus informes en
-el cómputo. El supervisor mide al empezar, durante la ejecución y al
-terminar. Una escritura rápida puede superar el límite entre mediciones.
+inventario desglosa el espacio por productor, archivo heredado y parche.
+Al alcanzar el presupuesto acumulado se bloquean nuevos intentos. Archiva
+los informes o los pares de parches con sus metadatos fuera de `.agent-team`
+y vuelve a consultar `team inventory`. Reconocer una copia mantiene sus
+archivos en el cómputo. El supervisor mide al empezar, durante la ejecución
+y al terminar. Los parches se miden después de guardarlos completos para
+permitir su recuperación. Un parche o una escritura rápida pueden superar
+el límite entre mediciones.
 Mantén un margen libre en el volumen.
 
 Si la base avanza durante las pruebas, el coordinador deshace el cierre
@@ -420,9 +439,10 @@ positivos por sí solos tampoco justifican gastar otra ronda.
 Antes de recortar el resumen, el coordinador calcula una firma local del
 registro depurado. Asocia las comparaciones `Expected:` y `Received:` y
 las líneas de diferencias de Jest al archivo y a cada título `●`.
-En las aserciones de Rust incluye los dos valores `left` y `right`.
-Ordena los grupos
-y conserva los duplicados. Un cambio de orden entre pruebas no abre
+Reconoce la sección `● Console` por sus métodos de consola y su sangría.
+En Rust incluye los valores `left` y `right` de las aserciones y la causa
+que sigue a la ubicación de un pánico, incluidos los errores de `unwrap()`.
+Ordena los grupos y conserva los duplicados. Un cambio de orden no abre
 otra ronda. Si el registro alcanza el límite, una comparación está
 incompleta o un grupo supera 262 144 caracteres, solicita revisión.
 Se mantienen los límites de rondas y presupuesto.
@@ -431,7 +451,7 @@ Se mantienen los límites de rondas y presupuesto.
 |---|---|
 | `TEAM_WORKTREE_LIMIT_MIB` | Tope de la copia completa, incluido su contenido inicial. Cero desactiva este tope. |
 | `TEAM_OUTPUT_LIMIT_MIB` | Tope separado de las salidas de la ejecución. Cero lo desactiva. |
-| `TEAM_HOOK_OUTPUT_LIMIT_MIB` | Tope acumulado de informes de hooks. Hereda `TEAM_OUTPUT_LIMIT_MIB` si se configuró. En otro caso aplica 256 MiB. Cero desactiva este tope. |
+| `TEAM_HOOK_OUTPUT_LIMIT_MIB` | Tope acumulado de informes y parches de hooks. Hereda `TEAM_OUTPUT_LIMIT_MIB` si se configuró. En otro caso aplica 256 MiB. Cero desactiva este tope. |
 | `WORKTREE_GROWTH_MIB=auto` | Guarda el pico observado de copia y salidas. Reserva por plaza el máximo de las últimas 20 ejecuciones cerradas con medición más un 25 %, redondeado hacia arriba. Sin muestras aporta cero. |
 
 Para una primera compilación grande conviene fijar un margen numérico.

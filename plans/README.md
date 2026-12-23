@@ -1,6 +1,6 @@
 # Implementation Plans
 
-Plans 032–052 cover changes after `v2.0.0`. This repository maintains the
+Plans 032–053 cover changes after `v2.0.0`. This repository maintains the
 template and its Bash commands. A standalone CLI/TUI would be a separate
 project. See the [operations guide](../template/docs/team-operations.md)
 for configuration and limitations.
@@ -33,7 +33,8 @@ subagents — repo is small enough for a direct pass).
 | 038  | [Piloto de suscripciones](038-piloto-suscripciones.md) | P1 | M | 037 | Lecturas reales de cuota y ciclo de ejemplo |
 | 039  | [Revisión de integración F01–F08](039-revision-integracion.md) | P1 | M | 038 | Integrado en `f4c60ac` |
 | 040 | [Auditoría de main M01–M05](040-revision-main.md) | P1 | M | 039 | Integrado en `main` |
-| 052 | [Reglas de fusión, diagnósticos y disco sobre 78df057](052-revision-78df057.md) | P1 | M | 051 | Validación local |
+| 053 | [Políticas y recuperación sobre 666f48e](053-revision-666f48e.md) | P1 | M | 052 | Validación local |
+| 052 | [Reglas de fusión, diagnósticos y disco sobre 78df057](052-revision-78df057.md) | P1 | M | 051 | Integrado en `666f48e` |
 | 051 | [Contexto de Git y reintentos sobre 27ab26b](051-revision-27ab26b.md) | P1 | M | 050 | Integrado en `78df057` |
 | 050 | [Hooks, diagnósticos e informes sobre f39a121](050-revision-f39a121.md) | P1 | M | 049 | Integrado en `27ab26b` |
 | 049 | [Publicación y diagnóstico sobre a3e7911](049-revision-a3e7911.md) | P1 | M | 048 | Integrado en `f39a121` |

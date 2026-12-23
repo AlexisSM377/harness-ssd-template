@@ -38,7 +38,8 @@ run_output() {
 }
 
 allocated_kib() {
-  [ -d "$1" ] && [ ! -L "$1" ] && du -skx "$1" 2>/dev/null | awk 'NR==1 {print $1}' || printf '?'
+  [ ! -L "$1" ] && { [ -d "$1" ] || [ -f "$1" ]; } &&
+    du -skx "$1" 2>/dev/null | awk 'NR==1 {print $1}' || printf '?'
 }
 
 # Las carpetas de hooks son de recuperación manual. El árbol identifica
@@ -51,7 +52,6 @@ hook_inventory() {
       HARNESS_GUARD_HOOK_OUTPUT="$(config_value TEAM_OUTPUT_LIMIT_MIB strict)" || return 1
     fi
     export HARNESS_GUARD_HOOK_OUTPUT="${HARNESS_GUARD_HOOK_OUTPUT:-256}"
-    python3 -I "$ROOT/lib/harness/supervisor.py" --hook "$WORK" || return 1
   fi
   now="$(date +%s)"
   for dir in "$WORK"/hooks.*; do
@@ -84,6 +84,11 @@ hook_inventory() {
       fi
     fi
     if [ -n "${1:-}" ]; then
+      if [ -z "${3:-}" ] && [ "$state" = pendiente ] &&
+         [ "$tree" = "$1" ] && [ "$base" = "$2" ] &&
+         { [ -s "$dir/indice.patch" ] || [ -s "$dir/archivos.patch" ]; }; then
+        printf 'Aviso de parche pendiente de %s para este candidato en %q. Revisa team inventory.\n' "$hook" "$dir" >&2
+      fi
       if { [ "$unknown" = 1 ] || { [ "$tree" = "$1" ] && [ "$base" = "$2" ]; }; } && [ "$state" = pendiente ] &&
          { [ -e "$path" ] || [ -L "$path" ]; }; then
         printf 'Copia de hooks pendiente en %q. Revisa los archivos antes de repetir. Para reconocerla sin borrarla usa mkdir %q\n' "$path" "$dir/revisado" >&2
@@ -94,19 +99,29 @@ hook_inventory() {
     age="?"
     if [[ "$created" =~ ^[0-9]{1,12}$ ]]; then age=$(( (now-10#$created)/60 )); fi
     size="$(allocated_kib "$dir")"
-    if [ ! -d "$path" ]; then path="$dir"; state="sin checkout"; fi
+    if [ ! -d "$path" ]; then
+      path="$dir"
+      if [ ! -s "$dir/indice.patch" ] && [ ! -s "$dir/archivos.patch" ]; then state="sin checkout"; fi
+    fi
     printf 'hooks %s · %s KiB · %s min · %s · %s · candidato %s · %s · %q\n' \
       "${dir##*/}" "$size" "$age" "$hook" "$state" "$candidate" "$reason" "$path"
     if [ "$state" = pendiente ]; then
-      printf '  Tras revisar la copia, reconócela sin borrarla con mkdir %q\n' "$dir/revisado"
+      printf '  Tras revisar los archivos, reconócelos sin borrarlos con mkdir %q\n' "$dir/revisado"
     fi
+    for report in "$dir/indice.patch" "$dir/archivos.patch"; do
+      [ -f "$report" ] && [ ! -L "$report" ] || continue
+      printf '  Parche %s · %s KiB · %q\n' "${report##*/}" "$(allocated_kib "$report")" "$report"
+    done
     if [ -d "$dir/informes" ] && [ ! -L "$dir/informes" ]; then
-      for report in "$dir"/informes/*; do
-        [ -d "$report" ] && [ ! -L "$report" ] || continue
+      for report in "$dir"/informes/{*,.[!.]*,..?*}; do
+        { [ -d "$report" ] || [ -f "$report" ]; } && [ ! -L "$report" ] || continue
         printf '  Informe %s · %s KiB · %q\n' "${report##*/}" "$(allocated_kib "$report")" "$report"
       done
     fi
   done
+  if [ -n "${1:-}" ]; then
+    python3 -I "$ROOT/lib/harness/supervisor.py" --hook "$WORK" || return 1
+  fi
   return 0
 }
 

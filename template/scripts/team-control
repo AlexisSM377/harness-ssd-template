@@ -77,57 +77,98 @@ team_lock() {
 # No ejecutar una política introducida en la misma entrega que debe validar.
 # La ruta es la del repositorio principal, también en proyectos anidados.
 check_hook_changes() {
-  local top hooks rel changes
+  local top hooks original changes paths path rc=0
   top="$(git rev-parse --show-toplevel)" &&
+    original="$(git -C "$top" rev-parse --git-path hooks)" &&
     hooks="$(git rev-parse --path-format=absolute --git-path hooks)" || return 1
+  # El directorio completo incluye scripts auxiliares y archivos de reglas.
   case "$hooks/" in
-    "$top/.git/"*) return 0 ;;
-    "$top/"*) rel="${hooks#"$top"/}/" ;;
-    *) return 0 ;;
+    "$top/.git/"*) ;;
+    "$top/") set -- "$@" . ;;
+    "$top/"*) set -- "$@" "${hooks#"$top"/}" ;;
   esac
-  changes="$(git -C "$top" --literal-pathspecs diff --no-renames --name-status "$1" "$2" -- \
-    "${rel}pre-merge-commit" "${rel}prepare-commit-msg" "${rel}commit-msg" \
-    "${rel}pre-commit" "${rel}post-commit" "${rel}post-merge" "${rel}reference-transaction" \
-    "${rel}post-index-change" "${rel}post-checkout")" || return 1
+  # --path-format=absolute resuelve enlaces. Cambiar el enlace versionado
+  # también puede sustituir la política sin tocar su destino anterior.
+  case "$original" in /*) ;; *) original="$top/$original" ;; esac
+  while [[ "$original" = "$top/"* ]]; do
+    if [ -L "$original" ]; then set -- "$@" "${original#"$top"/}"; fi
+    original="${original%/*}"
+  done
+  # Dependencias versionadas fuera de esa carpeta. Interpretar cada ruta
+  # literalmente desde la raíz Git, incluso si contiene espacios o comodines.
+  paths="$(git config --local --get-all harness.mergeHookPath && printf .)" || rc=$?
+  if [ "$rc" = 0 ]; then
+    while IFS= read -r path; do
+      case "/$path/" in
+        //*|*/../*|*/./*|*/.git/*|*$'\r'*)
+          echo 'harness.mergeHookPath requiere una ruta relativa a la raíz Git' >&2
+          return 1 ;;
+      esac
+      set -- "$@" "$path"
+    done <<<"${paths%$'\n.'}"
+  elif [ "$rc" != 1 ]; then return 1
+  fi
+  [ "$#" -gt 2 ] || return 0
+  changes="$(git -C "$top" --literal-pathspecs diff --no-renames --name-status "$1" "$2" -- "${@:3}")" || return 1
   if [ -n "$changes" ]; then
     printf 'Cambia la política de hooks de Git. Revisa y aplica el cambio por separado antes de integrar.\n%s\n' "$changes" >&2
     return 1
   fi
 }
 
-# Solo se admiten opciones simples de proyecto elegidas en la base. El
-# valor nunca forma parte de la línea de órdenes ni del diagnóstico.
+# Git distingue una clave implícita de una cadena vacía en la salida -z.
+# Leer solo opciones autorizadas y verificar el resultado con el propio Git.
 merge_config() {
-  local keys key value rc=0
-  keys="$(git config --local --get-all harness.mergeConfigKey)" || rc=$?
+  local rc=0
+  git config --local --get-all harness.mergeConfigKey >/dev/null || rc=$?
   if [ "$rc" = 1 ]; then return 0; fi
   [ "$rc" = 0 ] || return 1
-  while IFS= read -r key; do
-    if ! [[ "$key" =~ ^[a-zA-Z][a-zA-Z0-9-]*\.[a-zA-Z][a-zA-Z0-9-]*$ ]]; then
-      echo 'Clave inválida en harness.mergeConfigKey' >&2
-      return 1
-    fi
-    case "$(printf '%s' "${key%%.*}" | tr '[:upper:]' '[:lower:]')" in
-      core|include|includeif|credential|http|alias|filter|remote|harness|extensions)
-        echo "Usa una clave propia del proyecto en harness.mergeConfigKey" >&2
-        return 1 ;;
-    esac
-    value="$(git config --local --get "$key" && printf .)" ||
-      { echo "Falta la clave local de Git requerida por los hooks: $key" >&2; return 1; }
-    value="${value%$'\n.'}"
-    # Una regla por clave. Rechazar valores múltiples o multilínea en
-    # vez de alterar su significado o inyectar otra sección de Git.
-    if [[ "$value" = *$'\n'* || "$value" = *$'\r'* ]] ||
-       [ "$(git config --local --get-all "$key" | wc -l)" -ne 1 ]; then
-      echo "Se requiere un valor local único de una línea para $key" >&2
-      return 1
-    fi
-    if [ -n "${1:-}" ]; then
-      value="${value//\\/\\\\}"
-      value="${value//\"/\\\"}"
-      printf '\n[%s]\n\t%s = "%s"\n' "${key%%.*}" "${key#*.}" "$value" >>"$1" || return 1
-    fi
-  done <<<"$keys"
+  python3 -I - "${1:-}" <<'PY'
+import re
+import subprocess
+import sys
+
+def read(scope, pattern):
+    result = subprocess.run(['git', 'config', *scope, '--null', '--get-regexp', pattern],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode == 1:
+        return []
+    if result.returncode or not result.stdout.endswith(b'\0'):
+        sys.exit('No se pudo verificar la configuración de los hooks')
+    return result.stdout[:-1].split(b'\0')
+
+local = ['--local']
+keys = read(local, r'^harness\.mergeconfigkey$')
+if not keys:
+    sys.exit('No se pudo verificar harness.mergeConfigKey')
+entries = {}
+for declaration in keys:
+    key = declaration.partition(b'\n')[2]
+    if not re.fullmatch(rb'[a-zA-Z][a-zA-Z0-9-]*\.[a-zA-Z][a-zA-Z0-9-]*', key):
+        sys.exit('Clave inválida en harness.mergeConfigKey')
+    section, name = key.split(b'.')
+    if section.lower() in b'core include includeif credential http alias filter remote harness extensions'.split():
+        sys.exit('Usa una clave propia del proyecto en harness.mergeConfigKey')
+    pattern = '^' + re.escape(key.decode('ascii').lower()) + '$'
+    values = read(local, pattern)
+    if not values:
+        sys.exit('Falta la clave local de Git requerida por los hooks: ' + key.decode('ascii'))
+    _, explicit, value = values[0].partition(b'\n')
+    if len(values) != 1 or b'\r' in value or b'\n' in value:
+        sys.exit('Se requiere un valor local único de una línea para ' + key.decode('ascii'))
+    line = b'\n[' + section + b']\n\t' + name
+    if explicit:
+        line += b' = "' + value.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
+    entries[pattern] = (values, line + b'\n')
+
+if sys.argv[1]:
+    with open(sys.argv[1], 'ab') as dest:
+        for _, line in entries.values():
+            dest.write(line)
+    for pattern, (values, _) in entries.items():
+        if read(['--file', sys.argv[1]], pattern) != values:
+            sys.exit('Git interpretó una regla de forma distinta en la copia de hooks')
+PY
 }
 
 # También git config --local debe leer la regla. Restaurar la configuración
@@ -141,6 +182,38 @@ run_merge_hook() (
   trap 'mv -f "$tmp" "$config" || exit 1' EXIT
   merge_config "$config" &&
     python3 -I "$ROOT/lib/harness/supervisor.py" --hook "$WORK" "$@"
+)
+
+# El índice y las ediciones posteriores forman una sola versión recuperable.
+# Comparar ambas salidas en flujo antes de reservar disco para otra copia.
+save_hook_patches() (
+  set -o pipefail
+  local dest="$1" tree="$2" base="$3" hook="$4" prior prev_tree prev_base prev_hook
+  shift 4
+  local -a diff=("$@" diff --no-ext-diff --no-textconv --binary)
+  for prior in "$WORK"/hooks.*; do
+    [ "$prior" != "$dest" ] && [ -d "$prior" ] && [ ! -L "$prior" ] &&
+      [ -f "$prior/metadata" ] && [ ! -L "$prior/metadata" ] &&
+      [ -f "$prior/indice.patch" ] && [ ! -L "$prior/indice.patch" ] &&
+      [ -f "$prior/archivos.patch" ] && [ ! -L "$prior/archivos.patch" ] || continue
+    { read -r prev_tree && read -r prev_base && read -r _ && read -r _ &&
+      read -r prev_hook; } <"$prior/metadata" || continue
+    if [ "$prev_tree" = "$tree" ] && [ "$prev_base" = "$base" ] && [ "$prev_hook" = "$hook" ] &&
+       "${diff[@]}" --cached "$tree" -- | cmp -s "$prior/indice.patch" - &&
+       "${diff[@]}" -- | cmp -s "$prior/archivos.patch" -; then
+      echo "$hook repitió los mismos cambios. Se conservan los parches de $prior"
+      return 0
+    fi
+  done
+  set -C
+  "${diff[@]}" --cached "$tree" -- >"$dest/indice.patch" &&
+    "${diff[@]}" -- >"$dest/archivos.patch" || return 1
+  echo "$hook cambió el candidato. Revisa los parches en $dest y vuelve a probar antes de integrar."
+  # Conservar los dos parches completos incluso si el último supera el tope.
+  # El veto ya detiene esta entrega y el siguiente intento comprobará el total.
+  if ! python3 -I "$ROOT/lib/harness/supervisor.py" --hook "$WORK"; then
+    echo "Revisa el espacio y los parches antes de intentar otra entrega."
+  fi
 )
 
 # Referencias privadas para que un hook pueda consultar la rama real de
@@ -200,9 +273,7 @@ merge_hooks() (
        [ "$("${cmd[@]}" write-tree)" != "$tree" ] ||
        ! "${cmd[@]}" diff --quiet -- ||
        [ -s "$dir/nuevos" ]; then
-      "${cmd[@]}" diff --no-ext-diff --no-textconv --binary --cached "$tree" -- >"$dir/indice.patch" || return 1
-      "${cmd[@]}" diff --no-ext-diff --no-textconv --binary -- >"$dir/archivos.patch" || return 1
-      echo "$hook cambió el candidato. Revisa los parches en $dir y vuelve a probar antes de integrar."
+      save_hook_patches "$dir" "$tree" "$base" "$hook" "${cmd[@]}" || return 1
       reason="parches para revisión"
       if [ -s "$dir/nuevos" ] || [ "$("${cmd[@]}" rev-parse HEAD)" != "$base" ]; then
         reason="archivos nuevos o cambio de HEAD"
@@ -237,7 +308,7 @@ prepare_publication() {
   check_hook_changes "$2" "$1" || return 1
   hooks="$(git rev-parse --path-format=absolute --git-path hooks)" || return 1
   if [ -x "$hooks/pre-merge-commit" ] || [ -x "$hooks/prepare-commit-msg" ] || [ -x "$hooks/commit-msg" ]; then
-    hook_inventory "$1" "$2" || return 1
+    hook_inventory "$1" "$2" recheck || return 1
     estimate="$(git ls-tree -rl "$1" | awk '$2=="blob" {n+=int(($4+4095)/4096)} END {print int(n/256)+1}')" || return 1
     disk_room "$WORK" "$estimate" || { echo "$DISK_REASON" >&2; return 1; }
   fi

@@ -20,6 +20,16 @@ mkdir "$tmp/cache"
 AGENT_TEAM_MIN_FREE_MIB=0 AGENT_TEAM_MIN_FREE_RAM_MIB=0 team resources >"$tmp/summary"
 grep -Fq 'Recursos suficientes' "$tmp/summary"
 if ! command -v python3 >/dev/null; then echo 'SKIP: falta Python para artefactos'; exit 0; fi
+mkdir -p "$WORK/hooks.anterior/informes"
+dd if=/dev/zero of="$WORK/hooks.anterior/informes/resultado" bs=1048576 count=2 2>/dev/null
+team cleanup --dry-run >"$tmp/heredado"
+grep -Fq 'informes/resultado' "$tmp/heredado"
+if HARNESS_GUARD_HOOK_OUTPUT=1 python3 -I lib/harness/supervisor.py --hook "$WORK" 2>"$tmp/exceso"; then
+  echo 'El informe heredado quedó fuera del presupuesto' >&2
+  exit 1
+fi
+grep -Fq 'informes/resultado' "$tmp/exceso"
+mv "$WORK/hooks.anterior/informes/resultado" "$tmp/respaldo"
 for task in activa ajena alterada enlace externa ocupada vencida; do
   id="$(new_inventory "$task")"
   dir="$WORK/runs/$id"
