@@ -1,7 +1,7 @@
 # harness-sdd-template — Status
 
-**Última actualización**: 2026-12-23
-**Versión**: Harness SDD 2.2 — preparada, sin etiquetar. Última publicada: `v2.1.0`
+**Última actualización**: 2026-12-24
+**Versión**: Harness SDD 2.2.0 (`v2.2.0`)
 **Licencia**: MIT (`LICENSE`)
 **Pruebas**: 34 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
@@ -136,7 +136,7 @@ confirmó las 28 suites en Ubuntu y macOS, con Go nativo en ambos sistemas.
 ## Auditoría de main sobre `f4c60ac`
 
 Las [regresiones M01–M05](plans/040-revision-main.md) se ejecutan con
-`bash tests/main-review-test.sh`. La última etiqueta publicada sigue siendo
+`bash tests/main-review-test.sh`. La última etiqueta publicada entonces era
 `v2.1.0`.
 
 ## Revisión de integración sobre `7353eec`

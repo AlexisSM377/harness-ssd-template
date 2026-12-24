@@ -1,6 +1,6 @@
 # Novedades
 
-## v2.2.0 (preparada, sin publicar)
+## v2.2.0 (24 de diciembre de 2026)
 
 Desde la `v2.1.0`. Cómo pasar a ella: [actualizar.md](actualizar.md).
 
