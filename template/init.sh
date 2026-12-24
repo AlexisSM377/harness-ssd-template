@@ -49,11 +49,17 @@ EXTERNAL_INPUT_CHECKS="${EXTERNAL_INPUT_CHECKS:-}"
 EXTERNAL_INPUT_CHECKS="${EXTERNAL_INPUT_CHECKS//[[:space:]]/ }"
 SKIPPED_CHECKS=""
 
-# Perfil (HARNESS_PROFILE en init.config.sh): lite, standard o full. Cada uno
-# exige un mínimo de controles, que se suma a REQUIRED_CHECKS. Entre el del
+# Perfil (HARNESS_PROFILE en init.config.sh): eco, lite, standard o full. Cada
+# uno exige un mínimo de controles, que se suma a REQUIRED_CHECKS. Entre el del
 # proyecto y el del entorno gana el más exigente. Vacío = como siempre.
+# Eco exige lo mismo que lite, pero no repite lo que ya pasó con el mismo
+# código (recibos) y resume la salida. Un RESULT_CACHE="" del proyecto lo respeta.
 EFFECTIVE_PROFILE="$(strictest_profile "${HARNESS_PROFILE:-}" "$PROFILE_FROM_ENV")" || exit 1
 case "$EFFECTIVE_PROFILE" in
+  eco)
+    PROFILE_CHECKS="test"
+    RESULT_CACHE="${RESULT_CACHE-build test lint typecheck}"
+    if [ -z "${CI:-}" ]; then HARNESS_COMPACT="${HARNESS_COMPACT:-1}"; fi ;;
   lite) PROFILE_CHECKS="test" ;;
   standard) PROFILE_CHECKS="build test" ;;
   full) PROFILE_CHECKS="build test lint typecheck format audit" ;;
@@ -98,21 +104,38 @@ redact() {
 # Recibos (RESULT_CACHE en init.config.sh): si un paso ya pasó con el mismo
 # código (lo versionado, lo cambiado y lo nuevo sin ignorar), el mismo comando
 # y el mismo perfil, no se repite. Nunca en CI, ni con perfil full, ni con
-# HARNESS_FRESH=1 (lo pone agent-team al integrar y al revisor), ni fuera de git.
+# HARNESS_FRESH=1 (lo pone agent-team al integrar y, salvo en eco, al revisor),
+# ni fuera de git.
+# La clave es el contenido del árbol, esté o no en un commit: guardar el mismo
+# código no invalida lo probado. Los informes y la trazabilidad se escriben
+# después de probar y no son código: no cuentan.
 receipt_key() ( # paso comando
   set -o pipefail
-  local file hash
-  {
-    printf 'v4:%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" "${TEST_REPORT_FORMAT:-tap}"
-    git rev-parse --verify 'HEAD^{tree}' || exit 1
-    git diff --no-ext-diff --no-textconv HEAD --binary -- || exit 1
-    git ls-files -o --exclude-standard -z |
-      while IFS= read -r -d '' file; do
-        [ -f "$file" ] && [ ! -L "$file" ] || exit 1
-        hash="$(git hash-object --no-filters -- "$file")" || exit 1
-        printf '%s\0%s\0' "$file" "$hash"
-      done || exit 1
-  } | git hash-object --stdin
+  local file index objects tree tmp
+  git rev-parse --verify -q 'HEAD^{tree}' >/dev/null || exit 1
+  # Un enlace o un repositorio anidado sin versionar apunta a contenido que
+  # Git no ve. Lo mismo un submódulo con cambios propios.
+  git ls-files -o --exclude-standard -z |
+    while IFS= read -r -d '' file; do
+      [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+    done || exit 1
+  git status --porcelain=v2 --untracked-files=no --ignore-submodules=none |
+    awk '$1 ~ /^[12u]$/ && $3 ~ /^S/ && $3 ~ /[MU]/ {dirty=1} END {exit dirty}' || exit 1
+  index="$(git rev-parse --git-path index)" || exit 1
+  objects="$(cd "$(git rev-parse --git-path objects)" && pwd)" || exit 1
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-recibo.XXXXXX")" || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir "$tmp/objects"
+  # -p: Git compara la fecha del índice para volver a leer lo recién cambiado.
+  if [ -f "$index" ]; then cp -p "$index" "$tmp/index" || exit 1; fi
+  # Índice y objetos temporales: el repositorio del proyecto no se toca.
+  export GIT_INDEX_FILE="$tmp/index" GIT_OBJECT_DIRECTORY="$tmp/objects"
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects${GIT_ALTERNATE_OBJECT_DIRECTORIES:+:$GIT_ALTERNATE_OBJECT_DIRECTORIES}"
+  git add -A -- :/ || exit 1
+  git rm -r -q -f --cached --ignore-unmatch -- 'progress/*.md' 'specs/*/traceability.md' 'specs/*/tasks.md' || exit 1
+  tree="$(git write-tree --missing-ok)" || exit 1
+  printf 'v5:%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" \
+    "${TEST_REPORT_FORMAT:-tap}" "${receipt_scope:-}" "$tree" | git hash-object --stdin
 )
 
 run_step() { # paso comando
@@ -138,8 +161,8 @@ run_step() { # paso comando
   # Sin "||": dentro de él bash ignoraría set -e y un fallo a mitad del
   # comando no pararía. Si falla, init.sh termina aquí, como antes
   rm -f "$receipt"
-  if [ "$1" = test ] && [[ " $REQUIRED_CHECKS " = *" test "* ]]; then
-    run_required_tests "$2"
+  if [ "$1" = test ]; then
+    run_tests "$2"
   else
     run_step_now "$1" "$2"
   fi
@@ -153,15 +176,20 @@ run_step() { # paso comando
   fi
 }
 
-# Un archivo nuevo por ejecución. Se comprueba el detalle de los casos.
-run_required_tests() (
+# Un archivo nuevo por ejecución. Se comprueba el detalle de los casos. Si las pruebas
+# no son obligatorias, basta el código de salida, pero el comando recibe igual la ruta.
+run_tests() (
   local report count
   report="$(mktemp -d "${TMPDIR:-/tmp}/harness-tests.XXXXXX")"
   trap 'rm -rf "$report"' EXIT
   export HARNESS_TEST_REPORT="$report/results"
   (run_step_now test "$1")
-  count="$(bash scripts/validate-test-report "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT")" ||
-    fail "Faltan pruebas acreditadas. Revisa HARNESS_TEST_REPORT y TEST_REPORT_FORMAT en docs/verification.md"
+  if [[ " $REQUIRED_CHECKS " != *" test "* ]]; then
+    count="$(bash scripts/validate-test-report "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT" 2>/dev/null)" || return 0
+  else
+    count="$(bash scripts/validate-test-report "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT")" ||
+      fail "Faltan pruebas acreditadas. Revisa HARNESS_TEST_REPORT y TEST_REPORT_FORMAT en docs/verification.md"
+  fi
   echo "  Pruebas acreditadas: $count"
 )
 
@@ -379,7 +407,7 @@ echo "→ Verificando coherencia del harness..."
 [ -f scripts/format ]        || fail "scripts/format no encontrado"
 [ -f scripts/setup-tools ]   || fail "scripts/setup-tools no encontrado"
 [ -f .claude/hooks/format ]  || fail ".claude/hooks/format no encontrado (formatea lo que edita el agente; ver skill harness-code-format)"
-[ -f .claude/hooks/guard ]   || fail ".claude/hooks/guard no encontrado (guardián de secretos y skills; ver README §Permisos)"
+[ -f .claude/hooks/guard ]   || fail ".claude/hooks/guard no encontrado (guardián de secretos y skills; ver docs/guia.md §Permisos)"
 [ -f progress/current.md ]   || fail "progress/current.md no encontrado"
 [ -d specs ]                 || fail "specs/ no encontrado"
 [ -d specs/_template ]       || fail "specs/_template/ no encontrado"
@@ -422,6 +450,15 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
   if [ -d .githooks ] && [ "$(git config --get core.hooksPath || true)" != .githooks ]; then
     warn "Hooks de git del harness sin activar (secretos, skills y push forzado con Codex, Gemini u otros): bash scripts/harness hooks"
   fi
+fi
+
+# Antes de main, una rama de prueba. En CI se comprueba main tal cual.
+if [ -z "${CI:-}" ] && [ -f scripts/work-branch ] && ! bash scripts/work-branch guard >/dev/null 2>&1; then
+  warn "Estás en la rama principal: antes de cambiar nada, bash scripts/harness branch"
+fi
+if [ "${DEPLOY_ENABLED:-}" != 1 ] &&
+  grep -Eq '(docker|podman)( -[^ ]+)* +((image|buildx|builder) +)?(build|bake)( |$)|(docker |docker-|podman-)compose( [^;&|]*)? (build|--build)( |$)' <<<"${INSTALL_CMD:-} ; ${BUILD_CMD:-} ; ${TEST_CMD:-} "; then
+  warn "init.config.sh construye una imagen en cada verificación, y eso frena el desarrollo. Compila y prueba en local, o pon DEPLOY_ENABLED=1 si es a propósito"
 fi
 
 # Validar schema y seleccionar automáticamente node o python3 como runtime JSON
@@ -791,7 +828,12 @@ while IFS= read -r line; do
   case "$line" in "AVISO "*) warn "${line#AVISO }" ;; esac
 done < <(bash scripts/agent-team status --summary 2>/dev/null || true)
 
+if [ -z "${BUILD_CMD:-}${TEST_CMD:-}" ] && [ "$STACK_FP" != none ]; then
+  warn "Comandos sin configurar: bash scripts/harness setup detecta cómo se compila y se prueba el proyecto, lo ejecuta y lo guarda"
+fi
+
 if [ "$harness_only" = true ]; then
+  [ "$EFFECTIVE_PROFILE" != eco ] || ok "Perfil eco: el ritmo de cada rol está en docs/eco.md"
   ok "Estado del harness verificado (${DONE_COUNT}/${TOTAL} features completadas)."
   exit 0
 fi
@@ -839,9 +881,23 @@ select_test_area() {
   echo "  Pruebas: $scope · cambios respecto a $base"
 }
 
+# harness check --no-tests: tipos, lint y estado entre requisito y requisito.
+# Solo en desarrollo: nunca en CI, en full, en fresco ni al integrar.
+tests_deferred() {
+  [ "${HARNESS_SKIP_TESTS:-0}" = 1 ] || return 1
+  if [ -n "${CI:-}" ] || [ "$EFFECTIVE_PROFILE" = full ] || [ "${HARNESS_FRESH:-0}" = 1 ] ||
+     [ "${HARNESS_COMPARE_FAILURES:-0}" = 1 ]; then
+    echo "  Pruebas: no se pueden aplazar en CI, en full, en fresco ni al integrar"
+    return 1
+  fi
+}
+
 echo ""
 echo "→ Ejecutando tests..."
-if [ -n "$TEST_CMD" ]; then
+if tests_deferred; then
+  partial=true
+  warn "Pruebas sin ejecutar, aplazadas con --no-tests. No sirve para entregar"
+elif [ -n "$TEST_CMD" ]; then
   step_start=$SECONDS
   test_command="$TEST_CMD"
   test_area=""
@@ -855,14 +911,17 @@ if [ -n "$TEST_CMD" ]; then
       echo "  Pruebas: suite completa · sin un área aislada con comando propio"
     fi
   elif [ "${HARNESS_DEVELOPMENT:-0}" = 1 ] && [ -n "${IMPACT_TEST_CMD:-}" ] &&
-     [ -z "${CI:-}${HARNESS_WORKER:-}" ] && [ "${HARNESS_FRESH:-0}" != 1 ] &&
-     [ "$EFFECTIVE_PROFILE" != full ]; then
-    if selected="$(CRITICAL_PATHS="${CRITICAL_PATHS:-}" TEST_IMPACT_BASE="${TEST_IMPACT_BASE:-HEAD}" bash scripts/test-impact)" &&
+     [ -z "${CI:-}" ] && [ "${HARNESS_FRESH:-0}" != 1 ] && [ "$EFFECTIVE_PROFILE" != full ] &&
+     { [ -z "${HARNESS_WORKER:-}" ] || { [ "$EFFECTIVE_PROFILE" = eco ] && [ -n "${HARNESS_TEAM_BASE:-}" ]; }; }; then
+    # Un trabajador del equipo solo selecciona en eco y desde su propia base.
+    if selected="$(CRITICAL_PATHS="${CRITICAL_PATHS:-}" TEST_IMPACT_BASE="${HARNESS_TEAM_BASE:-${TEST_IMPACT_BASE:-HEAD}}" bash scripts/test-impact)" &&
        [ -n "$selected" ]; then
       IMPACT_FILES=()
       while IFS= read -r test_path; do IMPACT_FILES+=("$test_path"); done < <(printf '%s\n' "$selected" | LC_ALL=C sort -u)
       partial=true
-      HARNESS_FRESH=1
+      # Recibo propio, ligado a la lista: nunca acredita otra selección.
+      test_area=impacto
+      receipt_scope="$(printf '%s\n' "${IMPACT_FILES[@]}")"
       test_command="$IMPACT_TEST_CMD"' "${IMPACT_FILES[@]}"'
       warn "Prueba parcial de desarrollo: ${#IMPACT_FILES[@]} archivos. El cierre requiere la suite completa."
     else
@@ -872,6 +931,7 @@ if [ -n "$TEST_CMD" ]; then
     echo "  Pruebas: suite completa · CI, integración o sin selección configurada"
   fi
   run_step test "$test_command"
+  receipt_scope=""
   if [[ " $REQUIRED_CHECKS " = *" test "* ]]; then
     ok "Tests pasados ($((SECONDS - step_start)) s)"
   else
@@ -908,7 +968,12 @@ else
   skip_check typecheck "TYPECHECK_CMD vacío en init.config.sh — se salta typecheck"
 fi
 
-if [ -n "${AUDIT_CMD:-}" ]; then
+if [ -n "${AUDIT_CMD:-}" ] && [ "$EFFECTIVE_PROFILE" = eco ] && [ "${HARNESS_DEVELOPMENT:-0}" = 1 ] &&
+   [ -z "${CI:-}" ] && [ "${HARNESS_FRESH:-0}" != 1 ] && [[ " $REQUIRED_CHECKS " != *" audit "* ]]; then
+  echo ""
+  echo "→ Auditoría de dependencias: la ejecuta la integración (perfil eco)"
+  SKIPPED_CHECKS="${SKIPPED_CHECKS:+$SKIPPED_CHECKS, }audit"
+elif [ -n "${AUDIT_CMD:-}" ]; then
   echo ""
   echo "→ Auditoría de dependencias..."
   # init.config.sh se carga sin exportar: el auditor es otro proceso

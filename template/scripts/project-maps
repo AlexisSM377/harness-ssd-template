@@ -133,6 +133,16 @@ done_count() {
   bash scripts/feature-list-query count "done" 2>/dev/null || echo "?"
 }
 
+# Revisar los diagramas en cada cierre costaba más que la propia feature: se
+# avisa cuando ya se han acumulado varias.
+many_closed_since() { # features cerradas en la última revisión
+  local now
+  now="$(done_count)"
+  case "$1$now" in *[!0-9]*|"") return 1 ;; esac
+  [ -n "$1" ] && [ -n "$now" ] || return 1
+  [ $((now - $1)) -ge 5 ] || [ "$now" -lt "$1" ]
+}
+
 stack_sources() {
   [ -d "$SRC_DIR" ] || return 0
   find "$SRC_DIR" -maxdepth 1 -type f -name '*.stack.html' | LC_ALL=C sort
@@ -246,7 +256,7 @@ cmd_status() {
       recorded="$(state_value architecture)"
       [ "$recorded" = "$(architecture_hash)" ] || reasons="${reasons}docs/architecture.md cambió; "
       recorded="$(state_value "done")"
-      [ "$recorded" = "$(done_count)" ] || reasons="${reasons}se cerraron features desde la última versión; "
+      ! many_closed_since "$recorded" || reasons="${reasons}se cerraron features desde la última versión; "
       for f in $(source_maps); do
         name="$(basename "$f")"
         name="${name%.*.json}"
@@ -320,7 +330,7 @@ cmd_status() {
         reasons="${reasons}${name} no se comprobó con project-maps flow; "
       else
         [ "$recorded" = "$(product_doc_hash)" ] || reasons="${reasons}docs/product.md cambió desde ${name}; "
-        [ "$(flow_state "$name" 3)" = "$(done_count)" ] || reasons="${reasons}se cerraron features desde ${name}; "
+        ! many_closed_since "$(flow_state "$name" 3)" || reasons="${reasons}se cerraron features desde ${name}; "
       fi
     done
     if [ -n "$reasons" ]; then
@@ -330,13 +340,8 @@ cmd_status() {
       say "OK diagramas de flujo al día"
     fi
   elif have_diagram_design; then
-    # Viene con la plantilla: sin features cerradas aún no hay nada que explicar
-    case "$(done_count)" in
-      0|'?') say "OK diagramas de flujo: se harán cuando haya una feature cerrada" ;;
-      *)
-        say "AVISO diagramas de flujo: ya hay features cerradas y ningún diagrama que explique cómo funciona el sistema ($SRC_DIR/como-funciona.flow.html). Usa la skill docs-project-maps"
-        stale=1 ;;
-    esac
+    # No se avisa: un aviso aquí hacía que el leader lo dibujara sin que nadie lo pidiera
+    say "OK diagramas de flujo: ninguno todavía. Se hacen cuando la persona los pide (skill docs-project-maps)"
   else
     say "OK diagramas de flujo no configurados (quitaste diagram-design; ver skill docs-project-maps)"
   fi

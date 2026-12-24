@@ -7,7 +7,9 @@
 #   - añade un archivo de secretos (.env real, claves privadas), salvo los de
 #     SECRETS_ALLOW en init.config.sh;
 #   - lo añadido contiene una clave privada o un token con forma conocida;
-#   - toca .claude/skills/ y scripts/skills-lock verify no pasa.
+#   - toca .claude/skills/ y scripts/skills-lock verify no pasa;
+#   - iría directo a la rama principal (bash scripts/harness branch);
+#   - añade el primer Dockerfile sin DEPLOY_ENABLED=1 en init.config.sh.
 # Saltárselo (git commit --no-verify) es decisión del humano, nunca del agente.
 set -euo pipefail
 
@@ -36,6 +38,19 @@ found="$(git diff --cached -U0 --no-color --diff-filter=ACMR |
   head -n 3 | cut -d: -f1 || true)"
 [ -z "$found" ] ||
   reject "lo añadido contiene algo con forma de clave privada o token. Quítalo, guárdalo en .env (ignorado) y rota la credencial si ya salió de tu máquina"
+
+if [ -f scripts/work-branch ]; then
+  why="$(bash scripts/work-branch guard 2>&1)" || reject "$why"
+fi
+
+# Durante el desarrollo no se preparan imágenes: retrasan cada vuelta. Un
+# proyecto que ya tenía Dockerfile lo decidió antes.
+image='(^|/)(Dockerfile|Containerfile)(\.[^/]*)?$|\.dockerfile$'
+if git rev-parse -q --verify HEAD >/dev/null 2>&1 && grep -Eq "$image" <<<"$staged" &&
+  ! grep -Eq "$image" <<<"$(git ls-tree -r --name-only HEAD)" &&
+  [ "$( (source ./init.config.sh >/dev/null 2>&1; printf '%s' "${DEPLOY_ENABLED:-}") || true)" != 1 ]; then
+  reject "añade una imagen de despliegue y el proyecto está en desarrollo. Si ya quieres desplegar, pon DEPLOY_ENABLED=1 en init.config.sh"
+fi
 
 if grep -q '^\.claude/skills/' <<<"$staged" && [ -f scripts/skills-lock ]; then
   bash scripts/skills-lock verify >&2 ||

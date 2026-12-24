@@ -14,6 +14,11 @@ id_rsa*
 id_ed25519*
 !*.pub
 
+# Dependencias instaladas y cachés de los lenguajes más comunes
+node_modules/
+.venv/
+__pycache__/
+
 # Propuestas de actualización del harness sin resolver (apply-template.sh --upgrade)
 *.harness-new
 
@@ -40,6 +45,9 @@ docs/maps/.last-render.log
 .flow-diagram/
 # Equipo de agentes (scripts/agent-team): encargos, estado y registros
 .agent-team/
+
+# Índice generado por "harness context" (se regenera, no se versiona)
+docs/INDICE.md
 
 # Obsidian local config (this repo is Obsidian-vault-compatible; see docs/obsidian.md)
 .obsidian/

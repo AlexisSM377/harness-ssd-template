@@ -17,7 +17,7 @@ No se utilizaron cuentas ni se midieron costes de proveedores.
 
 La prueba del instalador utiliza el commit histórico cuando está disponible
 y reproduce el bloque original en los checkouts sin historial. La reparación
-es opcional. El [README](../README.md) explica cómo inspeccionar el diff.
+es opcional. La guía para [actualizar](../docs/actualizar.md) explica cómo inspeccionar el diff.
 
 En una comprobación adicional en Linux, desactivar `os.waitid` en el proceso
 de prueba ejercitó la ruta que usa `ps`. El supervisor esperó a un hijo tardío,

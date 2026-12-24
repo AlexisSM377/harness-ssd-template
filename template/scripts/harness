@@ -8,6 +8,27 @@
 #                               el contexto fijo de las skills.
 #   harness check [--fresh] [--affected] [--brief]  Por área en desarrollo.
 #                               --fresh: todo sin recibos. Añade --affected para limitar tests.
+#   harness check --delivery    Entrega y revisión, según el perfil: en eco
+#                               reutiliza lo ya probado con el mismo código; en
+#                               los demás equivale a --fresh --affected --brief.
+#   harness check --no-tests    Estado, build, lint y tipos sin pruebas. Es una
+#                               comprobación rápida: no sirve para entregar.
+#   harness setup [--apply]     Detecta los comandos del proyecto (instalar, build,
+#                               tests, lint), los prueba y guarda los que funcionan.
+#   harness profile [nombre]    Muestra el perfil, o lo cambia: eco, lite,
+#                               standard o full. Lo decide el humano.
+#   harness context [feature] [rol]  Contexto mínimo para trabajar: requisitos,
+#                               archivos, notas y qué líneas leer de cada documento.
+#                               Sin feature, el índice del proyecto (docs/INDICE.md).
+#   harness context --obsidian  Prepara la carpeta como bóveda de Obsidian.
+#   harness branch [nombre]     Rama de prueba para trabajar sin tocar main.
+#   harness publish             Prueba todo y, con tu autorización, lo pasa a main.
+#                               No hace push.
+#   harness protect [--pr]      Protege también main en GitHub: nadie la borra ni
+#                               reescribe. --pr: solo entra lo que pase el CI. --off.
+#   harness omniroute [on|off]  Opcional: suma Kilo Code al equipo con OmniRoute.
+#                               Sin nada, dice si está activo y qué falta. También
+#                               key < clave (la guarda) y check (la prueba).
 #   harness doctor              Herramientas, equipo de agentes y mapas.
 #   harness watch [segundos]    "status" que se refresca solo (Ctrl-C para salir).
 #   harness team <orden…>       scripts/agent-team (plan, run, status, report…).
@@ -22,13 +43,55 @@ set -euo pipefail
 ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$ROOT"
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,41p' "$ROOT/scripts/harness" | sed 's/^# \{0,1\}//'; }
 
 query() { bash scripts/feature-list-query "$@"; }
 
+config() ( # VARIABLE del proyecto, sin heredar la del entorno
+  eval "$1=''"
+  # shellcheck source=/dev/null
+  source ./init.config.sh >/dev/null 2>&1 || exit 1
+  eval "printf '%s' \"\${$1:-}\""
+)
+
+# El mismo cálculo que init.sh: gana el más exigente entre proyecto y entorno.
+effective_profile() (
+  project="$(config HARNESS_PROFILE)" || exit 1
+  source ./scripts/worker-runtime
+  strictest_profile "$project" "${HARNESS_PROFILE:-}"
+)
+
+# Eco sin equipo: si lo cambiado o lo previsto toca CRITICAL_PATHS, el control
+# sube a full, igual que hace agent-team con cada feature.
+touches_critical() {
+  local critical file pattern prefix base="${HARNESS_TEAM_BASE:-${TEST_IMPACT_BASE:-HEAD}}"
+  local -a patterns
+  critical="$(config CRITICAL_PATHS)" || return 0
+  [ -n "$critical" ] || return 1
+  read -r -d '' -a patterns <<<"$critical" || true
+  prefix="$(git rev-parse --show-prefix 2>/dev/null)" || return 1
+  while IFS= read -r -d '' file; do
+    file="${file#"$prefix"}"
+    file="${file#./}"
+    for pattern in "${patterns[@]}"; do
+      # shellcheck disable=SC2053 # Globs configurados por el proyecto.
+      if [ -n "$file" ] && [[ "$file" = $pattern ]]; then printf '%s\n' "$file"; return 0; fi
+    done
+  done < <(
+    # Sin una base que comparar cuenta todo lo versionado
+    git diff --no-relative --no-renames --name-only -z "$base" -- 2>/dev/null ||
+      git ls-files --full-name -z 2>/dev/null || true
+    git ls-files --full-name -o --exclude-standard -z 2>/dev/null || true
+    query plan 2>/dev/null | awk -F '|' '$3 == "in_progress" { print $5 }' | tr '\t\n' '\0\0' || true
+  )
+  return 1
+}
+
 cmd_status() {
   local status total next count
-  printf 'Proyecto: %s\n' "$(sed -n 's/^PROJECT_NAME="\(.*\)"$/\1/p' init.config.sh 2>/dev/null | head -n 1)"
+  printf 'Proyecto: %s · perfil %s\n' "$(sed -n 's/^PROJECT_NAME="\(.*\)"$/\1/p' init.config.sh 2>/dev/null | head -n 1)" \
+    "$(profile="$(effective_profile 2>/dev/null)" && printf '%s' "${profile:-sin fijar}" || printf 'inválido')"
+  bash scripts/work-branch status 2>/dev/null || true
   if ! total="$(query count all 2>/dev/null)"; then
     printf 'feature_list.json no se puede leer: ejecuta harness check\n'
   else
@@ -62,15 +125,34 @@ cmd_status() {
 }
 
 cmd_check() {
-  local fresh="${HARNESS_FRESH:-0}" brief=0 option affected=auto
+  local fresh="${HARNESS_FRESH:-0}" brief=0 option affected=auto delivery=0 profile critical
   for option in "$@"; do
     case "$option" in
       --fresh) fresh=1 ;;
       --affected) affected=1 ;;
       --brief) brief=1 ;;
-      *) echo "uso: harness check [--fresh] [--affected] [--brief]" >&2; return 2 ;;
+      --delivery) delivery=1 affected=1 brief=1 ;;
+      --no-tests) export HARNESS_SKIP_TESTS=1 ;;
+      *) echo "uso: harness check [--fresh] [--affected] [--brief] [--delivery] [--no-tests]" >&2; return 2 ;;
     esac
   done
+  if [ "$delivery" = 1 ] && [ "${HARNESS_SKIP_TESTS:-0}" = 1 ]; then
+    echo "harness check: --delivery y --no-tests no se combinan. Una entrega lleva sus pruebas" >&2
+    return 2
+  fi
+  # Si la configuración no es válida, init.sh lo explica y falla
+  profile="$(effective_profile 2>/dev/null)" || profile=""
+  if [ "$profile" = eco ] && critical="$(touches_critical)"; then
+    echo "Perfil full en esta comprobación: ${critical:-el cambio} está en CRITICAL_PATHS"
+    export HARNESS_PROFILE=full
+    profile=full
+  fi
+  if [ "$profile" = eco ]; then
+    # Salida breve, pruebas por impacto y recibos. --fresh lo desactiva todo.
+    brief=1
+    [ "$fresh" = 1 ] || export HARNESS_DEVELOPMENT=1
+  elif [ "$delivery" = 1 ]; then fresh=1
+  fi
   if [ "$affected" = auto ] && [ "$fresh" = 1 ]; then affected=0; fi
   export HARNESS_CHECK_AFFECTED="$affected"
   if [ "$brief" = 0 ]; then
@@ -78,7 +160,9 @@ cmd_check() {
     return
   fi
   # El filtro solo reduce la salida de éxito. pipefail preserva el resultado.
-  HARNESS_BRIEF=1 HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh | awk '
+  # En eco, los avisos sobre el estado del proyecto (producto, mapas, hooks…)
+  # se cuentan en una línea: son del leader, que los ve al abrir la sesión.
+  HARNESS_BRIEF=1 HARNESS_COMPACT=1 HARNESS_FRESH="$fresh" bash ./init.sh | awk -v eco="$([ "$profile" = eco ] && echo 1 || echo 0)" '
     /^HARNESS_RECEIPT [a-z]+$/ {
       steps = steps (nsteps ? ", " : "") $2
       nsteps++
@@ -90,8 +174,14 @@ cmd_check() {
       nsteps=0
     }
     /❌|falló \(exit/ { failed=1 }
+    eco && !failed && !steps_begun {
+      if (/^→ Build/) {
+        steps_begun=1
+        if (notices) print "Avisos del proyecto: " notices " · bash init.sh --harness-only"
+      } else if (/⚠/) { notices++; next }
+    }
     /Todo verde|Resultado parcial|Verde sin/ { receipts(); finished=1 }
-    failed || /⚠|Pruebas acreditadas|^  Pruebas:|^  Perfil |^  Features:|Todo verde|Resultado parcial|Verde sin/ { print; next }
+    failed || /⚠|Pruebas acreditadas|^  Pruebas:|^Perfil full en esta|^  Perfil |^  Features:|Todo verde|Resultado parcial|Verde sin/ { print; next }
     { recent[++n%4]=$0 }
     END { receipts(); if (!finished && !failed) for (i=(n>4?n-3:1); i<=n; ++i) print recent[i%4] }
   '
@@ -99,7 +189,7 @@ cmd_check() {
 
 cmd_doctor() {
   local code=0 module
-  for module in artifacts dashboard limits providers reports routing statements subscriptions supervisor unittest_tap; do
+  for module in artifacts context dashboard gateway limits providers reports routing starter statements subscriptions supervisor unittest_tap; do
     if [ ! -s "lib/harness/$module.py" ]; then
       echo "Instalación incompleta. Falta lib/harness/$module.py. Revisa --upgrade --repair-modules --dry-run."
       code=1
@@ -133,6 +223,187 @@ cmd_watch() {
   done
 }
 
+# Guarda una opción en init.config.sh. La última asignación manda: se cambian
+# todas las activas; si no hay ninguna, se activa la comentada o se añade.
+set_option() { # VARIABLE valor
+  # Las comillas van en variables: Bash 3.2 las trata distinto dentro de ${…//…}
+  local saved line="$2" first="$2" between='" "' quote="'" escaped="'\\''"
+  case "$1:$line" in
+    REQUIRED_TOOLS:*) line="(\"${line// /$between}\")" first="${2%% *}" ;;
+    *[\"\$\`\\]*) line="'${line//$quote/$escaped}'" ;;
+    *) line="\"$line\"" ;;
+  esac
+  saved="$(mktemp "${TMPDIR:-/tmp}/harness-config.XXXXXX")"
+  cp init.config.sh "$saved"
+  # Por el entorno: awk -v cambiaría las barras invertidas
+  HARNESS_LINE="$1=$line" awk -v name="$1" '
+    BEGIN { active = "^[[:space:]]*(export[[:space:]]+)?" name "="; commented = "^# " name "="; line = ENVIRON["HARNESS_LINE"] }
+    NR == FNR { if ($0 ~ active) found = 1; next }
+    found ? $0 ~ active : !done && $0 ~ commented { print line; done = 1; next }
+    { print }
+    END { if (!done) print line }
+  ' "$saved" "$saved" >init.config.sh
+  if [ "$(config "$1")" != "$first" ]; then
+    cat "$saved" >init.config.sh
+    rm -f "$saved"
+    echo "harness: init.config.sh calcula $1 de otra forma. No se cambió: edítalo a mano" >&2
+    return 1
+  fi
+  rm -f "$saved"
+}
+
+human_copy() { # qué
+  if [ -n "${HARNESS_WORKER:-}" ] || [ -f .agent-team/encargo.md ]; then
+    echo "harness: $1 lo cambia el humano en la copia principal" >&2
+    return 1
+  fi
+}
+
+# Ejecuta una orden como lo haría init.sh. Las pruebas, además, dejan su informe.
+try_command() { # opción orden formato → DETAIL
+  local began=$SECONDS folder count
+  folder="$(mktemp -d "${TMPDIR:-/tmp}/harness-setup.XXXXXX")"
+  DETAIL=""
+  if ! (export HARNESS_TEST_REPORT="$folder/results"; bash -e -o pipefail -c "$2") >"$folder/log" 2>&1 </dev/null; then
+    DETAIL="$(tail -n 12 "$folder/log")"
+    DETAIL="${DETAIL:-Terminó con error sin escribir nada}"
+  elif [ "$1" = TEST_CMD ] && ! count="$(bash scripts/validate-test-report "$3" "$folder/results" 2>&1)"; then
+    DETAIL="Terminó bien, pero sin un informe $3 con pruebas aprobadas"
+  fi
+  rm -rf "$folder"
+  [ -z "$DETAIL" ] || return 1
+  DETAIL="$((SECONDS - began)) s${count:+, pruebas aprobadas: $count}"
+}
+
+# Instalarlo con la feature ya revisada cambia el código y obliga a revisarla otra vez.
+missing_formatters() {
+  local tool
+  while IFS=$'\t' read -r tool _; do
+    [ -z "$tool" ] || printf 'Falta el formateador %s. Instálalo antes de la primera feature: bash scripts/setup-tools --install %s\n' "$tool" "$tool"
+  done < <(bash scripts/format --missing 2>/dev/null || true)
+}
+
+cmd_setup() {
+  local apply=0 plan name value answer format="tap" ready=0 broken="" tool failed=0
+  local -a names=() values=()
+  case "$*" in "") ;; --apply) apply=1 ;; *) echo "uso: harness setup [--apply]" >&2; return 2 ;; esac
+  command -v python3 >/dev/null 2>&1 || { echo "harness setup necesita python3" >&2; return 1; }
+  human_copy "la configuración del proyecto" || return 1
+  plan="$(python3 -I lib/harness/starter.py)" || return 1
+  if [ -z "$plan" ]; then
+    echo "Todavía no hay código que configurar. Repite la orden cuando exista el proyecto"
+    return 0
+  fi
+  echo "Comandos encontrados en los archivos del proyecto:"
+  while IFS=$'\t' read -r name value; do
+    if [ "$name" = NOTA ]; then printf '  AVISO %s\n' "$value"; continue; fi
+    if [ "$name" = TEST_REPORT_FORMAT ]; then format="$value"; continue; fi
+    if [ -n "$(config "$name")" ]; then
+      printf '  = %-18s ya lo configuraste, se respeta\n' "$name"
+      [ "$name" != TEST_CMD ] || break # Sus carpetas y formatos van con él
+      continue
+    fi
+    printf '  + %-18s %s\n' "$name" "$value"
+    names+=("$name") values+=("$value")
+    case "$name" in *_CMD) ready=1 ;; esac
+  done <<<"$plan"
+  if [ "$ready" = 0 ]; then echo "No hay ninguno nuevo que guardar"; missing_formatters; return 0; fi
+  if [ "$apply" = 0 ]; then
+    if ! { [ -t 0 ] && [ -t 1 ]; }; then
+      echo "No se ha guardado nada. Probarlos y guardar los que funcionen: bash scripts/harness setup --apply"
+      return 0
+    fi
+    printf '¿Probarlos ahora y guardar los que funcionen? [s/N] '
+    IFS= read -r answer || answer=""
+    case "$answer" in s|S|si|SI|sí|Sí|y|Y) ;; *) echo "No se ha cambiado nada"; return 0 ;; esac
+  fi
+  for ((ready = 0; ready < ${#names[@]}; ready++)); do
+    name="${names[$ready]}" value="${values[$ready]}"
+    case "$name" in
+      REQUIRED_TOOLS)
+        for tool in $value; do
+          command -v "$tool" >/dev/null 2>&1 || printf '  ✗ falta %s: bash scripts/setup-tools --install %s\n' "$tool" "$tool"
+        done
+        set_option "$name" "$value" || return 1 ;;
+      INSTALL_CMD|BUILD_CMD|LINT_CMD|TYPECHECK_CMD|TEST_CMD)
+        if [ "$broken" = INSTALL_CMD ]; then printf '  · %s sin probar: antes hay que instalar\n' "$name"; continue; fi
+        if try_command "$name" "$value" "$format"; then
+          [ "$name" != TEST_CMD ] || set_option TEST_REPORT_FORMAT "$format" || return 1
+          set_option "$name" "$value" || return 1
+          printf '  ✓ %s guardado (%s)\n' "$name" "$DETAIL"
+        else
+          broken="$name" failed=1
+          printf '  ✗ %s falla y no se guarda. Final de su salida:\n%s\n' "$name" "$(sed 's/^/      /' <<<"$DETAIL")"
+          case "$DETAIL" in *ERR_PNPM_IGNORED_BUILDS*)
+            echo "    pnpm pide que una persona decida qué paquetes pueden ejecutar código al instalarse:"
+            echo "    entra en la carpeta de ese package.json y ejecuta pnpm approve-builds" ;;
+          esac
+        fi ;;
+      *) # Las pruebas por separado son las mismas órdenes que ya se probaron juntas
+        [ "$broken" = INSTALL_CMD ] || [ "$broken" = TEST_CMD ] || set_option "$name" "$value" || return 1 ;;
+    esac
+  done
+  missing_formatters
+  [ "$failed" = 0 ] || echo "Arregla lo que falla y repite: bash scripts/harness setup"
+  [ -n "$(config HARNESS_PROFILE)" ] || echo "Falta elegir el perfil. Para avanzar rápido: bash scripts/harness profile eco"
+  echo "Comprobarlo todo: bash scripts/harness check"
+  return "$failed"
+}
+
+cmd_omniroute() {
+  local want="" current
+  case "$#:${1:-}" in
+    0:) ;;
+    1:on|1:si|1:sí) want=1 ;;
+    1:off|1:no) want=0 ;;
+    1:key|1:check) exec bash scripts/agent-team omniroute "$1" ;;
+    *) echo "uso: harness omniroute [on|off|key|check]" >&2; return 2 ;;
+  esac
+  if [ -n "$want" ]; then
+    human_copy "el uso de OmniRoute" || return 1
+    set_option OMNIROUTE_ENABLED "$want" || return 1
+  fi
+  current="$(config OMNIROUTE_ENABLED)" || { echo "No se pudo leer init.config.sh" >&2; return 1; }
+  if [ "$current" = 1 ]; then
+    echo "OmniRoute: activado en este proyecto. Lo usa solo Kilo Code"
+    python3 -I lib/harness/gateway.py status
+    echo "Guía: docs/guia.md §Kilo Code con OmniRoute · Quitarlo: bash scripts/harness omniroute off"
+  else
+    echo "OmniRoute: desactivado. Es opcional: los demás agentes trabajan igual sin él"
+    echo "Suma Kilo Code al equipo con los proveedores que conectes: bash scripts/harness omniroute on"
+  fi
+}
+
+cmd_profile() {
+  local name="${1:-}" current row
+  current="$(config HARNESS_PROFILE)" || { echo "No se pudo leer init.config.sh" >&2; return 1; }
+  if [ -z "$name" ]; then
+    printf 'Perfil del proyecto: %s\n\n' "${current:-sin fijar (nada es obligatorio)}"
+    for row in \
+      'eco|test|Rápido y con pocos tokens. Prueba lo afectado al entregar y todo al integrar' \
+      'lite|test|Solo pruebas. Implementador y revisor las ejecutan cada uno' \
+      'standard|build test|Compila y prueba' \
+      'full|build test lint typecheck format audit|Lo delicado. Revisa siempre otro agente'; do
+      printf '%s %-9s exige %-40s %s\n' "$([ "${row%%|*}" = "$current" ] && printf '→' || printf ' ')" \
+        "${row%%|*}" "$(cut -d'|' -f2 <<<"$row")" "${row##*|}"
+    done
+    printf '\nCRITICAL_PATHS sube a full lo que toque esas rutas. Cambiar: bash scripts/harness profile eco\n'
+    return 0
+  fi
+  case "$name" in
+    eco|lite|standard|full) ;;
+    *) echo "harness profile: '$name' no existe (usa eco, lite, standard o full)" >&2; return 2 ;;
+  esac
+  human_copy "el perfil" || return 1
+  set_option HARNESS_PROFILE "$name" || return 1
+  printf 'Perfil: %s → %s (init.config.sh). Haz commit para que lo reciba el equipo\n' "${current:-sin fijar}" "$name"
+  case "$(config TEST_CMD)" in
+    "") echo "Falta TEST_CMD: este perfil exige pruebas (docs/verification.md)" ;;
+    *HARNESS_TEST_REPORT*|'bash scripts/test-cargo-vitest '*) ;;
+    *) echo "Comprueba que TEST_CMD escriba su informe en \$HARNESS_TEST_REPORT (docs/verification.md)" ;;
+  esac
+}
+
 cmd_hooks() {
   local current hook hooks
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { printf 'harness hooks: aquí no hay repositorio git\n' >&2; exit 1; }
@@ -158,7 +429,7 @@ cmd_hooks() {
     done
   fi
   git config core.hooksPath .githooks
-  printf 'Hooks del harness activos (.githooks): pre-commit (secretos y skills) y pre-push (sin push forzado)\n'
+  printf 'Hooks del harness activos (.githooks): pre-commit (secretos, skills, rama principal e imágenes) y pre-push (sin push forzado)\n'
 }
 
 command="${1:-status}"
@@ -168,6 +439,15 @@ case "$command" in
     if [ "${1:-}" = --json ]; then exec bash scripts/agent-team status --json; fi
     cmd_status ;;
   check) cmd_check "$@" ;;
+  profile|perfil) cmd_profile "$@" ;;
+  context|contexto)
+    command -v python3 >/dev/null 2>&1 || { echo "harness context necesita python3" >&2; exit 1; }
+    exec python3 -I lib/harness/context.py "$@" ;;
+  branch|rama) exec bash scripts/work-branch start "$@" ;;
+  publish|publicar) exec bash scripts/work-branch publish "$@" ;;
+  protect|proteger) exec bash scripts/work-branch protect "$@" ;;
+  setup|preparar) cmd_setup "$@" ;;
+  omniroute) cmd_omniroute "$@" ;;
   doctor) cmd_doctor ;;
   watch) cmd_watch "$@" ;;
   team) exec bash scripts/agent-team "$@" ;;

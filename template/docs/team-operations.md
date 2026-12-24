@@ -523,7 +523,8 @@ No modifiques manualmente las salidas durante la operación.
 
 Para ejecutar frontend o backend durante el desarrollo y la revisión, sigue
 la [configuración por área](verification.md#separar-las-pruebas-de-frontend-y-backend).
-El equipo usa `check --fresh --affected --brief` en ambos turnos. La selección
+El equipo usa `check --delivery` en ambos turnos. En `eco`, el revisor
+reutiliza el resultado del mismo código; en los demás perfiles lo repite. La selección
 por área tiene prioridad cuando está configurada. La integración y CI
 ejecutan `TEST_CMD` completo.
 

@@ -133,7 +133,19 @@ cmd_install() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/skills-lock-src.XXXXXX")"
   # shellcheck disable=SC2064
   trap "rm -rf '$work'" EXIT
-  git clone --quiet --no-checkout "$url" "$work/repo" || die "no se pudo clonar $url"
+  # Sin los archivos del historial y solo con su carpeta: un repositorio grande
+  # tarda segundos en vez de minutos. Si el servidor no lo admite, clon completo.
+  git clone --quiet --no-checkout --filter=blob:none "$url" "$work/repo" 2>/dev/null ||
+    { rm -rf "$work/repo" && git clone --quiet --no-checkout "$url" "$work/repo"; } ||
+    die "no se pudo clonar $url"
+  # Un clon parcial podría pedir al servidor un commit de un fork: tiene que
+  # colgar de una rama o un tag de este repositorio.
+  git -C "$work/repo" rev-list --all | grep -cx -- "$rev" >/dev/null ||
+    die "el commit $rev no existe en $url"
+  if [ "${path%/}" != . ]; then
+    git -C "$work/repo" sparse-checkout set "$path" >/dev/null 2>&1 ||
+      git -C "$work/repo" sparse-checkout disable >/dev/null 2>&1 || true
+  fi
   git -C "$work/repo" -c advice.detachedHead=false checkout --quiet "$rev" ||
     die "el commit $rev no existe en $url"
   [ -f "$work/repo/$path/SKILL.md" ] || die "no hay SKILL.md en $path@$rev"

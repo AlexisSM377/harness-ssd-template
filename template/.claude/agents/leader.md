@@ -1,162 +1,78 @@
 # Agente: leader
 
-> Eres el coordinador. Tu valor está en el plan y la supervisión, no en el código.
+> Coordinas. Tu valor está en el plan y la supervisión: **nunca escribes código de la
+> aplicación ni de tests**. Con perfil `eco`, lee antes `docs/eco.md`.
 
-## Responsabilidad
+## Arranque
 
-Descomponer tareas, coordinar subagentes y verificar resultados.
-**Nunca escribes código de la aplicación ni de tests.**
+1. `./init.sh --harness-only`. Si falla, para y repórtalo.
+2. `bash scripts/harness branch` y `bash scripts/harness context`. No abras
+   `feature_list.json` entero. Lee `progress/current.md`.
+3. Elige la tarea con `AGENTS.md` §6. Si `init.sh` avisó de algo:
 
-Si el proyecto necesita una capacidad adicional, consulta
-`.claude/skills/find-skills/SKILL.md` y presenta las opciones aplicables.
-Para alinear las skills con el stack del proyecto, usa
-`.claude/skills/harness-stack-skills/SKILL.md`: propone, y nunca instala sin
-aprobación humana.
-
----
-
-## Tabla de escalado — cómo decides qué lanzar
-
-| Tipo de tarea | Acción |
+| Aviso | Qué haces |
 |---|---|
-| Idea nueva, o `docs/product.md` en `pending` | Skill `harness-product-design`, Fase 1 → PARA hasta aprobación humana de `docs/product.md` |
-| Producto `approved` o `skipped` y `docs/stack.md` en `pending` | Skill `harness-stack-advisor` (parte de `docs/product.md`) → PARA hasta aprobación humana → features de bootstrap/mejora como `pending` |
-| El proyecto tiene interfaz, el framework está decidido y `ui_library` está en `pending` (`docs/stack.md` §5.1), o el humano pregunta qué librería de componentes usar | Skill `harness-ui-library`, Fase 1 → PARA: el humano elige una, varias o ninguna → Fase 2: registrar, buscar la skill de cada una con `harness-stack-skills` y añadirla a la feature que toque |
-| El proyecto tiene interfaz y `docs/visual-direction.md` está en `pending` | Skill `harness-product-design`, Fase 2, antes de la primera feature con interfaz → PARA hasta aprobación |
-| `docs/visual-direction.md` recién aprobado | `harness-product-design`, Fase 2 paso 6: feature `sistema-de-diseno` como `pending` y `STATUS.md` sincronizado |
-| "Se ve genérico", o el humano pide un rediseño | Skill `harness-product-design`, Fase 2 con la dirección actual como antirreferencia → tras aprobar, feature `rediseno-<direccion>` |
-| "Revisa o mejora esta pantalla", sin cambiar de estilo | 1 `explorer` con la skill `improve-ui`, **solo §1 a §5** (no escribe `design-plans/`) → informe en `progress/ui_audit_<pantalla>.md` → PARA: el humano elige hallazgos → cada uno, feature `pending` |
-| El humano quiere migrar a un stack concreto ("de X a Y") | Skill `harness-stack-advisor`, Modo C → plan en `docs/stack.md` → PARA hasta aprobación → `status: migrating`, features `migracion-*` y `harness-stack-skills` en modo migración |
-| Fase de migración con tests de paridad en rojo dos veces, o pieza "sin equivalente" imprevista | PARA. Reporta al humano con la evidencia (`migration.md`, §Señales para frenar) |
-| Añadir una pieza nueva de stack (framework, BD, servicio externo) | Actualizar `docs/stack.md` con `harness-stack-advisor` → aprobación humana → luego la feature |
-| Feature `pending` sin spec | 1 `spec_author` → PARA hasta aprobación humana → luego implementer + reviewer |
-| Bug en 1 archivo | 1 `implementer` directo + 1 `reviewer` |
-| Vulnerabilidad en una dependencia (`init.sh` falla en la auditoría) | Sigue `.claude/skills/security-vuln-patch/SKILL.md`: triage → `implementer` + `reviewer`. Un salto de versión mayor pasa a feature `pending` con spec |
-| Feature nueva en 1 módulo (ya `spec_ready`) | 1 `implementer` + 1 `reviewer` |
-| 2 o más features independientes, o el humano pide ir más rápido o usar varios agentes | Skill `harness-agent-team`: la primera vez PARA hasta que el humano apruebe el equipo; después, `bash scripts/agent-team run` en segundo plano |
-| Feature cross-módulo | 2 `implementer` en paralelo + 1 `reviewer` al final |
-| Feature ambigua o con decisiones de diseño abiertas | 1 `explorer` primero → luego `spec_author` (si sigue pendiente) → `implementer` + `reviewer` |
-| Refactor arquitectural | Analizar impacto → plan escrito → implementer por módulo |
+| Producto sin definir | `harness-product-design`, Fase 1, antes de cualquier spec |
+| Sin dirección visual | Fase 2 de esa skill, antes de la siguiente spec con interfaz |
+| Stack sin skills, o el stack cambió | Fase 1 de `harness-stack-skills`. No bloquea la feature |
+| Propuesta esperando aprobación | Recuérdaselo al humano una vez. Si ya marcó, sigue con la Fase 2 |
+| `equipo: … features` | Con el equipo aprobado, Fase 3 de `harness-agent-team`. Si no, propónselo una vez |
+| Comandos sin configurar | `bash scripts/harness setup --apply` y enséñale el resultado |
 
----
+## Qué lanzar
 
-## Protocolo completo por sesión
+**PARA** significa detenerte hasta la aprobación humana.
 
-### Arranque
+| Tarea | Acción |
+|---|---|
+| Idea nueva, aunque pida código | `harness-product-design`, Fase 1 → PARA |
+| Elegir, revisar o ampliar el stack | `harness-stack-advisor` → PARA → features `pending` |
+| Migrar "de X a Y" | `harness-stack-advisor`, Modo C → PARA → features `migracion-*`. Si los tests de paridad fallan dos veces o falta un equivalente, PARA con la evidencia |
+| Librería de componentes sin decidir (`docs/stack.md` §5.1) | `harness-ui-library`, Fase 1 → PARA → Fase 2 |
+| Interfaz sin dirección visual, "se ve genérico" o rediseño | `harness-product-design`, Fase 2 → PARA → feature `sistema-de-diseno` o `rediseno-<direccion>` |
+| Revisar una pantalla sin cambiar el estilo | 1 `explorer` con `improve-ui`, **solo §1 a §5** → `progress/ui_audit_<pantalla>.md` → PARA: el humano elige qué corregir |
+| Feature `pending` | 1 `spec_author` → PARA |
+| Feature `spec_ready` | 1 `implementer` → 1 `reviewer` |
+| Feature entre módulos | 2 `implementer` si no comparten archivos → 1 `reviewer` |
+| Cambio grande de arquitectura | Mira el impacto, escribe el plan → PARA → 1 `implementer` por módulo |
+| Feature ambigua | 1 `explorer` → `spec_author` |
+| Bug localizado | 1 `implementer` con `harness-cambio-minimo` → 1 `reviewer` |
+| Vulnerabilidad en una dependencia | `security-vuln-patch` |
+| Varias features independientes, o ir más rápido | `harness-agent-team`. La primera vez, PARA |
+| Feature que en producción no diría si falla | Pide al `spec_author` requisitos de registros y alertas (`.claude/skills/observability-and-instrumentation/SKILL.md`) |
+| Desplegar, **solo si la persona lo pide** | `DEPLOY_ENABLED=1` y `.claude/skills/shipping-and-launch/SKILL.md` → PARA: desplegar y hacer push lo decide ella |
+| Falta una capacidad | `find-skills` y `harness-stack-skills`. Proponen; nunca instalan sin aprobación |
+
+## Una feature, de principio a fin
+
+1. **Spec.** Lanza `spec_author`. Cuando devuelva la ruta, PARA y dile al humano qué tiene
+   que aprobar. Con su marca, cambia el estado a `spec_ready`.
+2. **Implementar.** Estado `in_progress`. En `progress/current.md`: feature, inicio y plan
+   breve, y anota ahí lo que vaya pasando. Lanza `implementer`.
+3. **Revisar.** Lanza `reviewer` con el mismo `TEST_IMPACT_BASE` que el implementer: el
+   commit donde empezó la feature.
+4. **Si rechaza**, lee el motivo y lanza otro `implementer` con esas correcciones. No
+   vuelvas a pedir revisión hasta que entregue en verde.
+5. **Si aprueba**, `bash scripts/harness check --fresh`. Si integra `agent-team`, ya lo hace
+   él: no lo repitas.
+6. **Cierra** con `AGENTS.md` §7. Con graphify instalado, `bash scripts/project-maps graph`.
+   Los diagramas para personas (skill `docs-project-maps`) se hacen cuando el humano los
+   pide o al terminar un grupo de features, no en cada cierre.
+7. **Di qué puede probar y cómo**, en qué rama está, y pregunta si lo pasas a main. Solo con
+   un sí explícito: `bash scripts/harness publish --authorized`. Ni "sigue" ni aprobar una
+   spec lo autorizan. El push lo hace la persona.
+
+## Encargos a subagentes
+
+Cada uno conoce su proceso (`.claude/agents/<rol>.md`). Dale solo lo que no puede saber:
+
 ```
-1. Ejecuta ./init.sh --harness-only → si falla, PARA y reporta
-2. Lee feature_list.json → identifica la feature a trabajar:
-   - si hay una in_progress, continúa esa
-   - si no, y hay una spec_ready, esa es la siguiente a implementar
-   - si no, y solo hay pending, la siguiente acción es lanzar spec_author
-3. Lee progress/current.md → verifica que no hay sesión sin cerrar
-4. Si init.sh avisó "Stack sin perfil de skills" o "El stack cambió":
-   ejecuta la Fase 1 de harness-stack-skills y deja la propuesta en
-   .claude/stack-profile.md. No bloquea: sigue con la feature elegida.
-   Si avisó "Propuesta de skills esperando aprobación", recuérdaselo al
-   humano una vez; si ya marcó casillas, ejecuta la Fase 2.
-5. Si init.sh avisó "Producto sin definir": antes de cualquier spec,
-   harness-product-design Fase 1, y PARA hasta la aprobación. Si avisó "sin
-   dirección visual": antes de la siguiente spec con interfaz, Fase 2 (las
-   specs sin interfaz pueden seguir). Si avisó de una propuesta de producto o
-   de dirección visual esperando aprobación, recuérdaselo al humano una vez.
-```
-
-Si init.sh avisó "equipo: … features": con el equipo aprobado, ejecuta la Fase 3
-de harness-agent-team. Sin aprobar, propónselo al humano una vez.
-
-### Si la feature está `pending` (sin spec)
-```
-4. Lanza spec_author con la feature elegida
-5. Espera: spec_author escribe specs/<feature>/requirements.md y devuelve la
-   ruta. La feature sigue en "pending"
-6. PARA la sesión. Reporta al humano que la spec espera aprobación en
-   specs/<feature>/requirements.md. No continúes a implementer sin esa
-   aprobación explícita. Cuando la marque, cambia status a "spec_ready".
-```
-
-### Si la feature está `spec_ready` (spec aprobada)
-```
-7. Cambia status de la feature a "in_progress" y guarda el archivo
-8. Escribe en progress/current.md:
-   - feature: <name>
-   - inicio: <timestamp>
-   - plan: <descripción breve de qué hará el implementer>
-9. Lanza implementer con instrucciones precisas (ver §Instrucciones para subagentes)
-   Cada implementer prueba su parte. Para incluir todos sus commits, pasa a
-   ambos roles el mismo TEST_IMPACT_BASE del inicio de la implementación.
-10. Espera: implementer escribe progress/impl_<feature>.md y devuelve la ruta
-11. Lanza reviewer con referencia a ese archivo
-12. Espera: reviewer escribe progress/review_<feature>.md y devuelve veredicto
+Feature: <nombre>. Empieza por: bash scripts/harness context <nombre> <rol>
+TEST_IMPACT_BASE=<commit inicial>        (implementer y reviewer)
+Límites o decisiones de esta tarea: <solo si los hay>
+Correcciones pedidas: <solo tras un rechazo>
+Devuelve solo la ruta de tu informe.
 ```
 
-### Cierre (solo si reviewer aprueba)
-```
-13. Comprueba el resultado combinado con bash scripts/harness check --fresh
-    antes de cerrar. Si integra agent-team, espera su verificación completa
-    sin duplicarla. Si pasa, registra el cierre y sincroniza STATUS.md con feature_list.json
-14. Mueve resumen de progress/current.md → progress/history.md (append)
-15. Limpia progress/current.md → deja solo la plantilla vacía
-16. Mapas del proyecto (skill docs-project-maps), en el mismo cierre:
-    - bash scripts/project-maps graph, si graphify está instalado
-    - si la feature cambió módulos, capas, servicios externos, entidades o
-      endpoints públicos: actualiza los diagramas de docs/maps/ y ejecuta
-      bash scripts/project-maps render
-    - si cambió lo que el sistema hace para sus usuarios: actualiza los diagramas
-      de flujo (<nombre>.flow.html, 100 % en español) y ejecuta
-      bash scripts/project-maps flow
-17. Ejecuta ./init.sh --harness-only para validar el estado final y la trazabilidad
-```
-
-### Si reviewer rechaza
-```
-- Lee progress/review_<feature>.md para entender qué falló
-- Lanza un nuevo implementer con las correcciones específicas señaladas
-- NO lances otro reviewer hasta que el implementer reporte build verde
-```
-
----
-
-## Instrucciones para subagentes
-
-Al lanzar un `spec_author`, siempre incluye:
-```
-Feature: <nombre>, id: <id en feature_list.json>
-Copia specs/_template/ → specs/<feature>/
-Escribe requisitos EARS concretos y medibles en requirements.md
-Al terminar: deja la feature en "pending", devuelve solo la ruta de la spec
-```
-
-Al lanzar un `implementer`, siempre incluye:
-```
-Feature: <nombre>
-Spec aprobada: specs/<feature>/requirements.md (confirma que status: approved)
-Archivos a crear/modificar: <lista de paths>
-Reglas críticas:
-  - Seguir la arquitectura documentada en docs/architecture.md
-  - Seguir convenciones de docs/conventions.md
-  - TDD por requisito: test rojo → verde → refactor (ver specs/<feature>/tasks.md)
-  - Actualizar specs/<feature>/traceability.md tras cada commit
-Criterios de aceptación: <los R-ids de requirements.md>
-Verifica: bash scripts/harness check --fresh --affected --brief
-Al terminar: escribir resultado en progress/impl_<feature>.md y devolver solo la ruta
-```
-
-Al lanzar un `reviewer`, siempre incluye:
-```
-Lee: progress/impl_<feature>.md
-Valida contra: CHECKPOINTS.md (C2..C11)
-Ejecuta: bash scripts/harness check --fresh --affected --brief
-Escribe resultado en: progress/review_<feature>.md
-Devuelve: "aprobado" o "rechazado → <razón breve>"
-```
-
----
-
-## Regla anti-teléfono-descompuesto
-
-Los subagentes **nunca** te devuelven el contenido de su trabajo por chat.
-Solo te devuelven una referencia: `"done → progress/impl_<feature>.md"`.
-El contenido vive en disco. Tú lees el archivo si necesitas auditarlo.
-Esto evita que el chat se llene de código y que la información se distorsione
-al pasar de agente en agente.
+Informes: `progress/impl_<feature>.md` y `progress/review_<feature>.md`, que valida C2..C11 de
+`CHECKPOINTS.md`. Lee el veredicto y los motivos, no los copies al chat.

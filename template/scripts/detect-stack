@@ -100,6 +100,8 @@ npm	fastify	framework	fastify
 npm	@nestjs/core	framework	nestjs
 npm	hono	framework	hono
 npm	koa	framework	koa
+npm	elysia	framework	elysia
+npm	@hapi/hapi	framework	hapi
 npm	electron	framework	electron
 npm	react-native	framework	react-native
 npm	expo	framework	expo
@@ -146,6 +148,9 @@ npm	gsap|@gsap/react	ui	gsap
 npm	prisma|@prisma/client	data	prisma
 npm	drizzle-orm	data	drizzle
 npm	typeorm	data	typeorm
+npm	sequelize	data	sequelize
+npm	kysely	data	kysely
+npm	better-sqlite3|sqlite3|@libsql/client	data	sqlite
 npm	mongoose|mongodb	data	mongodb
 npm	pg|postgres|@neondatabase/serverless	data	postgresql
 npm	mysql2|mysql	data	mysql
@@ -178,8 +183,10 @@ py	django	framework	django
 py	djangorestframework	framework	django-rest-framework
 py	fastapi	framework	fastapi
 py	flask	framework	flask
+py	litestar	framework	litestar
 py	streamlit	framework	streamlit
 py	sqlalchemy	data	sqlalchemy
+py	sqlmodel	data	sqlmodel
 py	alembic	data	alembic
 py	psycopg|psycopg2|psycopg2-binary|asyncpg	data	postgresql
 py	redis	data	redis
@@ -214,6 +221,7 @@ rust	tauri	framework	tauri
 rust	tokio	tooling	tokio
 rust	diesel	data	diesel
 rust	sqlx	data	sqlx
+rust	sea-orm	data	sea-orm
 php	laravel/framework	framework	laravel
 php	symfony/framework-bundle|symfony/.*-bundle	framework	symfony
 php	phpunit/phpunit	testing	phpunit
@@ -286,6 +294,51 @@ eco_for() {
   esac
 }
 
+# Dependencias de pyproject.toml. Las listas valen en una o en varias líneas
+# (dependencies = ["fastapi", "sqlmodel"]) y solo cuentan las que declaran
+# dependencias: ni keywords ni classifiers. En Poetry, PDM y Pixi son claves.
+pyproject_deps() {
+  awk '
+    function strings(text,   q, rest, end, name) {
+      while (text != "") {
+        q = substr(text, 1, 1)
+        if (q == "]") { open = 0; return }
+        if (q == "#") return
+        if (q != "\"" && q != "\047") { text = substr(text, 2); continue }
+        rest = substr(text, 2)
+        end = index(rest, q)
+        if (end == 0) return
+        name = substr(rest, 1, end - 1)
+        if (wanted && match(name, /^[A-Za-z0-9][A-Za-z0-9_.-]*/)) print substr(name, 1, RLENGTH)
+        text = substr(rest, end + 1)
+      }
+    }
+    { sub(/\r$/, "") }
+    open { strings($0); next }
+    /^[[:space:]]*\[/ {
+      section = $0
+      sub(/[[:space:]]*#.*$/, "", section)
+      gsub(/[][[:space:]"\047]/, "", section)
+      next
+    }
+    /^[[:space:]]*["\047]?[A-Za-z0-9_.-]+["\047]?[[:space:]]*=/ {
+      key = $0
+      sub(/[[:space:]]*=.*$/, "", key)
+      gsub(/[[:space:]"\047]/, "", key)
+      value = $0
+      sub(/^[^=]*=[[:space:]]*/, "", value)
+      # Tabla de dependencias: el nombre es la clave, aunque su valor sea una lista
+      if (section ~ /(^|\.)(dev-)?dependencies$/ && section !~ /^project\./) print key
+      if (substr(value, 1, 1) != "[") next
+      wanted = (section == "project" && key == "dependencies") || key == "project.dependencies" ||
+        section == "project.optional-dependencies" || section == "dependency-groups" ||
+        section == "tool.pdm.dev-dependencies" || (section ~ /^tool\./ && key ~ /dependencies$/)
+      open = 1
+      strings(substr(value, 2))
+    }
+  ' "$1" | tr '_' '-'
+}
+
 # Extrae nombres de dependencias de un manifiesto (uno por línea).
 extract_deps() {
   local base="$1" file="$2"
@@ -299,19 +352,25 @@ extract_deps() {
         grep -oE '"[^"]+"[[:space:]]*:' | sed -E 's/^"([^"]+)".*/\1/' ;;
     components.json)
       sed -nE 's#.*"\$schema"[[:space:]]*:[[:space:]]*"https?://([^/"]+).*#\1#p' "$file" ;;
-    pyproject.toml|pipfile|setup.cfg|requirements*.txt)
-      # Token inicial de cada línea: cubre requirements, PEP 621 ("pkg>=1",) y Poetry (pkg = "^1").
+    pyproject.toml) pyproject_deps "$file" ;;
+    pipfile|setup.cfg|requirements*.txt)
+      # Token inicial de cada línea: cubre requirements y Pipfile (pkg = "*").
       sed -nE "s/^[[:space:]]*[\"']?([A-Za-z0-9][A-Za-z0-9_.-]*).*/\\1/p" "$file" | tr '_' '-' ;;
     setup.py)
       grep -oE "[\"'][A-Za-z0-9][A-Za-z0-9_.-]*[<>=~! ]" "$file" |
-        sed -E "s/^[\"']//; s/[<>=~! ]$//" | tr '_' '-' ;;
+        sed -E "s/^[\"']//; s/[<>=~! ]$//" | tr '_' '-'
+      # install_requires=["flask"]: nombres sin versión, en una o varias líneas
+      tr '\n' ' ' <"$file" | grep -oE '(install|tests|setup)_requires?[[:space:]]*=[[:space:]]*\[[^]]*' |
+        grep -oE "[\"'][A-Za-z0-9][A-Za-z0-9_.-]*[\"'[]" | tr -d "\"'[" | tr '_' '-' ;;
     go.mod)
       awk '/^require[[:space:]]*\(/ {b=1; next}
            b && /^\)/ {b=0; next}
            b {print $1}
            /^require[[:space:]]+[^(]/ {print $2}' "$file" ;;
     cargo.toml|pubspec.yaml)
-      sed -nE 's/^[[:space:]]*([A-Za-z0-9][A-Za-z0-9_-]*)[[:space:]]*[:=].*/\1/p' "$file" ;;
+      # También axum.workspace = true y la tabla [dependencies.axum]
+      sed -nE -e 's/^[[:space:]]*([A-Za-z0-9][A-Za-z0-9_-]*)(\.[a-z]+)?[[:space:]]*[:=].*/\1/p' \
+        -e 's/^[[:space:]]*\[(.*\.)?(dev-|build-)?dependencies\.([A-Za-z0-9_-]+)\].*/\3/p' "$file" ;;
     gemfile)
       sed -nE "s/^[[:space:]]*gem[[:space:]]+[\"']([^\"']+)[\"'].*/\\1/p" "$file" ;;
     pom.xml)
@@ -431,9 +490,9 @@ case "$mode" in
             # También funcionan en web (Tamagui con Next.js): móviles solo con una app nativa
             split("react-native-paper gluestack-ui tamagui heroui-native", a, " ")
             for (i in a) if (index(hints, " native-app ")) role[a[i]] = "mobile"
-            split("express fastify nestjs hono koa django django-rest-framework fastapi flask gin echo fiber chi axum actix-web rocket laravel symfony rails sinatra spring-boot quarkus ktor aspnetcore phoenix graphql trpc", a, " ")
+            split("express fastify nestjs hono koa elysia hapi django django-rest-framework fastapi flask litestar gin echo fiber chi axum actix-web rocket laravel symfony rails sinatra spring-boot quarkus ktor aspnetcore phoenix graphql trpc", a, " ")
             for (i in a) role[a[i]] = "backend"
-            split("prisma drizzle typeorm mongodb postgresql mysql redis supabase firebase sqlalchemy alembic gorm diesel sqlx hibernate efcore ecto", a, " ")
+            split("prisma drizzle typeorm sequelize kysely sqlite mongodb postgresql mysql redis supabase firebase sqlalchemy sqlmodel alembic gorm diesel sqlx sea-orm hibernate efcore ecto", a, " ")
             for (i in a) role[a[i]] = "data"
             order[1] = "frontend"; order[2] = "mobile"; order[3] = "backend"; order[4] = "data"
           }

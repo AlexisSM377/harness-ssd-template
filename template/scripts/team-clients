@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Clientes instalados, equipo elegido por el humano y límite de agentes a la vez.
+# Lo carga scripts/agent-team, no se ejecuta solo: comparte sus variables con él y
+# con los demás módulos.
+# shellcheck disable=SC2034,SC2154
+
+# ── Agentes ──────────────────────────────────────────────────
+
+# opencode2 → opencode
+client_of() {
+  case "$1" in opencode[2-9]|kilo[2-9]) printf '%s' "${1%[2-9]}" ;; *) printf '%s' "$1" ;; esac
+}
+
+agent_note() {
+  case "$1" in
+    claude) printf 'Claude Code. Envía el código a Anthropic. Usa los permisos, el guardián y el aislamiento del proyecto' ;;
+    codex) printf 'Codex. Envía el código a OpenAI. Trabaja aislado; cada excepción pasa por su revisión automática' ;;
+    opencode) printf 'OpenCode. Envía el código al proveedor del modelo que tengas configurado. SIN aislamiento ni guardián: ejecuta comandos sin preguntar' ;;
+    kilo)
+      printf 'Kilo Code por OmniRoute, que envía el código al proveedor que elija. SIN aislamiento ni guardián: ejecuta comandos sin preguntar, salvo push, sudo e instalar skills'
+      [ "$HARNESS_OMNIROUTE" = 1 ] || printf '. Opcional: solo participa con `bash scripts/harness omniroute on`' ;;
+    agy) printf 'Antigravity. Envía el código a Google. Trabaja en modo automático, con aislamiento si el sistema lo permite, sin push y sin gastar créditos de pago' ;;
+  esac
+}
+
+# Las consultas del modo externo ya exigen pedirlas: solo las corta un «no» expreso.
+omniroute_allowed() {
+  [ "$omniroute_choice" != 0 ] || die "OmniRoute está desactivado en este proyecto. Actívalo con: bash scripts/harness omniroute on"
+}
+
+# Argumentos con los que arranca cada agente, con el encargo incluido
+agent_args() { # agente rol encargo modelo carpeta → ARGS y AGENT_ENV (--env VARIABLE=valor)
+  AGENT_ENV=()
+  local -a selection=()
+  if [ -n "${4:-}" ]; then selection=(--model "$4"); fi
+  local -a login=()
+  if [ "$SPEND_POLICY" = subscription ]; then login=(-c 'forced_login_method="chatgpt"' -c 'model_provider="openai"'); fi
+  case "$(client_of "$1")" in
+    claude) ARGS=(--agent "$2" --permission-mode auto ${selection[@]+"${selection[@]}"} "$3") ;;
+    # El aviso de actualización de Codex ofrece por defecto ejecutar un script de internet
+    codex) ARGS=(--approve-for-me -c check_for_update_on_startup=false ${login[@]+"${login[@]}"} ${selection[@]+"${selection[@]}"} "$3") ;;
+    opencode)
+      # OpenCode 2 quitó --model de la interfaz: el modelo va en su configuración,
+      # y con servidor propio, porque el compartido no lee el entorno del panel.
+      if grep -q -- '--model' <<<"$(opencode --help 2>&1 </dev/null || true)"; then
+        ARGS=(${selection[@]+"${selection[@]}"} --prompt "$3")
+      else ARGS=(--standalone --prompt "$3")
+      fi
+      inline_config opencode "${4:-}" ;;
+    kilo)
+      ARGS=(${selection[@]+"${selection[@]}"} --prompt "$3")
+      inline_config kilo "${4:-}" ;;
+    agy)
+      local session
+      session="$(HARNESS_DEPLOY="$(config_value DEPLOY_ENABLED)" python3 -I lib/harness/gateway.py antigravity "$5")" || die "no se pudo preparar Antigravity"
+      ARGS=(--mode auto --settings "$session" ${selection[@]+"${selection[@]}"} --prompt-interactive "$3") ;;
+    *) die "no sé lanzar el agente '$1' (sé: $KINDS)" ;;
+  esac
+}
+
+inline_config() { # agente modelo
+  local line
+  line="$(HARNESS_DEPLOY="$(config_value DEPLOY_ENABLED)" python3 -I lib/harness/gateway.py config "$1" "$2")" || die "no se pudo preparar $1 con $2"
+  AGENT_ENV=(--env "$line")
+}
+
+signed_in() { # solo mira el código de salida: no muestra la cuenta
+  case "$1" in
+    claude) claude auth status >/dev/null 2>&1 </dev/null ;;
+    codex) codex login status >/dev/null 2>&1 </dev/null ;;
+    *) return 0 ;;
+  esac
+}
+
+installed_kinds() {
+  local k
+  for k in $KINDS; do if has "$k"; then printf '%s\n' "$k"; fi; done
+}
+
+profile_value() {
+  awk -v key="$1" '
+    { sub(/\r$/, "") }
+    NR == 1 && $0 == "---" { on = 1; next }
+    on && $0 == "---" { exit }
+    on && index($0, key ":") == 1 { sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]*#.*/, ""); print; exit }
+  ' "$PROFILE" 2>/dev/null || true
+}
+
+team_approved() {
+  [ -f "$PROFILE" ] && [ "$(profile_value status)" != "off" ] &&
+    grep -Eq '^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Aprobado por humano[[:space:]]+\(fecha:[[:space:]]*[0-9]{4}-[0-9]{2}-[0-9]{2}\)' "$PROFILE"
+}
+
+# Agentes marcados por el humano e instalados, en el orden de la tabla
+team_agents() {
+  local k
+  sed -n 's/^|[[:space:]]*\[[xX]\][[:space:]]*|[[:space:]]*\([a-z]*[2-9]\{0,1\}\)[[:space:]]*|.*/\1/p' "$PROFILE" 2>/dev/null |
+    while IFS= read -r k; do
+      case " $KINDS " in *" $(client_of "$k") "*) ;; *) continue ;; esac
+      # Sin OmniRoute, el resto del equipo trabaja como si Kilo no estuviera
+      if [ "$(client_of "$k")" = kilo ] && [ "$HARNESS_OMNIROUTE$SPEND_POLICY" = 0subscription ]; then continue; fi
+      # Una segunda instancia sin modelo propio sería el mismo agente dos veces
+      if [ "$k" != "$(client_of "$k")" ] && ! own_model "$k"; then continue; fi
+      if has "$(client_of "$k")"; then printf '%s\n' "$k"; fi
+    done
+}
+
+own_model() {
+  [ "$(config_value TEAM_MODEL_ROUTING)" = 1 ] && grep -Eq "\"$1\"[[:space:]]*:" docs/team-models.json 2>/dev/null
+}
+
+# Núcleos de la máquina (vacío si no se sabe)
+cpu_count() {
+  local n="${AGENT_TEAM_CPUS:-}"
+  [ -n "$n" ] || n="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || true)"
+  case "$n" in ''|*[!0-9]*|0) return 0 ;; esac
+  printf '%s\n' "$n"
+}
+
+# Agentes a la vez: los que aprobó el humano, sin pasar de un agente por
+# núcleo (cada uno compila y prueba en su copia)
+max_parallel() {
+  local n cpus
+  n="$(profile_value max_parallel)"
+  case "$n" in ''|*[!0-9]*|0) n=3 ;; esac
+  cpus="$(cpu_count)"
+  [ -z "$cpus" ] || [ "$cpus" -ge "$n" ] || n="$cpus"
+  printf '%s\n' "$n"
+}
+
+# El agente del equipo con menos trabajo, sin contar los excluidos si hay otro
+pick_agent() {
+  local k excluded=" $* " pool=""
+  for k in $(team_agents); do
+    case "$excluded" in *" $k "*) ;; *) pool="$pool $k" ;; esac
+  done
+  [ -n "$pool" ] || pool="$(team_agents | tr '\n' ' ')"
+  for k in $pool; do
+    printf '%s %s\n' "$(active_features | while IFS= read -r f; do sget "$f" agent; done | grep -cx "$k" || true)" "$k"
+  done | awk 'NR == 1 || $1 < min { min = $1; best = $2 } END { print best }'
+}

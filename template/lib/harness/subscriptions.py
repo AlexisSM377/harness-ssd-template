@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -11,9 +12,15 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from limits import claude_limits, describe, read_codex, unique_fields, window
+from gateway import INCLUDED, base as family
+from limits import claude_limits, describe, read_antigravity, read_codex, unique_fields, window
 
-CLIENTS = ('claude', 'codex')
+# Claude, Codex y Antigravity acreditan su sesión. OpenCode y Kilo se admiten por
+# modelo (gateway.INCLUDED): el titular declara que ese uso entra en lo que ya paga.
+CLIENTS = ('claude', 'codex', 'opencode', 'kilo', 'agy')
+OPTIONAL = ('opencode', 'kilo', 'agy')
+# Clientes cuya cuota se puede leer sin generar texto.
+READERS = {'codex': read_codex, 'agy': read_antigravity}
 # Una variable de proveedor puede cambiar el destino aunque haya sesión iniciada.
 OVERRIDES = (
     'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
@@ -22,6 +29,8 @@ OVERRIDES = (
     'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'OPENROUTER_API_KEY',
     'OMNIROUTE_API_KEY', 'AZURE_OPENAI_API_KEY', 'OPENAI_API_BASE',
 )
+# Solo cambian el destino de Antigravity: tu aplicación puede necesitarlas.
+GOOGLE = ('GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AGY_ADC_AUTH')
 
 
 def protected():
@@ -32,6 +41,7 @@ def protected():
 
 
 def location(client, create=False):
+    client = family(client)  # Las instancias comparten la cuota de su cliente
     if client not in CLIENTS:
         raise ValueError
     base = Path.home()/'.local/state/harness/subscriptions'
@@ -84,10 +94,16 @@ def allowance(client):
 
 
 def signed_in(client):
+    client = family(client)
     if client not in CLIENTS:
         return False
     if any(os.environ.get(key) for key in OVERRIDES):
         return False
+    if client in INCLUDED:
+        return shutil.which(client) is not None
+    if client == 'agy':
+        # Sin sesión de Google, la lectura de cuota falla y ready() lo rechaza.
+        return shutil.which(client) is not None and not any(os.environ.get(key) for key in GOOGLE)
     args = ['claude', 'auth', 'status', '--json'] if client == 'claude' else ['codex', 'login', 'status']
     try:
         with tempfile.TemporaryDirectory() as cwd:
@@ -108,11 +124,16 @@ def save_limits(client, data):
 
 
 def observed(client, auto=False):
+    client = family(client)
     try:
         path = location(client).with_suffix('.limits.json')
         meta = path.lstat()
     except FileNotFoundError:
-        return None
+        if not auto or client != 'agy':
+            return None
+        data = read_antigravity()
+        save_limits(client, data)
+        return data
     if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
             or meta.st_mode & 0o077 or meta.st_size > 4096):
         raise ValueError
@@ -124,10 +145,10 @@ def observed(client, auto=False):
     for minutes, left, reset in data['windows']:
         window(minutes, left, reset)
     expired = any(row[2] <= now for row in data['windows'])
-    if auto and client == 'codex' and (expired or now-data['at'] >= 90):
-        data = read_codex()
+    if auto and client in READERS and (expired or now-data['at'] >= 90):
+        data = READERS[client]()
         save_limits(client, data)
-    elif expired or now-data['at'] >= (300 if client == 'codex' else 3600):
+    elif expired or now-data['at'] >= (300 if client in READERS else 3600):
         raise ValueError
     return data
 
@@ -146,21 +167,31 @@ def ready(client):
         return False
 
 
+def visible():
+    """Los clientes opcionales solo aparecen si están instalados o tienen cuota declarada."""
+    return [client for client in CLIENTS if client not in OPTIONAL
+            or allowance(client) != 'sin verificar' or shutil.which(client)]
+
+
 def quota(args):
-    if args == ('refresh', 'codex'):
-        if not signed_in('codex'):
-            sys.exit('Revisa la sesión de ChatGPT y las variables de proveedor.')
-        save_limits('codex', read_codex())
+    if len(args) == 2 and args[0] == 'refresh' and args[1] in READERS:
+        if not signed_in(args[1]):
+            sys.exit('Revisa la sesión del cliente y las variables de proveedor.')
+        save_limits(args[1], READERS[args[1]]())
     elif args == ('import', 'claude'):
         raw = sys.stdin.buffer.read(1048577)
         if len(raw) > 1048576:
             raise ValueError
         save_limits('claude', claude_limits(json.loads(raw, object_pairs_hook=unique_fields)))
         return
+    elif args[:1] == ('all',):
+        for client in visible():
+            if shutil.which(client):
+                record(client, *args[1:])
     elif args:
         record(*args)
     print('Política de suscripción' if protected() else 'Política externa, puede generar cargos')
-    for client in CLIENTS:
+    for client in visible():
         print(f'{client} · cuota {allowance(client)}')
         try:
             data = observed(client)
@@ -190,7 +221,9 @@ def main(action, *args):
     elif action == 'eligible':
         candidates = [client for client in args if ready(client)]
         if not candidates:
-            sys.exit('Pausa sin envío. No hay una sesión aprobada con cuota incluida verificable. Revisa team quota.')
+            sys.exit('Pausa sin envío. No hay una sesión aprobada con cuota incluida verificable. Revisa team quota. '
+                     'Tras comprobar su plan, el titular la declara con: '
+                     'bash scripts/harness team quota <claude|codex|opencode|kilo|agy|all> included <minutos>')
         print(*candidates, sep='\n')
     else:
         raise ValueError

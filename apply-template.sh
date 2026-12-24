@@ -334,7 +334,7 @@ check_report_config() {
     }
     END {
       cmd=value["TEST_CMD"]; format=value["TEST_REPORT_FORMAT"]
-      required=(value["HARNESS_PROFILE"] ~ /^(lite|standard|full)$/ ||
+      required=(value["HARNESS_PROFILE"] ~ /^(eco|lite|standard|full)$/ ||
         value["REQUIRED_CHECKS"] ~ /(^|[[:space:]])test([[:space:]]|$)/)
       if (!required && value["CRITICAL_PATHS"]=="" && cmd=="") exit
       if (cmd=="") msg="TEST_CMD está vacío"
@@ -1110,6 +1110,7 @@ fi
 
 if [ "$upgrade" = true ]; then
   if [ "$strict" = true ]; then
+    excluded=false
     for file in "$TEMPLATE_DIR"/lib/harness/*.py; do
       rel="lib/harness/${file##*/}"
       expected="$DEST_DIR/$rel"
@@ -1125,10 +1126,12 @@ if [ "$upgrade" = true ]; then
         "${ignore_repo[@]}" check-ignore -q -- "$rel" || rc=$?
         if [ "$rc" != 1 ]; then
           echo "No se pudo confirmar la inclusión de $rel en Git. Revisa la regla y el índice." >&2
-          exit 1
+          excluded=true
         fi
       fi
     done
+    # Todos, no solo el primero: la regla culpable puede ser la de cualquiera.
+    [ "$excluded" = false ] || exit 1
   fi
   if [ "$dry_run" = false ] && [ -n "${HARNESS_UPGRADE_VERIFY:-}" ]; then
     (cd "$DEST_DIR" && bash -e -o pipefail -c "$HARNESS_UPGRADE_VERIFY")
@@ -1166,7 +1169,7 @@ ask_valid() { # pregunta validador
     return 0
   done
 }
-valid_profile() { case "$1" in lite|standard|full) return 0 ;; esac; echo "  Escribe lite, standard o full, o pulsa Enter"; return 1; }
+valid_profile() { case "$1" in eco|lite|standard|full) return 0 ;; esac; echo "  Escribe eco, lite, standard o full, o pulsa Enter"; return 1; }
 valid_paths() { case "$1" in *[\"\$\`\\\']*) echo "  Sin comillas, \$, \` ni \\"; return 1 ;; esac; }
 valid_checks() {
   local check
@@ -1174,16 +1177,23 @@ valid_checks() {
     case "$check" in install|build|test|lint|typecheck|format|audit) ;; *) echo "  '$check' no existe: usa install build test lint typecheck format audit"; return 1 ;; esac
   done
 }
+valid_answer() { case "$1" in s|S|si|sí|Si|Sí|n|N|no|No) return 0 ;; esac; echo "  Escribe s o n, o pulsa Enter para no usarlo"; return 1; }
 if [ "$ask" = true ] && [ -f "$DEST_DIR/init.config.sh" ]; then
   echo ""
   echo "Configuración (Enter = dejarlo vacío; se cambia luego en init.config.sh)"
-  ask_valid "Perfil: lite (solo tests), standard (build y tests) o full (todo):" valid_profile
+  ask_valid "Perfil: eco (rápido, sin repetir tests), lite (solo tests), standard (build y tests) o full (todo):" valid_profile
   [ -z "$REPLY" ] || set_config HARNESS_PROFILE "$REPLY"
   ask_valid "Rutas críticas (globs separados por espacios, p. ej. src/auth/* migrations/*):" valid_paths
   [ -z "$REPLY" ] || set_config CRITICAL_PATHS "$REPLY"
   ask_valid "Controles obligatorios (install build test lint typecheck format audit):" valid_checks
   [ -z "$REPLY" ] || set_config REQUIRED_CHECKS "$REPLY"
-  echo "Guardado en init.config.sh: HARNESS_PROFILE, CRITICAL_PATHS y REQUIRED_CHECKS"
+  ask_valid "¿Usarás OmniRoute para sumar Kilo Code al equipo? Es opcional (s/n):" valid_answer
+  case "$REPLY" in
+    [sS]*)
+      HARNESS_ROOT="$DEST_DIR" bash "$DEST_DIR/scripts/harness" omniroute on >/dev/null
+      echo "  Activado. Lo que falta por preparar te lo dice: bash scripts/harness omniroute" ;;
+  esac
+  echo "Guardado en init.config.sh: HARNESS_PROFILE, CRITICAL_PATHS, REQUIRED_CHECKS y OMNIROUTE_ENABLED"
 fi
 
 if [ "$copied" -eq 0 ]; then
@@ -1196,7 +1206,8 @@ echo "Listo. Próximos pasos:"
 echo "  0) Pide al leader que defina el producto (skill harness-product-design) y después"
 echo "     el stack (harness-stack-advisor): si partes de una idea lo recomienda; si ya hay"
 echo "     código, lo diagnostica (puedes conservar el tuyo)"
-echo "  1) Edita $DEST_DIR/init.config.sh con las herramientas y comandos reales del proyecto"
+echo "  1) Cuando haya código, dentro de $DEST_DIR: bash scripts/harness setup"
+echo "     Detecta cómo se instala, compila y prueba, lo ejecuta y lo guarda en init.config.sh"
 echo "  2) Rellena $DEST_DIR/docs/conventions.md"
 echo "  3) Ejecuta ./init.sh dentro de $DEST_DIR"
 echo "  4) Añade features a $DEST_DIR/feature_list.json"
@@ -1204,3 +1215,5 @@ echo "  5) Revisa .gitignore (ya incluye .env, claves y .obsidian/) y añade lo 
 echo "  6) Pide al leader que ejecute la skill harness-stack-skills para proponer skills"
 echo "     adecuadas a tu stack (nada se instala sin tu aprobación)"
 echo "  7) Revisa .github/workflows/harness.yml y añade la instalación de tu stack"
+echo ""
+echo "Cómo se usa cada herramienta (perfiles, ramas, equipo, OmniRoute, Obsidian): docs/guia.md"

@@ -3,7 +3,8 @@
 ## Antes de lanzar el equipo
 
 El modo predeterminado `subscription` se aplica al instalar y al actualizar.
-Requiere Python 3.9 o posterior. Admite Claude Code y Codex. Antes de enviar
+Requiere Python 3.9 o posterior. Admite Claude Code, Codex,
+[Antigravity, OpenCode Go y Kilo con OmniRoute](#antigravity-opencode-go-y-kilo). Antes de enviar
 trabajo, comprueba la sesión del cliente, la declaración local de cuota y
 la ausencia de variables conocidas de API o de proveedores alternativos.
 
@@ -25,6 +26,7 @@ Ejemplos para declarar 60 minutos de vigencia o retirar la autorización de un c
 ```bash
 bash scripts/harness team quota claude included 60
 bash scripts/harness team quota codex included 60
+bash scripts/harness team quota all included 480    # todos los instalados, de una vez
 bash scripts/harness team quota claude exhausted
 ```
 
@@ -42,11 +44,145 @@ el estado de cualquier ronda incierta antes de reintentarla. La selección
 automática solo cambia de cliente antes del envío y conserva la independencia
 de la revisión. Un cliente fijado explícitamente se respeta.
 
-**Modo externo opcional.** OpenCode, Antigravity, OmniRoute y OpenRouter
-requieren `HARNESS_SPEND_POLICY=external` en la terminal del titular.
+**Modo externo opcional.** OpenRouter, las consultas directas a
+OmniRoute y OpenCode con otros proveedores requieren `HARNESS_SPEND_POLICY=external` en la terminal del titular.
 Puede generar cargos. Evita guardar esta excepción en el proyecto, el perfil
 de la terminal o una sesión de trabajo. El coordinador nunca la activa al
 agotar la cuota.
+
+## Antigravity, OpenCode Go y Kilo
+
+Estos clientes también trabajan en modo de suscripción, pero solo con modelos
+que no se cobran aparte. Cada uno tiene su camino:
+
+| Cliente | Modelos admitidos | Qué comprueba el harness |
+|---|---|---|
+| Antigravity (`agy`) | `gemini-…` | Tu sesión de Google y la cuota real que queda, con `agy usage` |
+| OpenCode | `opencode-go/…` | Está instalado y declaraste la cuota |
+| Kilo Code (opcional) | `omniroute/…` | Lo mismo, que activaste OmniRoute y que responde con tu clave guardada |
+
+OmniRoute se usa **solo desde Kilo**: OpenCode ya tiene su suscripción Go. El
+harness no ve la factura de OpenCode Go ni de OmniRoute. Al declarar la cuota afirmas que
+ese uso entra en lo que ya pagas. Con cualquier otro modelo se detiene antes de
+reservar. Declarar cuota y guardar la clave son cosa tuya: Claude Code pide
+confirmación si lo intenta un agente.
+
+**1. Antigravity.** Abre `agy` una vez en el proyecto, entra con tu cuenta y acepta
+confiar en la carpeta. El equipo lo arranca en modo automático y, solo para esa
+sesión, desactiva el gasto de créditos de pago y le prohíbe `git push`, `sudo` e
+instalar skills. No cambia tus ajustes. Con `GEMINI_API_KEY` en la terminal no se
+usa, porque esa clave cobra por uso.
+
+```bash
+bash scripts/harness team quota refresh agy    # lo que queda, sin gastar nada
+```
+
+**2. OpenCode Go.** En tu cuenta, comprueba que *Use balance* está desactivado:
+si no, al llegar al límite se cobra del saldo. Después:
+
+```bash
+bash scripts/harness team quota opencode included 480
+```
+
+**Varios OpenCode a la vez.** Marca `opencode2` y `opencode3` en
+`.claude/agent-team.md` y da a cada uno sus modelos. Comparten la cuota y cada uno
+trabaja en su copia. Uno puede revisar lo que hizo otro si el modelo es distinto;
+con el mismo modelo, el harness no lo cuenta como revisión independiente.
+
+**3. OmniRoute, para Kilo.** Es una pasarela local que reparte entre las cuentas que
+conectes y puede recortar los registros antes de enviarlos. **Es opcional y viene
+desactivado.** Se elige por proyecto y queda en `init.config.sh` (`OMNIROUTE_ENABLED`):
+
+```bash
+bash scripts/harness omniroute on     # y off para dejar de usarlo
+```
+
+Desactivado, Kilo no cuenta como parte del equipo aunque esté marcado y los demás
+agentes se reparten el trabajo. Kilo con otros proveedores solo entra en el modo
+externo, que puede generar cargos.
+
+```bash
+npm install -g omniroute
+OMNIROUTE_SERVER_HOST=127.0.0.1 REQUIRE_API_KEY=true omniroute
+```
+
+Las dos variables importan. Sin ellas escucha en toda la red y no pide clave
+(comprobado con la versión 3.8.55), y cualquiera en tu wifi podría gastar tus
+cuentas. En su panel, `http://localhost:20128`:
+
+- conecta los proveedores y crea una clave de API,
+- activa la compresión con el motor **RTK**. Viene apagada: sin este paso no
+  ahorra nada.
+
+Guarda la clave y comprueba el resultado:
+
+```bash
+bash scripts/harness omniroute key     # la pide sin mostrarla
+bash scripts/harness omniroute check
+```
+
+Se guarda en `~/.local/state/harness/omniroute.key`, legible solo por ti. Los
+clientes la leen de ahí: no pasa por el entorno, los argumentos ni el proyecto.
+
+**4. Kilo Code.**
+
+```bash
+npm install -g @kilocode/cli
+herdr integration install kilo
+bash scripts/harness team quota kilo included 480
+```
+
+**5. Modelos y equipo.** En `docs/team-models.json`. Deja solo los clientes que
+uses y cambia los nombres por los que veas en `opencode models`, `agy models` y
+`codex debug models`:
+
+```json
+{
+  "claude":    {"light": "haiku", "standard": "sonnet", "complex": "opus"},
+  "codex":     {"light": "gpt-6-luna", "standard": "gpt-6.2-sol", "complex": "gpt-6.3-astra"},
+  "agy":       {"light": "gemini-4-hydrogen-low", "standard": "gemini-4-hydrogen-medium", "complex": "gemini-4-hydrogen-high"},
+  "opencode":  {"light": "opencode-go/glm-5.3-flash", "standard": "opencode-go/glm-5.3", "complex": "opencode-go/glm-5.4"},
+  "opencode2": {"light": "opencode-go/deepseek-v4.1-flash", "standard": "opencode-go/deepseek-v4.1-flash", "complex": "opencode-go/deepseek-v4-pro"},
+  "opencode3": {"light": "opencode-go/qwen3.8-flash", "standard": "opencode-go/qwen3.8-flash", "complex": "opencode-go/qwen3.8-max"},
+  "kilo":      {"light": "omniroute/auto", "standard": "omniroute/auto", "complex": "omniroute/auto"}
+}
+```
+
+Pon `TEAM_MODEL_ROUTING=1` en `init.config.sh` y marca los agentes en
+`.claude/agent-team.md`. Con esa opción activa, un cliente sin modelos en la lista no
+participa. La excepción es Kilo: sin elegirlos usa `omniroute/auto`. Si el equipo ya estaba aprobado, añade las filas que
+falten, por ejemplo `| [x] | agy | |` y `| [x] | opencode2 | |`. Sube
+`max_parallel` si quieres más de tres features a la vez. `team doctor` avisa de lo
+que falte, y `team run` los reparte como a los demás.
+
+### Cuánto recorta y qué vigilar
+
+Medido con la vista previa de OmniRoute 3.8.55, sin enviar nada a un modelo:
+
+| Contenido | Tokens antes | Después |
+|---|---|---|
+| Registro de Vitest, 180 pruebas y 1 fallo | 3173 | 73, con el fallo, los valores y la línea |
+| Registro de pytest, 200 pruebas y 1 fallo | 2098 | 52, con el fallo y la línea |
+| 6 archivos de código y documentación | — | Sin cambios |
+| `routing.py`, que contiene trazas de error | 1622 | Lo recortó y su validación descartó el recorte |
+| Salida resumida de `harness check` | 56 | 56 |
+
+El harness pide `engine:rtk` en cada petición. Si un agente dice que le falta
+parte de un archivo, usa `HARNESS_OMNIROUTE_COMPRESSION=off`. Como `harness check`
+ya resume su salida, el ahorro aparece sobre todo en las órdenes que el agente
+ejecuta por su cuenta.
+
+- **Claude Code y Codex van directos.** Pasar sus suscripciones por una pasarela
+  puede incumplir sus condiciones. OmniRoute marca esas conexiones como de
+  riesgo y el harness no las configura.
+- **Tu código sale hacia el proveedor que elija OmniRoute.** Algunos planes
+  gratuitos entrenan con lo que reciben. Conecta solo los que aceptarías para
+  este proyecto.
+- **Permisos.** A los dos se les prohíbe `git push`, `sudo`, instalar skills y, en
+  desarrollo, construir imágenes. Kilo pregunta antes de cada orden y el equipo se
+  pararía: se le permite el resto, y sigue preguntando por `.env` y otras carpetas.
+  OpenCode ya ejecuta sin preguntar. Ninguno de los dos trabaja aislado.
+- Las consultas sueltas (`team query`) siguen yendo solo a Claude y Codex.
 
 ## Lectura automática de la cuota
 
@@ -61,6 +197,9 @@ El protocolo por entrada estándar no genera una respuesta de modelo. En las
 admisiones posteriores se actualiza al pasar 90 segundos o alcanzar el reinicio.
 Solo se usan los límites generales de Codex. El proveedor puede aplicar otros
 límites específicos de cada modelo.
+
+**Antigravity.** `team quota refresh agy` y las admisiones leen las ventanas de 5
+horas y semanal de los modelos Gemini con `agy usage`. No inicia conversaciones.
 
 **Claude Code.** Las nuevas órdenes `team query` en suscripción capturan las
 ventanas de `rate_limit_event` si están presentes. En una sesión interactiva
@@ -105,15 +244,17 @@ bash scripts/harness team model mi-tarea reviewer codex
 
 | Primera condición aplicable | Nivel |
 |---|---|
-| Perfil Full, revisor, corrección o relevo | complex |
+| Perfil Full, corrección, relevo o revisor (salvo en Eco) | complex |
 | Ruta crítica declarada, o alcance desconocido con rutas críticas configuradas | complex |
 | Prioridad P0 o P1, cinco archivos o más, o dos dependencias o más | complex |
-| Un archivo, sin dependencias, en Lite o sin perfil | light |
+| Revisor en Eco | standard |
+| Un archivo, sin dependencias, en Eco, Lite o sin perfil | light |
 | Resto | standard |
 
 Activa `TEAM_MODEL_ROUTING=1` en `init.config.sh` para pasar `--model` a
-Claude Code, Codex u OpenCode en Herdr. Una política incompleta o un cliente
-incompatible, como `agy`, detiene el lanzamiento antes de reservar. Se mantiene
+Claude Code, Codex, Antigravity, OpenCode o Kilo en Herdr. OpenCode 2 ya no acepta esa
+opción en su interfaz y recibe el modelo en su configuración. Una política incompleta
+detiene el lanzamiento antes de reservar. Se mantiene
 la comprobación de independencia del revisor y el cierre fresco. Las rutas
 declaradas orientan la selección inicial. El control de cambios reales sigue
 siendo obligatorio. Si se mide el turno, `route.tsv` conserva lo solicitado.

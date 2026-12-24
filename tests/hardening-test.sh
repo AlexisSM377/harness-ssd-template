@@ -234,6 +234,7 @@ if command -v git >/dev/null 2>&1; then
   [ "$(git -C "$GH" config core.hooksPath)" = .githooks ] || fail "harness hooks no activó .githooks"
   (cd "$GH" && bash init.sh --harness-only) >"$OUTPUT_FILE" 2>&1 || true
   ! grep -q 'Hooks de git del harness sin activar' "$OUTPUT_FILE" || fail "init.sh siguió avisando con los hooks activos"
+  g checkout -q -b prueba/hooks # en la principal se rechazaría cualquier commit
   # Secretos: archivo y contenido
   printf 'X=1\n' >"$GH/config.env.local" && printf 'Y=1\n' >"$GH/.env.produccion"
   g add -f .env.produccion
@@ -284,6 +285,12 @@ if command -v git >/dev/null 2>&1; then
       fail "skills-lock aceptó la revisión '$bad'"
     fi
   done
+  # Un commit que no cuelga de ninguna rama ni tag (en GitHub, el de un fork)
+  suelto="$(cd "$UPSTREAM" && git_q commit-tree -p HEAD -m suelto "HEAD^{tree}")"
+  if (cd "$SK" && bash scripts/skills-lock install demo-skill "$UPSTREAM" "$suelto" skills/demo-skill) \
+    >"$OUTPUT_FILE" 2>&1; then
+    fail "skills-lock aceptó un commit ajeno a las ramas del repositorio"
+  fi
   [ ! -e "$SK/.claude/skills/demo-skill" ] || fail "una instalación rechazada dejó archivos"
 
   (cd "$SK" && bash scripts/skills-lock install demo-skill "$UPSTREAM" "$sha_v1" skills/demo-skill) \

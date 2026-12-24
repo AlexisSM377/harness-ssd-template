@@ -1,0 +1,46 @@
+# Novedades
+
+## v2.2.0 (preparada, sin publicar)
+
+Desde la `v2.1.0`. Cómo pasar a ella: [actualizar.md](actualizar.md).
+
+### Empezar es más fácil
+
+- `harness setup` detecta cómo se instala, compila y prueba el proyecto, ejecuta cada
+  comando y guarda los que funcionan. Con frontend y backend en carpetas, une sus pruebas
+  y además las separa.
+- El instalador pregunta el perfil y si quieres OmniRoute (`--preguntar`).
+- README nuevo y una guía con cada herramienta: `docs/guia.md` en tu proyecto.
+
+### Menos esperas y menos tokens
+
+- Perfil `eco`: prueba lo afectado por el cambio y reutiliza los resultados del mismo
+  código. La suite completa se ejecuta al integrar y al pasar a `main`.
+- Las instrucciones que cada agente carga siempre ocupan menos de la mitad.
+- `harness context` da los requisitos, archivos y líneas de una tarea, sin abrir
+  documentos enteros. Las notas de `docs/notas/` llegan a quien toca esos archivos, y se
+  pueden escribir desde Obsidian.
+- Los diagramas para personas se hacen cuando los pides, no al cerrar cada feature.
+- Skills `ponytail`, `observability-and-instrumentation` y `shipping-and-launch`.
+
+Medido con la misma feature pequeña de principio a fin, dos veces por versión: un 38 % menos
+de tokens que la versión anterior, y el mismo tiempo. Detalle en el
+[plan 059](../plans/059-arranque-contexto-y-version.md#medición-con-un-modelo-real).
+
+### Más agentes
+
+- Antigravity por suscripción, Kilo Code y hasta tres OpenCode a la vez, además de Claude
+  Code y Codex.
+- El equipo comprueba la cuota, elige el modelo según la tarea y vigila memoria y disco.
+- OmniRoute es opcional, viene apagado y solo se usa desde Kilo.
+
+### Más seguro
+
+- Se trabaja en una rama de prueba. A `main` solo se llega con `harness publish`, que
+  ejecuta todo y necesita tu autorización.
+- `harness protect` pone la misma protección en GitHub, si se lo pides.
+- No se crean imágenes ni archivos de despliegue hasta que lo pidas.
+- Las pruebas obligatorias se acreditan con un informe caso por caso (TAP, JUnit, Jest,
+  TRX o Go JSON), no con un número.
+- La integración del equipo prueba el resultado exacto que se guarda, y recupera los
+  trabajos cortados a medias sin repetirlos.

@@ -1,6 +1,6 @@
 ---
 name: harness-stack-advisor
-description: Recommend the best stack for a new idea, diagnose an existing project's stack and propose improvements (or how to harden it if the team keeps it), or plan a migration to a target stack the team already chose — mapping, incremental strategy, parity tests, phases as features, rollback. Favors scalable, optimized, stable stacks that install without friction, and always pnpm for JS/TS. Writes docs/stack.md and stops for human approval. Use at project start, when init.sh says the stack is undecided, undiagnosed or changed, before adding a new stack piece, when asked which stack to use or whether the current one is good, or when asked to migrate to a specific technology.
+description: Recommend a stack for a new idea, diagnose an existing one, or plan a migration to a chosen one. Writes docs/stack.md and stops for approval. Use at project start, when init.sh says the stack is undecided or changed, before adding a stack piece, or when asked which stack to use.
 ---
 
 # harness-stack-advisor
@@ -71,6 +71,8 @@ estrategias, red de seguridad, fases, criterios de terminado).
    - `bootstrap-proyecto`: scaffolding con `pnpm create …`, lint y formato,
      runner de tests, `.nvmrc`, `packageManager`, CI.
    - `bootstrap-datos`: base de datos, migraciones y su test de conexión.
+   Ninguna prepara el despliegue ni crea imágenes: eso va en su propia feature,
+   cuando la persona lo pida.
 6. **Si el proyecto tiene interfaz**, ejecuta `harness-ui-library` (Fase 1) para
    el framework recomendado: deja en §5.1 las librerías de componentes entre las
    que elige el humano, y así aprueba el stack y la librería de una vez. Si

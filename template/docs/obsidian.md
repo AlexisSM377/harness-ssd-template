@@ -1,45 +1,51 @@
-# Obsidian — usar este proyecto como vault
-
-> Abre la **raíz del proyecto** como vault de Obsidian (`Abrir carpeta como
-> vault` → selecciona esta carpeta). No hace falta ninguna configuración
-> adicional: `specs/`, `progress/` y `docs/` ya usan frontmatter YAML y
-> wikilinks compatibles con Obsidian tal cual.
-
+---
+tags: [harness, obsidian]
 ---
 
-## Qué obtienes
+# Obsidian: memoria del proyecto con pocos tokens
 
-- **Frontmatter YAML** en cada spec (`specs/<feature>/*.md`) y en las
-  entradas de `progress/history.md`: `feature`, `status`, `tags`. Obsidian los
-  indexa automáticamente para búsquedas y el panel de propiedades.
-- **Wikilinks** (`[[requirements]]`, `[[../../docs/architecture|architecture]]`)
-  entre `requirements.md` ↔ `design.md` ↔ `tasks.md` ↔ `traceability.md` de
-  cada feature, y de vuelta hacia `docs/architecture.md`.
-- **Grafo**: el grafo de Obsidian muestra visualmente feature ↔ spec ↔
-  sesiones de progreso — útil para ver de un vistazo qué features están
-  conectadas a qué decisiones de arquitectura.
+Abre la **raíz del proyecto** como bóveda (`Abrir carpeta como bóveda`). No hace
+falta ningún plugin. Los agentes no necesitan que Obsidian esté abierto: leen los
+mismos archivos Markdown.
 
----
+```bash
+bash scripts/harness context --obsidian   # una vez: índice y exclusiones
+```
 
-## Qué NO se incluye
+Crea `docs/INDICE.md` y, si la bóveda aún no tiene ajustes, excluye de la
+búsqueda y del grafo las dependencias y los registros.
 
-- **No se crea `.obsidian/`** en esta plantilla. Obsidian la genera sola la
-  primera vez que abres la carpeta como vault (contiene configuración local
-  de la app, no contenido del proyecto).
-- **No se requiere ningún plugin.** Todo lo anterior funciona con Obsidian
-  vanilla.
+## Cómo ahorra tokens
 
-`.obsidian/` ya está en el `.gitignore` que trae la plantilla — no hace falta
-añadirlo a mano. Si tu proyecto ya tenía un `.gitignore` propio antes de
-aplicar la plantilla, confirma que la línea sigue ahí tras el merge.
+Un agente gasta más leyendo para orientarse que escribiendo. Aquí lee un resumen
+y abre solo las líneas que necesita.
 
----
+| Pieza | Para qué |
+|---|---|
+| `bash scripts/harness context <feature> [rol]` | Requisitos aprobados, archivos previstos y quién los usa, notas relacionadas y en qué líneas está cada tema de los documentos |
+| `docs/INDICE.md` | Features abiertas, notas y documentos con enlaces. Lo regenera `bash scripts/harness context` y no se versiona |
+| `docs/notas/` | Lo que costó averiguar, una nota corta por tema. Se muestra solo a quien toca esos archivos ([[docs/notas/README|formato]]) |
 
-## Convención de wikilinks en este harness
+En un proyecto de prueba, el paquete del implementer ocupa 2 KB. Los documentos
+que su rol y `AGENTS.md` le mandaban abrir sumaban 59 KB. El ahorro real depende de
+cuántas de esas líneas necesite después.
 
-- Dentro de una spec, enlaza a sus hermanos por nombre simple: `[[design]]`,
-  `[[requirements]]`, `[[tasks]]`, `[[traceability]]`.
-- Para enlazar a `docs/` desde `specs/<feature>/`, usa ruta relativa con alias:
-  `[[../../docs/architecture|architecture]]`.
-- Para enlazar a una spec desde `progress/`, usa la ruta completa:
-  `[[specs/<feature>/requirements|spec]]`.
+Con el equipo de agentes el paquete llega en `.agent-team/contexto.md`. Codex,
+OpenCode y Kilo ya cargan `AGENTS.md` solos, así que no se les manda leerlo otra vez.
+
+## Qué ves tú
+
+- **`docs/tablero.base`**: tablas de specs con su estado, notas e informes. Usa el
+  complemento básico *Bases* de Obsidian.
+- **Grafo**: feature ↔ spec ↔ arquitectura ↔ notas, por los enlaces.
+- **Edición directa**: si corriges una nota en Obsidian, el siguiente agente la
+  lee corregida. Es la forma más barata de enseñarle algo al equipo.
+
+`.obsidian/` está en `.gitignore`: son ajustes de tu aplicación.
+
+## Enlaces
+
+- Dentro de una spec, a sus hermanos por nombre: `[[design]]`, `[[requirements]]`,
+  `[[tasks]]`, `[[traceability]]`.
+- A `docs/` desde `specs/<feature>/`: `[[../../docs/architecture|architecture]]`.
+- A una spec desde `progress/` o `docs/notas/`: `[[specs/<feature>/requirements|spec]]`.

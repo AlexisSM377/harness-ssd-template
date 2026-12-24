@@ -32,6 +32,8 @@ subscription_choice() {
     pool="$pinned"
   else
     team_approved || { echo "Se requiere el equipo aprobado para la selección automática" >&2; return 1; }
+    # Las consultas sueltas solo saben hablar con Claude y Codex.
+    [ "$role" != query ] || exclude="$(team_agents | grep -vx -e claude -e codex | tr '\n' ' ' || true)"
     if [ "$role" = reviewer ]; then exclude="$(implementers "$f")"; fi
     if [ "$why" = relevo ] && [ -z "$(sget "$f" stopped)" ]; then
       exclude="$exclude $(sget "$f" agent)"
@@ -39,7 +41,7 @@ subscription_choice() {
     # Evita agotar todos los revisores posibles al corregir con otro autor.
     if [ "$role" = implementer ] && [ -n "$(implementers "$f")" ]; then
       local author
-      for author in claude codex; do
+      for author in $(team_agents); do
         if [[ " $(implementers "$f") " != *" $author "* ]]; then exclude="$exclude $author"; fi
       done
     fi
@@ -81,7 +83,7 @@ cmd_query() {
     model="${choice%%$'\t'*}"
     case "$client" in
       claude|codex) has "$client" && signed_in "$client" || die "revisa el acceso a $client" ;;
-      omniroute) python3 -I lib/harness/providers.py gateway-check "$model" || die "revisa OmniRoute y su catálogo" ;;
+      omniroute) omniroute_allowed; python3 -I lib/harness/providers.py gateway-check "$model" || die "revisa OmniRoute y su catálogo" ;;
       openrouter) [ -n "${OPENROUTER_API_KEY:-}" ] || die "falta OPENROUTER_API_KEY" ;;
       *) die "cliente de consulta no admitido" ;;
     esac

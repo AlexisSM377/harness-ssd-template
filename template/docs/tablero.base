@@ -1,0 +1,49 @@
+# Tablero de Obsidian (complemento básico "Bases"). Lee las propiedades de cada nota.
+filters:
+  and:
+    - file.ext == "md"
+    - not:
+        - file.inFolder("specs/_template")
+properties:
+  file.name:
+    displayName: Archivo
+  note.feature:
+    displayName: Feature
+  note.status:
+    displayName: Estado
+  note.resumen:
+    displayName: Resumen
+  note.archivos:
+    displayName: Archivos
+  file.mtime:
+    displayName: Cambio
+views:
+  - type: table
+    name: Specs
+    filters:
+      and:
+        - file.inFolder("specs")
+        - file.name.startsWith("requirements")
+    order:
+      - note.feature
+      - note.status
+      - file.mtime
+  - type: table
+    name: Notas
+    filters:
+      and:
+        - file.inFolder("docs/notas")
+        - not:
+            - note.resumen.isEmpty()
+    order:
+      - file.name
+      - note.resumen
+      - note.archivos
+  - type: table
+    name: Informes
+    filters:
+      and:
+        - file.inFolder("progress")
+    order:
+      - file.name
+      - file.mtime

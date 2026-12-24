@@ -1,0 +1,500 @@
+#!/usr/bin/env bash
+# Encargo de cada agente, su lanzamiento y cómo va.
+# Lo carga scripts/agent-team, no se ejecuta solo: comparte sus variables con él y
+# con los demás módulos.
+# shellcheck disable=SC2034,SC2154
+
+# ── Encargos ─────────────────────────────────────────────────
+
+write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
+  local f="$1" role="$2" why="$3" path branch base slot
+  path="$(sget "$f" path)" branch="$(sget "$f" branch)" base="$(sget "$f" base)" slot="$(sget "$f" slot)"
+  mkdir -p "$path/.agent-team"
+  rm -f "$path/.agent-team/bloqueo.md"
+  {
+    printf '# Encargo: %s de %s\n\n' "$role" "$f"
+    printf 'Trabajas solo en esta copia del proyecto (rama `%s`). Otros agentes hacen\n' "$branch"
+    printf 'otras features a la vez en otras copias.\n\n'
+    case "$(client_of "$kind")" in
+      codex|opencode|kilo|agy)
+        printf '1. `AGENTS.md` ya está en tu contexto: no lo abras otra vez. Lee' ;;
+      *) printf '1. No hace falta leer `AGENTS.md` entero: sus reglas van en el contexto. Lee' ;;
+    esac
+    printf ' `.agent-team/contexto.md`\n   (requisitos, archivos y qué líneas mirar de cada documento) y `.claude/agents/%s.md`: ese\n' "$role"
+    printf '   es tu rol. No eres el leader, aunque `CLAUDE.md` o `AGENTS.md` hablen de él, y no\n   lanzas otros agentes.\n'
+    if [ "$role" = implementer ]; then
+      printf '2. Implementa solo `%s`, con su spec aprobada de `specs/%s/`.\n' "$f" "$f"
+      case "$why" in
+        reapertura)
+          printf '   **Reapertura manual tras la aprobación.** Revisa el informe en `progress/review_%s.md` y el trabajo anterior. Si falta concretar el cambio, deja un bloqueo. Se requiere una nueva revisión.\n' "$f" ;;
+        correcciones)
+          printf '   **Ya está hecha, pero el reviewer la rechazó.** Corrige lo que dice\n   `progress/review_%s.md` y nada más, y actualiza tu informe.\n' "$f" ;;
+        integracion)
+          printf '   **Ya está aprobada, pero choca con lo que otros integraron.** Haz\n   `git merge %s`, resuelve los conflictos conservando lo que hacen las dos partes\n   y anótalo en tu informe. En %s quédate\n   con la versión de `%s`.\n' "$base" "$(coordination_list)" "$base" ;;
+        pruebas)
+          printf '   **Ya está aprobada, pero unida a `%s` no pasa `./init.sh`** (resumen en\n   `.agent-team/init.log`; final de cada paso en `.harness-logs/`). Haz `git merge %s`, corrige la causa y anótalo en tu informe.\n' "$base" "$base" ;;
+        relevo|reinicio)
+          printf '   **Otro agente la dejó a medias.** Mira `git log %s..`, `git status` y\n   `specs/%s/traceability.md`, y termina lo que falta sin empezar de cero.\n' "$base" "$f" ;;
+      esac
+      printf '3. Al terminar: `bash scripts/harness check --delivery` en verde (resume la salida; el registro queda en\n   `.harness-logs/`), `specs/%s/traceability.md` completa y\n' "$f"
+      printf '   `progress/impl_%s.md` escrito. Haz commit de todo, también del informe y la\n' "$f"
+      printf '   trazabilidad: lo que no esté en un commit no cuenta como terminado.\n\n'
+    elif [ "$role" = spec_author ]; then
+      printf '2. Escribe solo la spec de `%s`, en `specs/%s/`, a partir de `specs/_template/`.\n' "$f" "$f"
+      printf '   Nada de código. Lee también las specs de las features de las que depende.\n'
+      [ "$why" != relevo ] ||
+        printf '   **Otro agente la dejó a medias:** mira `git log %s..` y `git status`, y sigue desde ahí.\n' "$base"
+      printf '3. Lo que deba decidir el humano (negocio, dinero, alcance, quién ve qué) no lo\n'
+      printf '   decides tú ni te detiene: escríbelo al final de `requirements.md`, en\n'
+      printf '   `## Preguntas para el humano`, numerado y con tu recomendación.\n'
+      printf '4. No marques la aprobación ni cambies el estado de la feature.\n'
+      printf '5. Lo último: `progress/spec_%s.md`, un resumen de 15 líneas como máximo (qué\n' "$f"
+      printf '   hará, supuestos y preguntas). Haz commit de todo: con ese resumen en un\n'
+      printf '   commit se da la spec por terminada.\n\n'
+    else
+      printf '2. Revisa `%s` contra `specs/%s/` y `CHECKPOINTS.md`. La implementó otro\n' "$f" "$f"
+      printf '   agente (%s). Sus cambios: `git diff %s...HEAD`.\n' "$(sget "$f" impl_agent)" "$base"
+      printf '3. Verifica con `bash scripts/harness check --delivery`. No cambies código. En la cabecera de `progress/review_%s.md`, antes del análisis y fuera de ejemplos o comentarios, escribe una sola línea\n' "$f"
+      printf '   `Veredicto: APROBADO` o `Veredicto: RECHAZADO`, sin más texto en ella (otro valor o dos líneas\n'
+      printf '   detienen la entrega), y haz commit solo de ese archivo.\n'
+      printf '   En C2, `progress/current.md` lo lleva el leader: N/A.\n\n'
+    fi
+    if [ "$FEATURE_PROFILE" = eco ]; then
+      printf 'Perfil eco: lee `docs/eco.md` y sigue el ritmo de tu rol.\n\n'
+    fi
+    if [ "$role" != spec_author ]; then
+      printf 'Registra qué pruebas se ejecutaron. Si el resultado es parcial, la suite completa queda para la integración.\n\n'
+    fi
+    printf '## Reglas\n\n'
+    printf -- '- No toques %s:\n  los actualiza el leader al integrar.\n' "$(coordination_list)"
+    printf -- '- Nada de `git push`, PR, cambiar de rama ni tocar otras carpetas.\n'
+    if [ "$(config_value DEPLOY_ENABLED)" != 1 ]; then
+      printf -- '- No crees `Dockerfile`, imágenes, publicaciones ni CI de despliegue, y no ejecutes\n  `docker build`: el proyecto está en desarrollo y se prueba en local.\n'
+    fi
+    printf -- '- No abras `.env`, claves ni credenciales: para saber qué variables hay está\n  `.env.example`. No instales skills ni servidores MCP.\n'
+    printf -- '- Nadie va a contestarte: no preguntes. Si no puedes seguir (falta una decisión,\n  un acceso, la spec se contradice), explícalo en `.agent-team/bloqueo.md` y termina.\n'
+    printf -- '- Si descubres algo que no se ve en el código y costó averiguar, déjalo en\n  `docs/notas/<tema>.md` (formato en `docs/notas/README.md`): el siguiente agente no lo repite.\n'
+    printf -- '- Eres el trabajador n.º %s (variable `HARNESS_WORKER`). Si levantas un servidor o\n  una base de datos de pruebas, usa un puerto o un nombre propio (3000 + %s, `test_%s`).\n' "$slot" "$slot" "$slot"
+  } >"$path/.agent-team/encargo.md"
+  # Todos menos Claude cargan AGENTS.md solos: no se repiten sus reglas.
+  local -a extra=(--reglas)
+  case "$(client_of "$kind")" in codex|opencode|kilo|agy) extra=() ;; esac
+  (cd "$path" && python3 -I "$ROOT/lib/harness/context.py" "$f" "$role" ${extra[@]+"${extra[@]}"}) \
+    >"$path/.agent-team/contexto.md" 2>/dev/null ||
+    printf 'Sin resumen esta vez. Lee AGENTS.md, specs/%s/ y tu rol.\n' "$f" >"$path/.agent-team/contexto.md"
+}
+
+coordination_list() {
+  local out="" file
+  for file in $COORDINATION; do out="$out${out:+, }\`$file\`"; done
+  printf '%s' "$out"
+}
+
+# El estado visible cambia de una vez, después de acreditar el arranque.
+confirm_launch() {
+  local f="$1" previous next reason
+  previous="$(sget "$f" role)"
+  next="$(sed -n 's/^role=//p' "$WORK/launch-$f")"
+  reason="$(sed -n 's/^launch_reason=//p' "$WORK/launch-$f")"
+  # El implementador espera el veredicto y la integración. Un relevo
+  # confirmado cierra la ronda sustituida sin modificar resultados previos.
+  if [ "$previous" = reviewer ] && [ "$next" = implementer ] && [ "$reason" != reapertura ]; then
+    round_outcome "$(sget "$f" implementation_round)" failed
+  fi
+  if [ "$reason" != requisitos ] && { [ "$previous" = "$next" ] || [ "$previous" = reviewer ]; }; then
+    round_outcome "$(sget "$f" launch_id)" failed
+  fi
+  mv "$WORK/launch-$f" "$WORK/state/$f" || die "no se pudo confirmar la ronda de $f"
+  metric "$f" "agente:$(sget "$f" role)" 0 0 0
+  event "$f: $(sget "$f" agent) empieza como $(sget "$f" role)${reason:+ ($reason)}"
+}
+
+recover_launch() {
+  local f="$1" pending="$WORK/launch-$1" pane ws status path field
+  [ -f "$pending" ] || return 1
+  # El panel solo confirma el turno si aún pertenece a la misma copia.
+  for field in path branch gitdir run uid; do
+    [ "$(sget "$f" "$field")" = "$(sed -n "s/^$field=//p" "$pending")" ] ||
+      die "$f: cambió la identidad de la copia. Se conserva el envío pendiente"
+  done
+  path="$(sget "$f" path)"
+  pane="$(sed -n 's/^pane=//p' "$pending")"
+  ws="$(sed -n 's/^workspace=//p' "$pending")"
+  if [ "$SESSION_RESTARTED" = 0 ] &&
+     same_session "$(sed -n 's/^generation=//p' "$pending")" &&
+     [ -d "$path" ] && [ ! -L "$path" ] &&
+     [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
+     [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ] &&
+     workspace_matches "$ws" "$path" &&
+     status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" && [ -n "$status" ]; then
+    confirm_launch "$f"
+    return 0
+  fi
+  die "$f: lanzamiento incierto en $pane. Concilia $pending con Herdr y rounds.tsv antes de repetirlo"
+}
+
+# La identidad se fija al crear la copia. Las rondas antiguas conservan
+# el commit de inicio del turno como referencia.
+task_eligible() {
+  local f="$1" target="$2" initial
+  initial="$(sget "$f" task_start)"
+  [ -n "$initial" ] || initial="$(sget "$f" start)"
+  query "$ROOT" can-close "$f" "$initial" "$target"
+}
+
+launch() { # feature rol agente motivo
+  local f="$1" role="$2" kind="$3" why="$4" path out tab pane name round try ARGS reviewed_spec=""
+  path="$(sget "$f" path)"
+  if [ "$role" = reviewer ]; then
+    reviewed_spec="$(git -C "$path" rev-parse --verify "HEAD:specs/$f/requirements.md")" ||
+      die "$f: faltan los requisitos que debe revisar el agente"
+    approved_requirements "$f" "$path" "$reviewed_spec" ||
+      die "$f: confirma y guarda la aprobación humana de la misma spec en ambas copias antes de revisar"
+  fi
+  # También al reanudar una copia o relevar al implementador.
+  if [ "$role" = implementer ]; then
+    ! is_spec "$f" || die "$f sigue en especificación. Retoma el borrador con bash scripts/harness team specs $f"
+    bash scripts/validate-feature-gates "$f" spec_ready &&
+      git ls-files --error-unmatch -- "specs/$f/requirements.md" >/dev/null &&
+      git diff --quiet HEAD -- "specs/$f/requirements.md" &&
+      cmp -s "specs/$f/requirements.md" "$path/specs/$f/requirements.md" ||
+      die "$f: confirma y guarda la aprobación humana de la misma spec en ambas copias"
+  fi
+  require_capacity "$f" "$path"
+  guard_policy || die "revisa los límites de disco"
+  feature_profile "$f"
+  local output usage request tmp authors start newtab author_key=impl_agent pending="$WORK/launch-$f"
+  local fixes="${5:-$(sget "$f" fixes)}" signature="${6:-$(sget "$f" fail_signature)}"
+  [ ! -f "$pending" ] || die "$f: concilia el lanzamiento pendiente"
+  output="$(run_output "$f")" || die "no se pudo verificar el directorio de salidas de $f"
+  if [ -n "$output" ] && [ "$HARNESS_GUARD_TREE$HARNESS_GUARD_OUTPUT" != 00 ]; then
+    (cd "$path" && HARNESS_RUN_DIR="$output" guard_command true) ||
+      die "$f: pausa por recursos antes de reservar"
+  fi
+  local routing choice="" model="" reason=""
+  routing="$(config_value TEAM_MODEL_ROUTING strict)" || die "no se pudo leer TEAM_MODEL_ROUTING"
+  case "$routing" in 0|1|"") ;; *) die "TEAM_MODEL_ROUTING debe ser 0 o 1" ;; esac
+  request="$(sget "$f" reservation)"
+  if [ "$SPEND_POLICY" = subscription ]; then
+    local selected tier samples pinned="${7:-}" reserved=""
+    if [ -n "$request" ] && [ -f "$WORK/usage/rounds.tsv" ]; then
+      reserved="$(awk -F '\t' -v id="$request" '$1==id {print $5}' "$WORK/usage/rounds.tsv")"
+      if [ -n "$reserved" ]; then
+        [ -z "$pinned" ] || [ "$pinned" = "$reserved" ] || die "concilia primero $request"
+        pinned="$reserved"
+      fi
+    fi
+    selected="$(subscription_choice "$f" "$role" "$why" "$pinned" "$routing" 2>&1)" || die "$selected"
+    IFS=$'\t' read -r kind model tier reason samples <<<"$selected"
+    choice="$(printf '%s\t%s\t%s' "$model" "$tier" "$reason")"
+    [ "$model" != - ] || model=""
+    event "$f: $kind, ${model:-modelo del cliente}, $reason, $samples antecedentes"
+  elif [ "$routing" = 1 ]; then
+    choice="$(model_choice "$f" "$role" "$kind" "$why")" || die "sin modelo permitido para $kind"
+    model="${choice%%$'\t'*}"
+    # Antes de reservar: sin clave o sin OmniRoute, el panel arrancaría para nada.
+    if [[ "$model" = omniroute/* ]]; then
+      reason="$(python3 -I lib/harness/gateway.py check "$model" 2>&1)" || die "$reason"
+    fi
+    event "$f: $kind, modelo solicitado $model (${choice##*$'\t'})"
+  fi
+  # Todos los roles, también correcciones, relevos y reanudaciones: el cliente
+  # final está marcado en el perfil aprobado antes de reservar o abrir un panel.
+  grep -Fxq -- "$kind" <<<"$(team_agents)" ||
+    die "$f: '${kind:-ninguno}' no está en el equipo aprobado ($(team_agents | tr '\n' ' ')). Elige un agente marcado en $PROFILE"
+  if [ "$role" = reviewer ]; then check_reviewer "$f" "$kind"; fi
+  if [ "$role" != spec_author ]; then
+    local target eligibility
+    target="$(git rev-parse HEAD)" || die "no se pudo leer la base de $f"
+    eligibility="$(task_eligible "$f" "$target" 2>&1)" || die "$f sin nueva reserva. $eligibility"
+    [ "$(git symbolic-ref -q --short HEAD)" = "$(sget "$f" base)" ] &&
+      git diff --quiet "$target" -- feature_list.json ||
+      die "$f sin nueva reserva. Confirma la rama y guarda feature_list.json antes de continuar"
+  fi
+  task_gate "$f" launch_reserved || exit $?
+}
+
+# Hereda el encargo ya validado por launch. Una pausa anterior solo se
+# levanta al confirmar una reanudación explícita con start.
+launch_reserved() {
+  if paused "$f" && [ "$resuming" != "$f" ]; then
+    die "$f está detenida. Usa start para reanudarla"
+  fi
+  if [ -z "$request" ]; then
+    usage="$(team_budget check "$f" 2>&1)" || die "$usage"
+    tmp="$(mktemp "$WORK/round.XXXXXXXX")" || die "no se pudo identificar la ronda"
+    request="${tmp##*/}"
+    sset "$f" reservation "$request" || die "no se pudo guardar la reserva"
+    rm -f "$tmp"
+  fi
+  usage="$(team_budget reserve "$f" "$role" "$kind" "$request" 2>&1)" || die "$usage"
+  if [ -n "$usage" ]; then
+    local route="${usage%/*}/route.tsv"
+    if [ -e "$route" ]; then
+      [ "$(cat "$route")" = "$choice" ] || die "cambió el modelo de una ronda reservada, revisa $request"
+    else
+      printf '%s\n' "$choice" >"$route" || die "no se pudo registrar el modelo"
+    fi
+  fi
+  if [ "$SPEND_POLICY" = subscription ]; then
+    [ -n "$usage" ] || die "falta la reserva de la suscripción"
+  fi
+  # El revisor ignora recibos sin eliminar carpetas de la copia. En eco los
+  # aprovecha si el código es el mismo: la integración lo repite todo.
+  local fresh="${HARNESS_FRESH:-0}"
+  [ "$role" != reviewer ] || [ "$FEATURE_PROFILE" = eco ] || fresh=1
+  ensure_workspace "$f"
+  write_brief "$f" "$role" "$why"
+  record_output "$f" .agent-team/encargo.md
+  record_output "$f" .agent-team/contexto.md
+  agent_args "$kind" "$role" "Lee .agent-team/encargo.md y haz lo que dice." "$model" "$(sget "$f" path)"
+  round=$(($(sget "$f" round) + 1))
+  # Nombre único en herdr: proyecto, feature y ronda
+  name="t$(short_hash)-$(sget "$f" slot)-$(sget "$f" uid)-$round"
+
+  # Los identificadores de pestaña pueden repetirse en otra sesión.
+  tab=""
+  if same_session "$(sget "$f" generation)"; then
+    tab="$(sget "$f" tab)"
+  fi
+  local -a clean_env=()
+  if [ "$SPEND_POLICY" = subscription ]; then
+    local key overrides
+    clean_env=(--env HARNESS_SPEND_POLICY=subscription)
+    overrides="$(python3 -I lib/harness/subscriptions.py overrides)" || die "sin política de entorno"
+    for key in $overrides; do clean_env+=(--env "$key="); done
+    python3 -I lib/harness/subscriptions.py guard "$kind" || die "Pausa antes de arrancar $kind. Revisa team quota."
+  fi
+  out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
+    --env "HARNESS_TEAM_BASE=$(sget "$f" test_base)" \
+    --env "HARNESS_GUARD_MIN=$HARNESS_GUARD_MIN" --env "HARNESS_GUARD_TREE=$HARNESS_GUARD_TREE" \
+    --env "HARNESS_GUARD_OUTPUT=$HARNESS_GUARD_OUTPUT" --env "HARNESS_GUARD_LEARN=$HARNESS_GUARD_LEARN" \
+    --env "HARNESS_GUARD_CACHES=$HARNESS_GUARD_CACHES" --env "HARNESS_WORKER=$(sget "$f" slot)" --env "HARNESS_PROFILE=$FEATURE_PROFILE" --env "HARNESS_FRESH=$fresh" --env "HARNESS_ROUND_ID=$request" --env "HARNESS_USAGE_FILE=$usage" --env "HARNESS_RUN_DIR=$output" ${clean_env[@]+"${clean_env[@]}"} ${AGENT_ENV[@]+"${AGENT_ENV[@]}"} --no-focus 2>&1)" || die "herdr no pudo abrir una pestaña para $f: $out"
+  pane="$(printf '%s' "$out" | json_get result.root_pane.pane_id)"
+  [ -n "$pane" ] || die "herdr no dijo qué panel abrió para $f: $out"
+  [ -z "$tab" ] || hd tab close "$tab" >/dev/null 2>&1 || true
+
+  start="$(git -C "$path" rev-parse HEAD)" || die "sin commit inicial para $f"
+  newtab="$(printf '%s' "$out" | json_get result.root_pane.tab_id)" || die "pestaña desconocida"
+  authors="$(implementers "$f")"
+  if [ "$role" = reviewer ]; then
+    author_key=rev_agent
+  else
+    case " $authors " in *" $kind "*) ;; *) authors="${authors:+$authors }$kind" ;; esac
+  fi
+  local impl_id
+  impl_id="$(sget "$f" implementation_round)"
+  [ "$role" != implementer ] || impl_id="$request"
+  # Antes de este rename se puede reutilizar la reserva. Después, solo
+  # confirmar el panel existente, nunca enviar otro start a ciegas.
+  {
+    grep -Ev '^(role|agent|round|pane|tab|start|quiet|notified|attention|stopped|fixes|fail_signature|reservation|launch_id|generation|requested_model|implementation_round|implementers|launch_reason|reviewed_spec)=' "$WORK/state/$f" |
+      grep -v "^$author_key=" &&
+    printf 'role=%s\nagent=%s\nround=%s\npane=%s\ntab=%s\nstart=%s\n' "$role" "$kind" "$round" "$pane" "$newtab" "$start" &&
+    printf 'fixes=%s\nfail_signature=%s\nlaunch_id=%s\nimplementers=%s\n' "$fixes" "$signature" "$request" "$authors" &&
+    printf 'launch_reason=%s\nreviewed_spec=%s\n' "$why" "$reviewed_spec" &&
+    printf 'implementation_round=%s\n' "$impl_id" &&
+    printf 'requested_model=%s\n' "$model" &&
+    printf 'generation=%s\n' "$(cat "$WORK/session-id" 2>/dev/null || true)" &&
+    printf '%s=%s\n' "$author_key" "$kind"
+  } >"$pending.new" && mv "$pending.new" "$pending" || die "no se pudo guardar el lanzamiento de $f"
+
+  # El registro pendiente ya impide confirmar un stop hasta conciliar.
+  # No mantener el bloqueo mientras Herdr espera al cliente.
+  rmdir "$gate" || die "no se pudo liberar el bloqueo de $f"
+  trap - EXIT
+  task_owner=""
+
+  if [ -n "$usage" ] && [ ! -f "${usage%/*}/started" ]; then
+    date +%s >"${usage%/*}/started" || die "no se pudo registrar el inicio de $request"
+  fi
+  for try in 1 2 3 4 5; do
+    # Con el encargo puesto, el agente se pone a trabajar y herdr puede no verlo
+    # nunca "listo": aunque start dé error, lo que cuenta es si está en su panel
+    if out="$(hd agent start "$name" --kind "$(client_of "$kind")" --pane "$pane" --timeout 10000 -- "${ARGS[@]}" 2>&1)" ||
+      [ -n "$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status || true)" ]; then
+      confirm_launch "$f"
+      return 0
+    fi
+    case "$out" in
+      *'"pane_busy"'*) ;;
+      *) die "$f: arranque incierto, comprueba el panel $pane antes de repetir" ;;
+    esac
+    # El panel recién creado puede tardar en tener la terminal lista
+    [ "$try" = 5 ] || sleep 1
+  done
+  rm -f "$pending"
+  die "$kind no arrancó para $f: $out"
+}
+
+# ── Cómo va una feature ──────────────────────────────────────
+
+head_of() { git -C "$(sget "$1" path)" rev-parse HEAD; }
+
+report_of() { # informe que tiene que dejar el rol actual
+  case "$(sget "$1" role)" in
+    reviewer) printf 'progress/review_%s.md' "$1" ;;
+    spec_author) printf 'progress/spec_%s.md' "$1" ;;
+    *) printf 'progress/impl_%s.md' "$1" ;;
+  esac
+}
+
+is_spec() { [ "$(sget "$1" role)" = spec_author ]; }
+
+# Deja en STATE: trabajando | bloqueado | terminado | aprobado | rechazado |
+# parado | problema (con el motivo en REASON)
+worker_state() {
+  local f="$1" path status start report dirty now quiet verdict others screen error
+  STATE=trabajando REASON="" INVALID_VERDICT=0
+  if paused "$f"; then
+    STATE=problema REASON="$f detenida por ti. Para seguir usa bash scripts/agent-team start $f"
+    return 0
+  fi
+  path="$(sget "$f" path)" start="$(sget "$f" start)" report="$(report_of "$f")"
+  local attention
+  attention="$(sget "$f" attention)"
+  if [ -n "$attention" ] && { [ "${2:-}" != retry ] || [ -n "$(sget "$f" stopped)" ]; }; then
+    # Una tarea que esperaba una plaza puede avanzar al terminar la otra.
+    if [ "$command_name" = run ] && [[ "$attention" = "sin plazas libres por concurrencia"* ]] &&
+       team_capacity "" "$f"; then
+      sset "$f" attention ""
+    else
+      STATE=problema REASON="$attention"
+      return 0
+    fi
+  fi
+  if [ ! -d "$path" ]; then
+    STATE=problema REASON="su copia ya no existe ($path)"
+    return 0
+  fi
+  if [ -z "$start" ]; then
+    STATE=problema REASON="no llegó a arrancar. Repite: bash scripts/agent-team start $f"
+    return 0
+  fi
+  status=""
+  if same_session "$(sget "$f" generation)"; then
+    if ! workspace_matches "$(sget "$f" workspace)" "$path"; then
+      STATE=problema REASON="no se puede confirmar el espacio de $f en esta sesión"
+      return 0
+    fi
+    status="$(hd agent get "$(sget "$f" pane)" 2>/dev/null | json_get result.agent.agent_status || true)"
+  fi
+  case "$status" in
+    working) [ "$command_name" = status ] || sset "$f" quiet ""; return 0 ;;
+    blocked)
+      screen="$(hd agent read "$(sget "$f" pane)" --source visible 2>/dev/null | tr -d '│┃║|' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep . || true)"
+      error="$(grep -m 1 '^Error: ' <<<"$screen" | cut -c1-200 || true)"
+      if [ "$SPEND_POLICY" = subscription ] && grep -Eiq '^Error: (usage limit|quota exceeded|rate limit|out of credits)' <<<"$screen"; then
+        STATE=problema REASON="cuota agotada o limitada. Se conserva la ronda. Revisa team quota antes de reanudar"
+        if [ "$command_name" = run ]; then
+          python3 -I lib/harness/subscriptions.py quota "$(sget "$f" agent)" exhausted >/dev/null || die "no se pudo registrar la pausa"
+        fi
+        return 0
+      fi
+      # Un error al arrancar no es una pregunta. Si no hay nada hecho que perder
+      # en esta ronda, se lanza otra vez
+      if [ -n "$error" ] && [ "$(head_of "$f")" = "$start" ] && [ -z "$(git -C "$path" status --porcelain)" ]; then
+        STATE=parado REASON="$(sget "$f" agent) no pudo empezar ($error)"
+        return 0
+      fi
+      STATE=bloqueado REASON="$(sget "$f" agent) espera tu respuesta en $(where_to_look). En pantalla: $(grep '[[:alpha:]]' <<<"$screen" | tail -n 6 | tr '\n' ' ' | cut -c1-300)"
+      return 0 ;;
+  esac
+
+  if [ -f "$path/.agent-team/bloqueo.md" ]; then
+    STATE=problema REASON="no puede seguir: $(tr '\n' ' ' <"$path/.agent-team/bloqueo.md" | cut -c1-300)"
+    return 0
+  fi
+
+  # Lo único que se perdona sin commit es el propio informe
+  dirty="$(git -C "$path" status --porcelain --untracked-files=all | sed 's/^...//')" ||
+    { STATE=problema REASON="no se pudo verificar el estado de la copia"; return 0; }
+  if [ "$dirty" = "$report" ] && [ "$command_name" != status ]; then
+    git -C "$path" add -- "$report" &&
+      git -C "$path" commit -qm "docs(equipo): informe de $f" >/dev/null 2>&1 && dirty=""
+  fi
+  if [ -z "$dirty" ] && [ -n "$(git -C "$path" log --format=%h "$start..HEAD" -- "$report")" ]; then
+    if [ "$(sget "$f" role)" = implementer ]; then STATE=terminado; return 0; fi
+    others="$(git -C "$path" diff --no-renames --name-only "$start" HEAD | awk -v report="$report" '$0 != report')" ||
+      { STATE=problema REASON="no se pudo verificar el diff de revisión"; return 0; }
+    if is_spec "$f"; then
+      # Desde el principio de la rama: quizá la empezó otro agente
+      others="$(git -C "$path" diff --no-renames --name-only "$(sget "$f" base)...HEAD" |
+        awk -v report="$report" -v dir="specs/$f/" '$0 != report && index($0, dir) != 1')" ||
+        { STATE=problema REASON="no se pudo verificar el diff de la spec"; return 0; }
+      if [ -n "$others" ]; then
+        STATE=problema REASON="al escribir la spec cambió archivos que no son suyos: $(printf '%s' "$others" | tr '\n' ' ')"
+      elif [ ! -f "$path/specs/$f/requirements.md" ] || [ ! -f "$path/specs/$f/traceability.md" ]; then
+        STATE=problema REASON="dio la spec por terminada, pero faltan archivos en specs/$f/"
+      elif (cd "$path" && bash "$ROOT/scripts/validate-feature-gates" "$f" spec_ready >/dev/null 2>&1); then
+        STATE=problema REASON="marcó él mismo la aprobación de la spec: eso solo lo hace el humano"
+      else
+        STATE=terminado
+        if [ "$command_name" != status ]; then round_outcome "$(sget "$f" launch_id)" ok; fi
+      fi
+      return 0
+    fi
+    if [ -n "$others" ]; then
+      STATE=problema REASON="el reviewer cambió archivos que no son su informe: $(printf '%s' "$others" | tr '\n' ' ')"
+      return 0
+    fi
+    verdict="$(review_verdict "$path/$report")" || verdict=AUSENTE
+    # Un veredicto dudoso detiene la entrega: no aprueba, no rechaza ni gasta
+    # otra ronda sin que lo decida el humano.
+    local clarify="Se detiene la entrega: pide al revisor que lo aclare (bash scripts/agent-team review $f) o revísalo tú"
+    case "$verdict" in
+      APROBADO)
+        # Las copias activas no pasan por plan_lines. Comprobar la base
+        # antes de acreditar la revisión o preparar una integración.
+        local target="${3:-}" reason
+        if ! reviewed_requirements "$f" "$path" >/dev/null 2>&1; then
+          STATE=problema REASON="$f: los requisitos o su aprobación no coinciden con la versión revisada. Confirma la aprobación humana, sincroniza la copia y pide una nueva revisión"
+        elif ! reason="$(task_eligible "$f" "${target:-$(git rev-parse HEAD)}" 2>&1)"; then
+          STATE=problema REASON="Se detiene la entrega de $f. ${reason:-No se pudo comprobar la tarea en la base}"
+        else
+          STATE=aprobado
+        fi ;;
+      RECHAZADO) STATE=rechazado ;;
+      AUSENTE) STATE=problema INVALID_VERDICT=1 REASON="$report no tiene un veredicto válido en la cabecera fuera de ejemplos y comentarios. $clarify" ;;
+      VARIOS*) STATE=problema INVALID_VERDICT=1 REASON="$report tiene ${verdict#VARIOS } líneas «Veredicto»: debe haber una sola, con APROBADO o RECHAZADO. $clarify" ;;
+      *) STATE=problema INVALID_VERDICT=1 REASON="$report dice «Veredicto: $(printf '%s' "${verdict#VALOR }" | tr -d '\000-\037')»: el valor debe ser exactamente APROBADO o RECHAZADO. $clarify" ;;
+    esac
+    if [ "$command_name" != status ]; then
+      case "$STATE" in
+        aprobado|rechazado) round_outcome "$(sget "$f" launch_id)" ok ;;
+      esac
+      if [ "$STATE" = rechazado ]; then round_outcome "$(sget "$f" implementation_round)" failed; fi
+    fi
+    return 0
+  fi
+
+  if [ -z "$status" ]; then
+    local previous current
+    previous="$(sget "$f" generation)"
+    current="$(cat "$WORK/session-id" 2>/dev/null || true)"
+    if [ -n "$previous" ] && [ -n "$current" ] && [ "$previous" != "$current" ] &&
+       [ -n "$SESSION" ] && hd workspace list >/dev/null 2>&1 &&
+       [ -z "$dirty" ] &&
+       [ "$(head_of "$f")" = "$start" ] &&
+       [ "$(git -C "$path" rev-parse --absolute-git-dir)" = "$(sget "$f" gitdir)" ] &&
+       [ "$(git -C "$path" symbolic-ref -q --short HEAD)" = "$(sget "$f" branch)" ]; then
+      STATE=parado REASON="sesión perdida sin cambios, se reanuda desde el último commit"
+      if [ "$SPEND_POLICY" = subscription ] && ! is_spec "$f"; then
+        STATE=reinicio
+      fi
+    else
+      STATE=problema REASON="no se puede confirmar la actividad. Se conservan los cambios en $path"
+      if [ "$SPEND_POLICY" = subscription ] && [ "$(sget "$f" role)" = implementer ]; then
+        REASON="$REASON. Se reserva el otro cliente para la revisión independiente"
+      fi
+    fi
+    return 0
+  fi
+
+  # No trabaja y no ha terminado: puede ser una pausa, o que se quedó sin cuota
+  now="$(date +%s)" quiet="$(sget "$f" quiet)"
+  if [ -z "$quiet" ]; then [ "$command_name" = status ] || sset "$f" quiet "$now"; return 0; fi
+  if [ $((now - quiet)) -ge "$QUIET" ]; then
+    STATE=parado REASON="$(sget "$f" agent) lleva $((now - quiet)) s parado sin terminar${dirty:+ (sin commit: $(printf '%s' "$dirty" | tr '\n' ' ' | cut -c1-200))}"
+  fi
+}

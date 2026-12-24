@@ -70,7 +70,7 @@ Notas de 0 a 5; criterios y pesos en `.claude/skills/harness-stack-advisor/crite
 | Acceso a datos / ORM | | | |
 | Tests (unitarios / e2e) | | | |
 | Lint y formato | Formato: oxfmt en JS/TS y web; en otros lenguajes, su formateador oficial (skill `harness-code-format`) | | |
-| Despliegue | | | |
+| Despliegue | Local por ahora | — | Se decide cuando quieras publicar (`DEPLOY_ENABLED=1`) |
 | CI | GitHub Actions (`.github/workflows/harness.yml`) | | |
 
 ### 5.1 Librería de componentes

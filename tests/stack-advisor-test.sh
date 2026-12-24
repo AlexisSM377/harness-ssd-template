@@ -84,6 +84,26 @@ if command -v python3 >/dev/null 2>&1 && [ -x /usr/bin/python3 ]; then
   fi
 fi
 
+# ── stack-check: frontend y backend en carpetas, sin manifiesto en la raíz
+MIX="$TMP_DIR/mixto"
+mkdir -p "$MIX/apps/web" "$MIX/apps/api" "$MIX/servicio" "$MIX/tools"
+printf '{"packageManager":"pnpm@10.0.0","dependencies":{"react":"19.0.0"}}\n' >"$MIX/apps/web/package.json"
+printf '[project]\nname = "api"\ndependencies = ["fastapi"]\n' >"$MIX/apps/api/pyproject.toml"
+printf '[package]\nname = "servicio"\n' >"$MIX/servicio/Cargo.toml"
+printf '[tool.ruff]\nline-length = 100\n' >"$MIX/tools/pyproject.toml" # solo ajustes: no cuenta
+bash "$CHECK" "$MIX" >"$OUTPUT_FILE" 2>&1 || true
+assert_contains "$OUTPUT_FILE" 'AVISO JS002: apps/web: sin pnpm-lock.yaml'
+assert_contains "$OUTPUT_FILE" 'AVISO PY001: apps/api: pyproject.toml sin lockfile'
+assert_contains "$OUTPUT_FILE" 'AVISO LK001: servicio: Cargo.toml sin Cargo.lock'
+refute_contains "$OUTPUT_FILE" 'tools:'
+refute_contains "$OUTPUT_FILE" 'sin manifiestos'
+# El lockfile y las versiones de la raíz valen para todas las carpetas
+touch "$MIX/pnpm-lock.yaml" "$MIX/uv.lock" "$MIX/servicio/Cargo.lock"
+echo 22 >"$MIX/.nvmrc"
+echo 3.13 >"$MIX/.python-version"
+bash "$CHECK" "$MIX" >"$OUTPUT_FILE" 2>&1 || fail "un monorepo correcto no debía dar avisos"
+refute_contains "$OUTPUT_FILE" 'AVISO'
+
 # ── stack-check: Tailwind v4 no debe escanear .claude/
 TW="$TMP_DIR/tailwind"
 mkdir -p "$TW/src/styles" "$TW/apps/web/src" "$TW/.claude"

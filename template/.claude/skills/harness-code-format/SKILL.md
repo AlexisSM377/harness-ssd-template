@@ -1,6 +1,6 @@
 ---
 name: harness-code-format
-description: Keep every file the agent writes properly formatted. oxfmt formats JS/TS, JSON, CSS, HTML, Vue, YAML, TOML and Markdown; each other language uses its official formatter (ruff, gofmt, rustfmt, shfmt, clang-format…); languages without one are formatted by hand following these rules. Use when setting up formatting for a stack, when the format hook reports a missing formatter or a syntax error, before handing off a feature, and whenever writing code in a language with no formatter.
+description: Format code with each language's official formatter (oxfmt for JS/TS and web, ruff, gofmt, rustfmt, shfmt…) or by hand where there is none. Use when setting up formatting, when the format hook reports a problem, or when writing in a language without a formatter.
 ---
 
 # harness-code-format

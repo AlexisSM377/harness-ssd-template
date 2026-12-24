@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# work-branch — Nada llega a la rama principal sin probarse antes en otra rama
+# y sin que una persona lo autorice. Nunca hace push.
+#
+# Uso (lo normal es llamarlo con bash scripts/harness branch | publish):
+#   work-branch start [nombre]   Crea la rama de prueba prueba/<nombre>, o vuelve
+#                                a la que tenga trabajo sin pasar. Conserva los
+#                                cambios sin guardar.
+#   work-branch status           Rama actual y cuánto falta por pasar a la principal.
+#   work-branch publish [--authorized]
+#                                Une la principal, ejecuta la suite completa y, si
+#                                pasa, avanza la principal hasta ese resultado.
+#                                Pide un sí en la terminal. Un agente usa
+#                                --authorized solo después de que la persona se lo
+#                                haya dicho en el chat.
+#   work-branch protect [--pr] [--authorized] | --off
+#                                En GitHub: nadie borra la principal ni reescribe su
+#                                historia. Con --pr, además, solo recibe pull
+#                                requests con el CI en verde. Usa tu sesión de gh.
+#   work-branch guard            Falla si un commit iría directo a la principal.
+#
+# init.config.sh: MAIN_BRANCH="nombre" si no es main ni master;
+# PROTECT_MAIN=0 lo desactiva.
+set -euo pipefail
+
+ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+cd "$ROOT"
+
+die() { printf 'harness: %s\n' "$1" >&2; exit 1; }
+
+config() ( # VARIABLE del proyecto, sin heredar la del entorno
+  eval "$1=''"
+  # shellcheck source=/dev/null
+  source ./init.config.sh >/dev/null 2>&1 || exit 1
+  eval "printf '%s' \"\${$1:-}\""
+)
+
+branch_exists() { git show-ref -q --verify "refs/heads/$1"; }
+
+# Rama principal, o nada si la protección está desactivada o aún no existe
+main_branch() {
+  local name candidate
+  [ "$(config PROTECT_MAIN 2>/dev/null || true)" != 0 ] || return 0
+  name="$(config MAIN_BRANCH 2>/dev/null || true)"
+  if [ -z "$name" ]; then
+    name="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    name="${name#*/}"
+    if [ -n "$name" ] && ! branch_exists "$name"; then name=""; fi
+    for candidate in main master; do
+      if [ -z "$name" ] && branch_exists "$candidate"; then name="$candidate"; fi
+    done
+  fi
+  if [ -n "$name" ] && branch_exists "$name"; then printf '%s\n' "$name"; fi
+}
+
+current_branch() { git symbolic-ref -q --short HEAD || true; }
+
+need_repo() {
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "aquí no hay repositorio git"
+  if [ -n "${HARNESS_WORKER:-}" ] || [ -f .agent-team/encargo.md ]; then
+    die "esta es la copia de trabajo de un agente: las ramas se manejan desde la principal"
+  fi
+}
+
+# Ramas de prueba con trabajo que la principal no tiene, la más reciente primero
+unpublished() {
+  git for-each-ref --sort=-committerdate --no-merged="$1" --format='%(refname:short)' refs/heads/prueba/
+}
+
+cmd_guard() {
+  local main
+  git rev-parse -q --verify HEAD >/dev/null 2>&1 || return 0 # primer commit
+  main="$(main_branch)"
+  [ -n "$main" ] && [ "$(current_branch)" = "$main" ] || return 0
+  # Terminar un git pull o una fusión que ya empezó una persona
+  [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ] || return 0
+  printf "estás en %s. El trabajo va antes a una rama de prueba: bash scripts/harness branch (conserva tus cambios). Cuando esté probado y autorizado: bash scripts/harness publish\n" "$main" >&2
+  return 1
+}
+
+cmd_start() {
+  local name="${1:-}" main now branch
+  need_repo
+  if ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    printf 'Aún no hay ningún commit: haz el primero aquí y después crea la rama de prueba\n'
+    return 0
+  fi
+  main="$(main_branch)" now="$(current_branch)"
+  if [ -z "$name" ]; then
+    if [ -n "$now" ] && [ -n "$main" ] && [ "$now" != "$main" ]; then
+      printf 'Ya estás en una rama de prueba: %s\n' "$now"
+      return 0
+    fi
+    [ -z "$main" ] || branch="$(unpublished "$main" | head -n 1)"
+    [ -n "${branch:-}" ] || branch="prueba/$(date +%Y-%m-%d)"
+  else
+    case "$name" in */*) branch="$name" ;; *) branch="prueba/$name" ;; esac
+  fi
+  git check-ref-format --branch "$branch" >/dev/null 2>&1 ||
+    die "'$name' no sirve para una rama: usa letras, números y guiones"
+  [ "$branch" != "$main" ] || die "$branch es la rama principal"
+  if branch_exists "$branch"; then
+    git checkout -q "$branch" -- || die "no se pudo cambiar a $branch. Guarda tus cambios en un commit y repite"
+    printf 'Continúas en %s\n' "$branch"
+  else
+    git checkout -q -b "$branch" || die "no se pudo crear $branch"
+    printf 'Rama de prueba creada: %s%s\n' "$branch" "${main:+ (desde ${now:-un commit suelto}; $main no se toca)}"
+  fi
+}
+
+cmd_status() {
+  local main now ahead
+  git rev-parse -q --verify HEAD >/dev/null 2>&1 || return 0
+  main="$(main_branch)" now="$(current_branch)"
+  if [ -z "$main" ]; then printf 'Rama: %s\n' "${now:-ninguna}"; return 0; fi
+  if [ "$now" = "$main" ]; then
+    printf 'Rama: %s (principal). Antes de cambiar algo: bash scripts/harness branch\n' "$now"
+    return 0
+  fi
+  ahead="$(git rev-list --count --no-merges "$main..HEAD")"
+  printf 'Rama: %s · %s commits sin pasar a %s%s\n' "${now:-ninguna}" "$ahead" "$main" \
+    "$([ "$ahead" = 0 ] || printf ' (con tu visto bueno: bash scripts/harness publish)')"
+}
+
+cmd_publish() {
+  local authorized=0 main now old new head tree dirty conflicts answer open remote
+  local -a sign=()
+  case "${1:-}" in
+    "") ;;
+    --authorized|--autorizado) authorized=1 ;;
+    *) die "uso: harness publish [--authorized]" ;;
+  esac
+  need_repo
+  [ "$(config PROTECT_MAIN 2>/dev/null || true)" != 0 ] || die "PROTECT_MAIN=0: la rama principal se maneja a mano en este proyecto"
+  main="$(main_branch)" now="$(current_branch)"
+  [ -n "$main" ] || die "no encuentro la rama principal. Indícala con MAIN_BRANCH en init.config.sh"
+  [ -n "$now" ] || die "no estás en ninguna rama"
+  [ "$now" != "$main" ] || die "ya estás en $main. Se publica desde la rama de prueba: bash scripts/harness branch"
+  dirty="$(git status --porcelain --untracked-files=normal)"
+  [ -z "$dirty" ] || die "hay cambios sin guardar. Haz commit de lo que quieras publicar:
+$(head -n 10 <<<"$dirty")"
+  if [ "$(git rev-list --count "$main..HEAD")" = 0 ]; then
+    printf '%s ya tiene todo lo de %s\n' "$main" "$now"
+    return 0
+  fi
+  if grep -Fxq "branch refs/heads/$main" <<<"$(git worktree list --porcelain)"; then
+    die "$main está abierta en otra copia (git worktree list). Ciérrala antes de publicar"
+  fi
+  remote="$(git rev-parse -q --verify "refs/remotes/origin/$main" 2>/dev/null || true)"
+  if [ -n "$remote" ] && [ "$(git rev-list --count "$main..$remote")" != 0 ]; then
+    die "$main va por detrás de origin/$main. Actualízala con: git fetch origin $main:$main"
+  fi
+
+  printf '%s → %s\n' "$now" "$main"
+  git log --no-merges --format='  %h %s' -n 15 "$main..HEAD"
+  git diff --shortstat "$main...HEAD"
+  open="$(bash scripts/feature-list-query active 2>/dev/null | awk -F '|' '$2 == "in_progress" { printf "%s%s", sep, $1; sep = ", " }' || true)"
+  [ -z "$open" ] || printf 'AVISO features sin terminar: %s\n' "$open"
+  if [ "$authorized" = 0 ]; then
+    { [ -t 0 ] && [ -t 1 ]; } || die "falta la autorización de una persona. Si ya te dijo que sí en el chat: bash scripts/harness publish --authorized"
+    printf '¿Pasarlo a %s si la suite completa pasa? [s/N] ' "$main"
+    IFS= read -r answer || answer=""
+    case "$answer" in s|S|si|SI|sí|Sí|y|Y) ;; *) printf 'No se ha cambiado nada\n'; return 1 ;; esac
+  fi
+
+  old="$(git rev-parse "refs/heads/$main")"
+  if ! git merge-base --is-ancestor "$old" HEAD; then
+    printf 'Uniendo antes lo nuevo de %s\n' "$main"
+    if ! git merge -q --no-edit "$main" >/dev/null 2>&1; then
+      conflicts="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+      git merge --abort 2>/dev/null || true
+      die "$now choca con $main en: ${conflicts:-la fusión}. Une $main en tu rama, resuélvelo y repite. $main no ha cambiado"
+    fi
+  fi
+  head="$(git rev-parse HEAD)" tree="$(git rev-parse 'HEAD^{tree}')"
+  TEST_IMPACT_BASE="$old" bash scripts/harness check --fresh --brief ||
+    die "la verificación no pasa. $main no ha cambiado"
+  [ "$(git rev-parse HEAD)" = "$head" ] && [ -z "$(git status --porcelain --untracked-files=no)" ] ||
+    die "el código cambió durante las pruebas. $main no ha cambiado: revisa git status y repite"
+
+  # El árbol probado es exactamente el que recibe la principal.
+  if [ "$(git config --bool commit.gpgsign || true)" = true ]; then sign=(-S); fi
+  new="$(git commit-tree ${sign[@]+"${sign[@]}"} -p "$old" -p "$head" -m "merge: $now probada y autorizada" "$tree")" ||
+    die "no se pudo crear el commit de unión. $main no ha cambiado"
+  git update-ref -m "harness publish: $now" "refs/heads/$main" "$new" "$old" ||
+    die "$main cambió mientras tanto. Repite la orden"
+  git merge -q --ff-only "$new" || die "$main ya está actualizada, pero $now no pudo avanzar: git merge $main"
+  printf '✅ %s tiene lo probado en %s. Sigues en %s\n' "$main" "$now" "$now"
+  printf 'Para subirlo, tú: git push origin %s\n' "$main"
+  printf 'Para deshacerlo antes de subirlo: git branch -f %s %s\n' "$main" "$(git rev-parse --short "$old")"
+}
+
+# Regla de GitHub con nombre propio: las que ya tengas no se tocan.
+cmd_protect() {
+  local authorized=0 pull=0 off=0 main repo id rules answer body out option
+  local ruleset="harness: rama principal"
+  for option in "$@"; do
+    case "$option" in
+      --pr) pull=1 ;;
+      --off) off=1 ;;
+      --authorized|--autorizado) authorized=1 ;;
+      *) die "uso: harness protect [--pr] [--off]" ;;
+    esac
+  done
+  need_repo
+  main="$(main_branch)"
+  [ -n "$main" ] || die "no encuentro la rama principal. Indícala con MAIN_BRANCH en init.config.sh"
+  command -v gh >/dev/null 2>&1 || die "hace falta gh, el programa de GitHub: https://cli.github.com"
+  repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" ||
+    die "no hay acceso al repositorio en GitHub. Entra con gh auth login y comprueba git remote -v"
+  id="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$ruleset\") | .id" 2>&1)" ||
+    die "GitHub no dejó leer las reglas de $repo: $(tail -n 1 <<<"$id")"
+  if [ "$off" = 1 ]; then
+    [ -n "$id" ] || { printf '%s no tiene la regla del harness\n' "$repo"; return 0; }
+    printf 'Se quitará de %s la regla «%s»\n' "$repo" "$ruleset"
+  else
+    printf 'En %s, para la rama %s:\n  - nadie puede borrarla ni reescribir su historia\n' "$repo" "$main"
+    if [ "$pull" = 1 ]; then
+      printf '  - solo recibe pull requests con el CI del harness (init.sh) en verde\n'
+      printf '  - git push directo a %s dejará de funcionar, también para ti\n' "$main"
+    fi
+  fi
+  if [ "$authorized" = 0 ]; then
+    { [ -t 0 ] && [ -t 1 ]; } || die "falta la autorización de una persona. Si ya te dijo que sí en el chat, repite la orden con --authorized"
+    printf '¿Cambiarlo en GitHub? [s/N] '
+    IFS= read -r answer || answer=""
+    case "$answer" in s|S|si|SI|sí|Sí|y|Y) ;; *) printf 'No se ha cambiado nada\n'; return 1 ;; esac
+  fi
+  if [ "$off" = 1 ]; then
+    out="$(gh api --method DELETE "repos/$repo/rulesets/$id" 2>&1)" || die "GitHub no la quitó: $(tail -n 1 <<<"$out")"
+    printf '✅ Regla retirada\n'
+    return 0
+  fi
+  rules='{"type":"deletion"},{"type":"non_fast_forward"}'
+  if [ "$pull" = 1 ]; then
+    rules="$rules"',{"type":"pull_request","parameters":{"required_approving_review_count":0,"dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,"require_last_push_approval":false,"required_review_thread_resolution":false}}'
+    rules="$rules"',{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"init.sh"}]}}'
+  fi
+  body="$(printf '{"name":"%s","target":"branch","enforcement":"active","conditions":{"ref_name":{"include":["refs/heads/%s"],"exclude":[]}},"rules":[%s]}' "$ruleset" "$main" "$rules")"
+  if [ -n "$id" ]; then out="$(gh api --method PUT "repos/$repo/rulesets/$id" --input - 2>&1 <<<"$body")"
+  else out="$(gh api --method POST "repos/$repo/rulesets" --input - 2>&1 <<<"$body")"
+  fi || die "GitHub no aceptó la regla. En un repositorio privado puede hacer falta un plan de pago: $(tail -n 1 <<<"$out")"
+  printf '✅ %s protegida en GitHub. Para quitarlo: bash scripts/harness protect --off\n' "$main"
+}
+
+command="${1:-status}"
+[ $# -eq 0 ] || shift
+case "$command" in
+  start) cmd_start "$@" ;;
+  status) cmd_status ;;
+  publish) cmd_publish "$@" ;;
+  protect) cmd_protect "$@" ;;
+  guard) cmd_guard ;;
+  main) main_branch ;;
+  *) sed -n '2,/^set -euo/p' "$ROOT/scripts/work-branch" | sed '$d; s/^# \{0,1\}//'; [ "$command" = help ] || exit 2 ;;
+esac

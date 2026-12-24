@@ -101,5 +101,10 @@ recomendar.
   compara `harness-ui-library` y la elige el humano (`docs/stack.md` §5.1).
 - **Base de datos por defecto:** PostgreSQL. SQLite para herramientas locales o
   de un solo usuario. Redis y colas solo con una necesidad medida.
-- **Despliegue:** contenedor (Dockerfile con imagen base de versión fijada) o
-  la plataforma gestionada del framework. Elige según presupuesto y exposición.
+- **Despliegue:** se decide cuando la persona quiera publicar, no al empezar.
+  Escribe "Local por ahora" en `docs/stack.md` §5. No propongas `Dockerfile`,
+  imágenes, registro ni CI de despliegue como parte del arranque: cada vuelta
+  tardaría más y nadie los usa todavía. Para una base de datos en local vale un
+  `docker compose up -d` con la imagen oficial, sin construir nada. Al desplegar,
+  prefiere la plataforma gestionada del framework, y un contenedor con la imagen
+  base de versión fijada solo si hace falta.

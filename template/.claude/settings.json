@@ -54,7 +54,22 @@
       "Bash(bash ./scripts/skills-lock:*)",
       "Bash(sh scripts/skills-lock:*)",
       "Bash(./scripts/skills-lock:*)",
-      "Bash(scripts/skills-lock:*)"
+      "Bash(scripts/skills-lock:*)",
+      "Bash(bash scripts/harness profile:*)",
+      "Bash(bash scripts/harness perfil:*)",
+      "Bash(bash scripts/harness team quota * included *)",
+      "Bash(bash scripts/harness team omniroute key*)",
+      "Bash(bash scripts/harness omniroute on*)",
+      "Bash(bash scripts/harness omniroute si*)",
+      "Bash(bash scripts/harness omniroute key*)",
+      "Bash(bash scripts/agent-team quota * included *)",
+      "Bash(bash scripts/agent-team omniroute key*)",
+      "Bash(bash scripts/harness publish:*)",
+      "Bash(bash scripts/harness publicar:*)",
+      "Bash(bash scripts/work-branch publish:*)",
+      "Bash(bash scripts/harness protect:*)",
+      "Bash(bash scripts/harness proteger:*)",
+      "Bash(bash scripts/work-branch protect:*)"
     ]
   },
   "hooks": {

@@ -19,9 +19,16 @@
 /scripts/team-budget            text eol=lf
 /scripts/test-cargo-vitest      text eol=lf
 /scripts/test-impact            text eol=lf
+/scripts/test-node              text eol=lf
 /scripts/team-inventory         text eol=lf
 /scripts/team-routing           text eol=lf
+/scripts/team-clients           text eol=lf
+/scripts/team-state             text eol=lf
+/scripts/team-work              text eol=lf
+/scripts/team-copies            text eol=lf
+/scripts/team-delivery          text eol=lf
 /scripts/team-control           text eol=lf
+/scripts/work-branch            text eol=lf
 /scripts/worker-runtime         text eol=lf
 /.claude/**            text=auto eol=lf
 /.githooks/**          text eol=lf

@@ -60,3 +60,19 @@ reviewer los busca en cada feature (CHECKPOINTS C11).
 - Roles, multiempresa, flags o ajustes "por si acaso" que nadie pidió.
 - Datos de ejemplo irreales en seeds y tests ("test", "foo", "asdf"): esconden
   problemas con nombres largos, acentos o volúmenes reales.
+
+---
+
+## Cómo buscarlo en un cambio
+
+En las líneas añadidas, sin contar el archivo de tokens que nombra `docs/visual-direction.md`
+§3. En web, colores sueltos, la paleta por defecto de Tailwind y valores arbitrarios como
+`p-[13px]`:
+
+```bash
+git diff -U0 <base> -- <archivos sin el de tokens> | grep -nE '^\+.*(#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|oklch\(|-(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]{2,3}\b|-\[[^]]+\])'
+```
+
+En Flutter busca `Color(0x` y `TextStyle(fontSize:`; en SwiftUI, `Color(red:` y
+`.font(.system(size:`. Cada coincidencia es sospechosa, no culpable: `href="#id"` o `#123` en un
+comentario no cuentan.

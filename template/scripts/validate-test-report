@@ -36,7 +36,12 @@ case "$1" in
         for (k in totals) if (totals[k]!=actual[k]+0) exit 1
         print passed
       }
-    ' "$file" ;;
+    ' "$file" || {
+      if grep -Eq '^[[:space:]]+(ok|not ok) [0-9]' "$file"; then
+        echo "El informe TAP tiene pruebas anidadas (describe). No las reescribas: con Node, TEST_CMD='bash scripts/test-node' y TEST_REPORT_FORMAT=\"junit\" las cuentan bien" >&2
+      fi
+      exit 1
+    } ;;
   jest)
     node - "$file" <<'JS'
 const r = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'))

@@ -15,3 +15,6 @@ improve-ui	https://github.com/ibelick/skills	9cbc21ecaadc099e4ba6478b051b615cbe9
 fixing-motion-performance	https://github.com/ibelick/skills	9cbc21ecaadc099e4ba6478b051b615cbe9d066a	skills/fixing-motion-performance	d9e00e49aa304e9130a69d666dc4903b62d7b1f03435b8a78f207bfd16e13f43
 harness-agent-team	local	-	-	-
 harness-cambio-minimo	local	-	-	-
+ponytail	https://github.com/DietrichGebert/ponytail	c01848810e995f356b91dfcf5d1d24fa8c5dda67	skills/ponytail	36217355106a95afa039a7ebffd22090e2c52aa816b65af1f7d39789834924b5
+shipping-and-launch	https://github.com/addyosmani/agent-skills	702dac3bb2282d8c88c003acb15070e21331cd08	skills/shipping-and-launch	a0e5b4727eb90b3472764c707d646c4ed08d4f29cc9a7b10b550ceea86a6bcba
+observability-and-instrumentation	https://github.com/addyosmani/agent-skills	702dac3bb2282d8c88c003acb15070e21331cd08	skills/observability-and-instrumentation	6881b60e19cd60f0682378a18897b5aedaab549c5995d08470de4b784a83800b

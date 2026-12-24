@@ -3,8 +3,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GUARD="$ROOT_DIR/template/.claude/hooks/guard"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/harness-guard-test.XXXXXX")"
+# Fuera de este repositorio: aquí la regla de la rama principal miraría su main.
+# Esa regla y la de las imágenes se prueban en work-branch-test.sh.
+GUARD="$TMP_DIR/app/.claude/hooks/guard"
+mkdir -p "${GUARD%/*}"
+cp "$ROOT_DIR/template/.claude/hooks/guard" "$GUARD"
 OUT="$TMP_DIR/out"
 ERR="$TMP_DIR/err"
 trap 'rm -rf "$TMP_DIR"' EXIT

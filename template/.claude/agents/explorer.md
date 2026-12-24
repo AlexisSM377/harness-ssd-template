@@ -20,9 +20,10 @@ dejar los hallazgos en disco para que `spec_author` o `implementer` los usen.
 ## Proceso
 
 ```
-1. Lee la descripción de la feature en feature_list.json
-2. Lee docs/architecture.md y docs/conventions.md para tener el marco
-3. Si existe graphify-out/GRAPH_REPORT.md, léelo primero y usa el grafo
+1. bash scripts/harness context <feature>: descripción, archivos previstos,
+   quién los usa y notas del equipo
+2. De docs/architecture.md y docs/conventions.md, las líneas que indique
+3. Si existe graphify-out/GRAPH_REPORT.md, úsalo para orientarte y consulta el grafo
    (graphify query / explain / callers / importers, ver
    .claude/skills/docs-project-maps/SKILL.md §2) antes de buscar a mano.
    Busca en el código existente el módulo/feature más similar ya implementado

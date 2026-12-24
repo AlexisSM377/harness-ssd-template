@@ -1,6 +1,6 @@
 ---
 name: harness-product-design
-description: Define what makes this project distinct before building it, so features and UI don't come out generic. Interviews the human in rounds to write docs/product.md (users, problem, differentiators, key tasks, domain vocabulary, business rules, voice, surfaces, non-goals); then, if the project has a UI, proposes 2–3 distinct visual directions grounded in the product (or documents the existing one) and records the chosen one as tokens and rules in docs/visual-direction.md. Stops for human approval. Use at project start, when init.sh says the product or the visual direction is undefined, before the first UI feature, for a redesign, or when asked why the output looks generic.
+description: "Define what makes this project distinct, with the human: docs/product.md (users, problem, vocabulary, rules, voice) and, with a UI, docs/visual-direction.md (tokens and rules). Stops for approval. Use at project start, when init.sh says either is undefined, for a redesign, or when the output looks generic."
 ---
 
 # harness-product-design

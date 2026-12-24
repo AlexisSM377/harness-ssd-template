@@ -11,10 +11,15 @@
 |---|---|---|
 | Arranque de sesión | Leader | `./init.sh --harness-only` comprueba el entorno, las specs, la trazabilidad y el conteo de features. |
 | Rojo, verde y refactor | Implementer | Ejecuta los tests del requisito y de los módulos afectados. |
-| Entrega para revisión | Implementer | Ejecuta `bash scripts/harness check --fresh --affected --brief` una vez. Anota el build, el área y el resultado. |
-| Revisión | Reviewer | Ejecuta personalmente `bash scripts/harness check --fresh --affected --brief` y registra su propio resultado antes de aprobar. |
+| Entrega para revisión | Implementer | Ejecuta `bash scripts/harness check --delivery` una vez. Anota el build, el área y el resultado. |
+| Revisión | Reviewer | Ejecuta personalmente `bash scripts/harness check --delivery` y registra su propio resultado antes de aprobar. En `eco` puede proceder de un recibo del mismo código. |
 | Integración y CI | Coordinador | Ejecuta la suite completa del árbol combinado sin recibos. Con `team integrate` y `team run` es automático. A mano usa `bash scripts/harness check --fresh`. |
 | Cierre administrativo | Leader | Tras actualizar `feature_list.json` y `STATUS.md`, ejecuta `./init.sh --harness-only`. |
+
+`--delivery` elige el rigor según el perfil. En `eco` prueba lo afectado y
+reutiliza recibos. En los demás equivale a `--fresh --affected --brief`.
+`--no-tests` comprueba build, lint y tipos sin pruebas: da un resultado parcial
+y no sirve para entregar.
 
 ### Separar las pruebas de frontend y backend
 
@@ -74,7 +79,7 @@ que necesites. Esta opción no cambia las pruebas elegidas ni el perfil.
 Durante el desarrollo, `bash scripts/harness check --brief` resume los
 recibos usados. Si aparecen `Reutilizados 2 · build, test · pruebas ejecutadas ahora 0`,
 el resultado de las pruebas procede de una ejecución anterior. Para obtener
-evidencia nueva conserva `--fresh` en la entrega.
+evidencia nueva usa `--fresh`.
 
 Configura en `init.config.sh` el build y la suite completa del proyecto. El
 init completo mide instalación, build y tests por separado.
@@ -88,8 +93,9 @@ init completo mide instalación, build y tests por separado.
   ya pasó con el mismo código, comando y perfil no se repite. La clave cubre
   lo versionado, lo cambiado y lo nuevo sin ignorar. No ve variables de
   entorno ni archivos ignorados (`.env`). Nunca se usa en CI, con `full`, con
-  `HARNESS_FRESH=1`, al integrar con `agent-team` ni para el revisor: la
-  verificación final siempre es completa. Declara los pasos que dependen de
+  `HARNESS_FRESH=1` ni al integrar con `agent-team`: la verificación final
+  siempre es completa. El revisor solo los aprovecha en `eco`. Hacer commit de
+  lo ya probado los conserva, y los informes de `progress/` no los invalidan. Declara los pasos que dependen de
   entradas externas en `EXTERNAL_INPUT_CHECKS`. Se excluyen incluso si
   aparecen en `RESULT_CACHE`. El harness no puede deducir esas dependencias
   de un comando arbitrario. Antes del primer commit, si falla la lectura de
@@ -97,14 +103,16 @@ init completo mide instalación, build y tests por separado.
 - **Aprobación firmada.** Con `APPROVERS`, `validate-feature-gates` exige que
   la línea de aprobación haya entrado en un commit con firma válida
   (`git commit -S`) de una de esas identidades.
-- **Perfiles.** `HARNESS_PROFILE` (`lite`, `standard`, `full`) fija un
-  mínimo de controles: `lite` exige tests; `standard`, build y tests; `full`,
+- **Perfiles.** `HARNESS_PROFILE` (`eco`, `lite`, `standard`, `full`) fija un
+  mínimo de controles: `eco` y `lite` exigen tests; `standard`, build y tests; `full`,
   además lint, typecheck, formato y auditoría. El equipo aplica el máximo
   entre el perfil del proyecto, el del entorno y el guardado para la tarea.
   Una ruta prevista o modificada que coincida con `CRITICAL_PATHS` eleva
   el perfil a `full`. Esa exigencia persiste al cambiar de terminal y se
   aplica al elegir modelo, lanzar trabajadores, revisar e integrar. En Full
-  todos los implementadores quedan excluidos de la revisión.
+  todos los implementadores quedan excluidos de la revisión. `eco` activa
+  además los recibos, la selección de pruebas y la salida breve ([ritmo por rol](eco.md)).
+  Consulta o cambia el perfil con `bash scripts/harness profile`.
 - **Salida compacta para agentes.** `HARNESS_COMPACT=1 ./init.sh` guarda la
   salida de cada paso en `.harness-logs/<paso>.log` (fuera de git). En
   pantalla deja solo el resumen y, si algo falla, las líneas de error y el
@@ -130,9 +138,21 @@ un informe en `$HARNESS_TEST_REPORT`. La ruta se crea para cada ejecución y
 se elimina al terminar. Se rechazan los recuentos aislados, los resultados
 incompletos y las suites sin casos aprobados.
 
-Elige en `init.config.sh` el formato que corresponde al ejecutor. Si usabas
+`bash scripts/harness setup` escribe estas opciones por ti en los casos habituales. Si
+las pones a mano, elige en `init.config.sh` el formato del ejecutor. Si usabas
 `HARNESS_TEST_COUNT_FILE`, sustituye el adaptador por la generación del
 informe. Conserva el código de salida del ejecutor en cualquier envoltorio.
+
+### Node.js
+
+```bash
+TEST_REPORT_FORMAT="junit"
+TEST_CMD='bash scripts/test-node "tests/**/*.test.js"'
+```
+
+`test-node` ejecuta `node --test` y escribe un caso por prueba, también con `describe` y
+pruebas anidadas, que en los informes de Node no se pueden contar bien. Con `-C <carpeta>`
+se ejecuta en esa carpeta. Lo demás son argumentos de Node, como `--import tsx`.
 
 ### Node.js con TAP plano
 
@@ -146,8 +166,7 @@ validador comprueba la secuencia y el plan, y excluye los casos SKIP y TODO.
 Contrasta los contadores de Node presentes en el resumen (tests, pass,
 skipped, todo, fail, cancelled y suites). En TAP plano las tres últimas cifras
 deben ser cero. Rechaza subplanes y resúmenes contradictorios.
-Si tu suite produce TAP anidado, usa un adaptador que emita un único plan
-con sus casos individuales y conserve los fallos.
+Con `describe` o pruebas anidadas usa `test-node`: en TAP se rechazan.
 
 ### Jest con JSON
 
@@ -168,8 +187,8 @@ Los informes pueden contener información privada. No los publiques sin revisió
 El proyecto controla el comando y el informe. Validar su estructura detecta
 errores del adaptador, pero no demuestra que un comando de origen desconocido
 sea honesto. Revisa el adaptador y conserva la verificación independiente.
-Si el control es opcional, solo se comprueba el código de salida y no se
-proporciona la ruta temporal. Configura el comando de acuerdo con esa política.
+Si el control es opcional, solo decide el código de salida. El comando recibe igual la
+ruta, y si el informe es válido se muestra cuántas pruebas hubo.
 
 ### unittest de Python
 
@@ -329,6 +348,10 @@ y, por separado, al XML final en UTF-8, incluidas sus etiquetas adicionales.
 El límite predeterminado es 16 384 KiB. Si se supera, el paso falla sin
 publicar el informe. La representación de los elementos XML en memoria
 puede ocupar más que los archivos de entrada.
+
+Jest y Go no escriben JUnit. Para unirlos, tradúcelos antes con
+`python3 -I lib/harness/reports.py jest-junit salida.json` o `go-junit salida.json`, que
+escriben en `$HARNESS_TEST_REPORT`. Así lo hace `harness setup` con un frontend y un backend.
 
 ## Tamaño de registros y consumo de los trabajadores
 

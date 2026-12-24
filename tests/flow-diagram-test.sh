@@ -139,7 +139,7 @@ maps() { (cd "$APP" && bash scripts/project-maps "$@") >"$OUTPUT_FILE" 2>&1; }
 # ── Con la diagram-design real, que viene con la plantilla
 [ -f "$SKILL/LICENSE" ] || fail "diagram-design debía venir con la plantilla"
 maps status || true
-assert_contains "$OUTPUT_FILE" 'OK diagramas de flujo: se harán cuando haya una feature cerrada'
+assert_contains "$OUTPUT_FILE" 'OK diagramas de flujo: ninguno todavía'
 cp "$APP/.claude/skills/docs-project-maps/ejemplo-flujo.html" "$SRC"
 maps flow || fail "el ejemplo en español debía pasar las comprobaciones reales de la skill"
 assert_contains "$APP/docs/maps/README.md" '| Cómo se reserva una cita | flujo |'
@@ -180,11 +180,11 @@ open(sys.argv[2], "wb").write(b"PNG")
 open(os.environ["FLOW_LOG"], "a").write("export " + " ".join(sys.argv[1:]) + "\n")
 PY
 
-# Con una feature cerrada, pide el primer diagrama
+# Con una feature cerrada no reclama el diagrama: se hace cuando la persona lo pide
 cp "$APP/feature_list.json" "$TMP_DIR/features.bak"
 printf '[{"id":1,"name":"reservas","status":"done"}]\n' >"$APP/feature_list.json"
 maps status || true
-assert_contains "$OUTPUT_FILE" 'ya hay features cerradas y ningún diagrama que explique cómo funciona'
+assert_contains "$OUTPUT_FILE" 'OK diagramas de flujo: ninguno todavía'
 cp "$TMP_DIR/features.bak" "$APP/feature_list.json"
 if maps flow; then fail "flow sin fuentes debe fallar"; fi
 assert_contains "$OUTPUT_FILE" 'no hay fuentes en docs/maps/src'

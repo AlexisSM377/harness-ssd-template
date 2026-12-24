@@ -19,7 +19,7 @@ por la spec.
 4. Conserva nombres claros, validaciones, seguridad, accesibilidad y manejo de
    errores. Un parche más corto que quita una validación es peor, no mejor.
 5. Ejecuta la regresión pertinente y los controles de cierre del proyecto
-   (`HARNESS_COMPACT=1 ./init.sh` al entregar).
+   (`bash scripts/harness check --delivery` al entregar).
 6. Si el cambio afecta a otro contrato o a otro módulo, para, informa del
    impacto y deja que el leader reevalúe el alcance.
 7. Revisa tu diff: retira solo cambios accidentales tuyos y respeta el trabajo
@@ -36,3 +36,5 @@ valor y cubre el caso con una prueba. Si el importe llega sin moneda desde la
 API, el problema es del contrato: forzar una moneda en la vista ocultaría el
 defecto. El número de líneas es una señal para revisar, no la medida de la
 calidad.
+
+Para código nuevo, y no un arreglo, sigue `.claude/skills/ponytail/SKILL.md`.

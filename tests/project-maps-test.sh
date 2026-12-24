@@ -59,7 +59,7 @@ maps status || fail "sin herramientas, status no debe avisar"
 assert_contains "$OUTPUT_FILE" 'OK grafo no configurado'
 assert_contains "$OUTPUT_FILE" 'OK diagramas no configurados'
 assert_contains "$OUTPUT_FILE" 'OK diagrama del stack no configurado'
-assert_contains "$OUTPUT_FILE" 'OK diagramas de flujo: se harán cuando haya una feature cerrada'
+assert_contains "$OUTPUT_FILE" 'OK diagramas de flujo: ninguno todavía'
 assert_contains "$APP/.graphifyignore" '.claude/'
 
 if maps graph; then fail "graph sin graphify debe fallar"; fi

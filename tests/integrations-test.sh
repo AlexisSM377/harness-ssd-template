@@ -26,4 +26,5 @@ chmod +x "$tmp/bin/sccache"
 )
 python3 -I "$root/tests/integrations.py"
 bash "$root/tests/agent-team-test.sh" revision routing
+bash "$root/tests/agent-team-test.sh" revision routing-eco
 echo "OK modelos, proveedores, recibos y sccache"

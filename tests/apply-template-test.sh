@@ -424,13 +424,18 @@ grep -Fq 'harness check [--fresh]' <<<"$(cd "$CLI" && bash scripts/harness help)
 # --preguntar: repite lo inválido y escribe solo valores válidos
 ASK="$TMP_DIR/preguntar"
 mkdir -p "$ASK"
-printf 'maximo\nstandard\nsrc/auth/* "x"\nsrc/auth/* db/migrations/*\ntests\ntest lint\n' |
+printf 'maximo\nstandard\nsrc/auth/* "x"\nsrc/auth/* db/migrations/*\ntests\ntest lint\nquizas\ns\n' |
   bash "$ROOT_DIR/apply-template.sh" --preguntar "$ASK" demo >"$OUTPUT_FILE" 2>&1 || fail "--preguntar falló"
 grep -q '^HARNESS_PROFILE="standard"$' "$ASK/init.config.sh" || fail "--preguntar no guardó el perfil"
 grep -q '^CRITICAL_PATHS="src/auth/\* db/migrations/\*"$' "$ASK/init.config.sh" || fail "--preguntar no guardó las rutas críticas"
 grep -q '^REQUIRED_CHECKS="test lint"$' "$ASK/init.config.sh" || fail "--preguntar no guardó los controles"
 grep -Fq "'tests' no existe" "$OUTPUT_FILE" || fail "--preguntar no explicó el control inválido"
+grep -q '^OMNIROUTE_ENABLED="1"$' "$ASK/init.config.sh" || fail "--preguntar no activó OmniRoute"
 bash -n "$ASK/init.config.sh" || fail "--preguntar dejó init.config.sh roto"
+# Sin responder, OmniRoute sigue apagado: es opcional
+mkdir -p "$ASK-no"
+printf 'eco\n' | bash "$ROOT_DIR/apply-template.sh" --preguntar "$ASK-no" demo >"$OUTPUT_FILE" 2>&1 || fail "--preguntar con Enter falló"
+if grep -q '^OMNIROUTE_ENABLED' "$ASK-no/init.config.sh"; then fail "OmniRoute se activó sin pedirlo"; fi
 if bash "$ROOT_DIR/apply-template.sh" --upgrade --preguntar "$ASK" >"$OUTPUT_FILE" 2>&1; then fail "--preguntar con --upgrade debía fallar"; fi
 
 # --upgrade añade a init.config.sh las opciones nuevas (vacías o comentadas),

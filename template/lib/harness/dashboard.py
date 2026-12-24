@@ -11,7 +11,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from providers import count, label, read, reconcile, require
-from subscriptions import CLIENTS, LIMIT_ERRORS, allowance, observed
+from subscriptions import LIMIT_ERRORS, allowance, observed, visible
 
 WORK = Path('.agent-team')
 
@@ -84,7 +84,7 @@ def snapshot(args, costs):
                           round=int(fields.get('round', 0))))
     ready = Counter(f['status'] for f in json.loads(Path('feature_list.json').read_text()))
     return dict(schema=1, features=dict(ready), tasks=tasks, billing=costs,
-                subscriptions={client: quota(client) for client in CLIENTS},
+                subscriptions={client: quota(client) for client in visible()},
                 retained=sum(1 for _ in (WORK/'cleanup').glob('*')),
                 resources=dict(cpu_count=int(cpus) if cpus else None,
                                load_1m=round(os.getloadavg()[0], 2) if hasattr(os, 'getloadavg') else None,

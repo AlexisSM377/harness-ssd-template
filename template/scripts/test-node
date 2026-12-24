@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# test-node — Pruebas del ejecutor nativo de Node (node --test) con un informe
+# JUnit de cada caso. Los informes de Node cuentan los grupos describe como
+# pruebas y no cuadran con los casos reales: por eso este adaptador.
+#
+# Uso en init.config.sh, con TEST_REPORT_FORMAT="junit":
+#   TEST_CMD='bash scripts/test-node'                          Todas las pruebas.
+#   TEST_CMD='bash scripts/test-node "tests/*.test.js"'        Las que indiques.
+#   TEST_CMD='bash scripts/test-node -C api --import tsx "src/**/*.test.ts"'
+# Con -C se ejecuta en esa carpeta. El resto son argumentos de node.
+set -euo pipefail
+
+folder=.
+if [ "${1:-}" = -C ]; then folder="${2:?indica la carpeta}"; shift 2; fi
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-node.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+cat >"$tmp/junit.mjs" <<'JS'
+const escape = (text) =>
+  String(text)
+    .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD]/g, " ")
+    .replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
+
+export default async function* junit(source) {
+  const groups = []; // Por nivel: nombres de los casos con pruebas dentro
+  let inside = -1; // Nivel de los hijos del caso que se cierra ahora
+  yield "<testsuites><testsuite name=\"node\">\n";
+  for await (const { type, data } of source) {
+    if (type === "test:start") groups[data.nesting] = data.name;
+    if (type !== "test:pass" && type !== "test:fail") continue;
+    const failed = type === "test:fail" && !data.skip && data.todo === undefined;
+    const group = data.details?.type === "suite" || inside === data.nesting + 1;
+    inside = data.nesting;
+    // Un grupo no es una prueba. Si falla, sí se anota: su error no está en ningún caso.
+    if (group && !failed) continue;
+    const parents = groups.slice(0, data.nesting).filter(Boolean).join(" › ");
+    const omitted = data.skip !== undefined || data.todo !== undefined;
+    yield `<testcase classname="${escape(parents || "node")}" name="${escape(data.name || "sin nombre")}">` +
+      `${failed ? "<failure/>" : omitted ? "<skipped/>" : ""}</testcase>\n`;
+  }
+  yield "</testsuite></testsuites>\n";
+}
+JS
+report="${HARNESS_TEST_REPORT:-$tmp/report.xml}"
+cd "$folder"
+node --test --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter="file://$tmp/junit.mjs" --test-reporter-destination="$report" "$@"

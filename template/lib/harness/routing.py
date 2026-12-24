@@ -9,7 +9,18 @@ from statistics import median
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gateway import INCLUDED, base, covered, problem
 from subscriptions import ready
+
+
+TIERS = ('light', 'standard', 'complex')
+
+
+def allowed_models(client, routing=True):
+    """Los del proyecto. Kilo solo va por OmniRoute: si no eliges, reparte OmniRoute."""
+    policy = json.loads(Path('docs/team-models.json').read_text(encoding='utf8')) if routing else {}
+    default = dict.fromkeys(TIERS, 'omniroute/auto') if client == 'kilo' else None
+    return policy.get(client, default)
 
 
 def select(feature, role, client, reason, profile, critical, routing=True):
@@ -17,15 +28,16 @@ def select(feature, role, client, reason, profile, critical, routing=True):
     item, = [f for f in features if f['name'] == feature]
     if role not in ('implementer', 'reviewer', 'spec_author', 'query'):
         raise ValueError
-    if client not in ('claude', 'codex', 'opencode', 'omniroute', 'openrouter'):
+    if base(client) not in ('claude', 'codex', 'opencode', 'kilo', 'agy', 'omniroute', 'openrouter'):
         raise ValueError
-    if routing:
-        policy = json.loads(Path('docs/team-models.json').read_text(encoding='utf8'))
-        allowed = policy[client]
-        for tier in ('light', 'standard', 'complex'):
+    allowed = allowed_models(client, routing)
+    if routing and allowed is None:
+        raise KeyError(client)
+    if allowed:
+        for tier in TIERS:
             if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:+-]{0,159}', allowed[tier]):
                 raise ValueError
-    levels = ('', 'lite', 'standard', 'full')
+    levels = ('', 'eco', 'lite', 'standard', 'full')
     profile = max(profile, os.environ.get('HARNESS_PROFILE', ''), key=levels.index)
     files = item.get('files_affected', [])
     dependencies = item.get('depends_on', [])
@@ -34,7 +46,7 @@ def select(feature, role, client, reason, profile, critical, routing=True):
         raise ValueError
     if profile == 'full':
         tier, cause = 'complex', 'full'
-    elif role == 'reviewer':
+    elif role == 'reviewer' and profile != 'eco':
         tier, cause = 'complex', 'revision'
     elif reason != 'nueva':
         tier, cause = 'complex', 'reintento'
@@ -44,7 +56,9 @@ def select(feature, role, client, reason, profile, critical, routing=True):
         tier, cause = 'complex', 'ruta-critica'
     elif item.get('priority') in ('P0', 'P1') or len(files) >= 5 or len(dependencies) >= 2:
         tier, cause = 'complex', 'prioridad-o-alcance'
-    elif len(files) == 1 and not dependencies and profile in ('', 'lite'):
+    elif role == 'reviewer':
+        tier, cause = 'standard', 'revision-eco'
+    elif len(files) == 1 and not dependencies and profile in ('', 'eco', 'lite'):
         tier, cause = 'light', 'acotada'
     else:
         tier, cause = 'standard', 'normal'
@@ -54,7 +68,7 @@ def select(feature, role, client, reason, profile, critical, routing=True):
         if len(recent) == 3 and sum(not ok for ok, _, _ in recent) >= 2:
             tier = 'standard' if tier == 'light' else 'complex'
             cause = 'fallos-recientes'
-    return allowed[tier] if routing else '-', tier, cause
+    return allowed[tier] if allowed else '-', tier, cause
 
 
 def history(role, client, route):
@@ -105,21 +119,44 @@ def rank(samples):
             -median(item[1] for item in wins) if wins else float('-inf'))
 
 
+def models_of(client):
+    return set((allowed_models(client) or {}).values())
+
+
 def choose(feature, role, reason, profile, critical, routing, pinned, excluded, pool):
     options = []
+    notes = []
+    # Con OmniRoute desactivado, Kilo ni siquiera forma parte del equipo.
+    if base(pinned) == 'kilo' and pinned not in pool.split():
+        notes += filter(None, [problem('omniroute/auto')])
     for client in pool.split():
         if (pinned and client != pinned) or client in excluded.split() or not ready(client):
             continue
         try:
             route = select(feature, role, client, reason, profile, critical, routing == '1')
         except KeyError:
-            if not pinned:
-                continue
-            raise
+            if pinned:
+                raise
+            notes.append(f'{client} no tiene modelos en docs/team-models.json: no participa.')
+            continue
+        # Sin un modelo incluido, OpenCode y Kilo podrían generar cargos.
+        reason_out = ('' if covered(client, route[0]) else
+                      f'{client} necesita TEAM_MODEL_ROUTING=1 y modelos '
+                      f'{" u ".join(p+"…" for p in INCLUDED[base(client)])} en docs/team-models.json.') or problem(route[0])
+        # Otra instancia del mismo cliente solo es independiente con otro modelo.
+        twins = [other for other in excluded.split() if other != client and base(other) == base(client)]
+        if not reason_out and role == 'reviewer' and any(route[0] in models_of(twin) for twin in twins):
+            reason_out = f'{client} usa el mismo modelo que quien la implementó: dale otro en docs/team-models.json.'
+        if not reason_out and client == 'agy' and route[0] != '-' and not route[0].startswith('gemini-'):
+            reason_out = 'agy se usa con modelos gemini-…: es la cuota que el harness sabe leer.'
+        if reason_out:
+            notes.append(reason_out)
+            continue
         samples = history(role, client, route)
         options.append((rank(samples), client, route, len(samples)))
     if not options:
-        sys.exit('Pausa sin envío. Revisa team quota, la sesión, la política de modelos y la independencia del rol.')
+        sys.exit('Pausa sin envío. Revisa team quota, la sesión, la política de modelos y la independencia del rol.'
+                 + ''.join(' '+note for note in dict.fromkeys(notes)))
     _, client, route, size = max(options, key=lambda option: option[0])
     return client, *route, str(size)
 

@@ -20,7 +20,7 @@ Git real y dobles de Herdr y de los clientes. No se publicaron cambios.
   marcó la revisión como incompleta. Con cuatro quedó sin reservas pendientes.
   Los importes fueron sintéticos.
 - Para repetir R01–R07 y la prueba de disco, ejecuta `bash tests/revision-test.sh`.
-  El [piloto opcional](../README.md#verificación-de-la-plantilla) necesita
+  El [piloto opcional](../docs/desarrollo.md#piloto-de-actualización) necesita
   que el repositorio conserve el commit de origen.
 
 ## Uso de espacio observado

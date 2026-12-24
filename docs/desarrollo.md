@@ -1,0 +1,73 @@
+# Desarrollar la plantilla
+
+Este documento es para quien cambia el harness, no para quien lo usa.
+
+## Dónde está cada cosa
+
+| Pieza | Dónde |
+|---|---|
+| Instalador y actualización | `apply-template.sh` |
+| Lo que se copia a cada proyecto | `template/` |
+| Reglas y roles | `template/AGENTS.md`, `template/CHECKPOINTS.md`, `template/.claude/agents/` |
+| Órdenes | `template/scripts/` |
+| Equipo de agentes | `template/scripts/agent-team` y los módulos `team-*` que carga |
+| Lógica en Python, solo con la biblioteca estándar | `template/lib/harness/` |
+| Permisos y guardianes | `template/.claude/settings.json`, `template/.claude/hooks/`, `template/.githooks/` |
+| Skills y sus huellas | `template/.claude/skills/`, `skills.lock` |
+| Pruebas | `tests/` |
+| Decisiones y revisiones | `plans/`, `STATUS.md` |
+| Qué trae cada versión | `docs/novedades.md` |
+
+## Principios
+
+- **El estado vive en disco**, no en la conversación.
+- **Los agentes se pasan rutas, no contenido.**
+- **Se comprueba el resultado, no el camino** (`CHECKPOINTS.md`).
+- **Nada depende de un framework.** Los comandos del proyecto están en `init.config.sh`.
+- **Una opción nueva va comentada** en `init.config.sh` y su valor por defecto, en el
+  código. Así `--upgrade` puede añadirla sin cambiar el comportamiento.
+- **Compatible con Bash 3.2** y con las herramientas de macOS.
+
+## Probar
+
+```bash
+bash tests/run.sh                     # todas las suites
+bash tests/work-branch-test.sh        # una sola
+bash tests/delivery-test.sh E21 E22   # casos concretos del equipo
+```
+
+Trabajan en carpetas temporales y simulan herdr, los clientes de IA, las cuotas y los
+recibos. No instalan nada, no piden contraseñas y no gastan tokens.
+
+El CI ejecuta lo mismo en Ubuntu y macOS, además de:
+
+```bash
+shellcheck --severity=warning apply-template.sh template/init.sh template/scripts/* \
+  template/.claude/hooks/* template/.githooks/* tests/*.sh
+```
+
+`integration-review-test.sh F05` usa `go test` si está instalado. Con
+`HARNESS_REQUIRE_GO=1` falla si no lo está, como en CI.
+
+## Piloto de actualización
+
+Mide la migración desde una versión publicada y el disco de dos trabajos a la vez:
+
+```bash
+TMPDIR="$PWD" python3 tests/pilot.py
+```
+
+Necesita el historial completo y Node.js. Prueba el último commit, no los cambios sin
+guardar. `simultaneous_peak_kib` es el máximo observado cada medio segundo, así que
+puede perder picos breves.
+
+## Antes de publicar un cambio
+
+1. Pasa la suite completa y ShellCheck.
+2. Si tocaste una skill, comprueba las huellas: `bash scripts/skills-lock verify`,
+   dentro de `template/`.
+3. Si añadiste una pieza, inclúyela en la tabla del `README.md` y, si hay que aprender
+   a usarla, en `template/docs/guia.md`.
+4. Anota en `docs/novedades.md` lo que nota quien usa el harness.
+5. Actualiza `STATUS.md` y escribe el plan en `plans/`. El `README.md` explica qué hace
+   el harness hoy: el historial no va ahí.

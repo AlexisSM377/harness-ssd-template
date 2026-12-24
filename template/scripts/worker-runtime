@@ -6,9 +6,10 @@ strictest_profile() {
     case "$value" in
       full) result=full ;;
       standard) [ "$result" = full ] || result=standard ;;
-      lite) [ -n "$result" ] || result=lite ;;
+      lite) case "$result" in ""|eco) result=lite ;; esac ;;
+      eco) [ -n "$result" ] || result=eco ;;
       "") ;;
-      *) echo "HARNESS_PROFILE='$value' no existe (usa lite, standard o full)" >&2; return 1 ;;
+      *) echo "HARNESS_PROFILE='$value' no existe (usa eco, lite, standard o full)" >&2; return 1 ;;
     esac
   done
   printf '%s\n' "$result"

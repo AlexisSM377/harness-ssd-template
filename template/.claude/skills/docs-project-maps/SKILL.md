@@ -1,6 +1,6 @@
 ---
 name: docs-project-maps
-description: Keep the project's maps up to date as it grows — a graphify knowledge graph so agents can navigate the code without grepping everything, archify diagrams (docs/maps/) so people can understand how the code is structured, an optional stack-diagram picture of the technologies and services with their official logos, and diagram-design flow diagrams, always 100% in Spanish, that explain to anyone how the system works. Use when setting them up, when init.sh warns that the graph or the diagrams are stale, when closing a feature that changed the architecture or the stack, when a feature changes what the system does for its users, or when someone asks to explain or present the project visually.
+description: "Keep the project's maps current: the graphify code graph for agents, and archify, stack and flow diagrams for people (docs/maps/, flows always in Spanish). Use to set them up, when init.sh says they are stale, after architecture or stack changes, or when asked to explain or present the project visually."
 ---
 
 # docs-project-maps
@@ -70,6 +70,11 @@ si el humano las marca. diagram-design ya está incluida.
 
 ### Archify
 
+**Probado el 23-12-2026** con la versión 3.4.0, commit
+`50e924bcff4a9c89feb831b3ba94539e9cd84f72`: instala, dibuja y verifica un
+diagrama de arquitectura en unos segundos. Pide al humano que apruebe esa revisión
+o elige otra más reciente.
+
 1. Elige el commit a instalar y **revisa** `archify/SKILL.md` y `archify/bin/`
    en esa revisión (criterios de `harness-stack-skills/sources.md`).
 2. Instala fijando ese commit (nunca con `npx skills add`):
@@ -83,7 +88,7 @@ si el humano las marca. diagram-design ya está incluida.
    falta `ARCHIFY_CHROME_NO_SANDBOX=1`.
 4. El script desactiva la comprobación de actualizaciones de archify
    (`ARCHIFY_UPDATE_CHECK_DISABLED=1`), así no hace llamadas de red.
-5. Ocupa unos 26 MB dentro de `.claude/skills/archify/`, porque trae sus
+5. Ocupa unos 29 MB dentro de `.claude/skills/archify/`, porque trae sus
    dependencias incluidas y no necesita `pnpm install`. Su `package.json` y su
    `package-lock.json` no cuentan como stack del proyecto: `detect-stack`,
    `stack-check` y `audit-deps` ignoran `.claude/`, y graphify también
@@ -387,19 +392,17 @@ que guarda contra qué `docs/product.md` y cuántas features cerradas se revisó
 
 ## 6. En el ciclo del harness
 
-- **Cierre de cada feature** (`leader`, tras la aprobación del reviewer):
-  1. `bash scripts/project-maps graph` si graphify está instalado.
-  2. Si la feature añadió o quitó un módulo, una capa, un servicio externo, una
-     entidad o un endpoint público, actualiza los diagramas afectados y ejecuta
-     `render`, en el mismo cierre.
-  3. Si no cambió nada de eso y `status` avisa solo por "se cerraron features",
-     ejecuta igualmente `render`: deja constancia de que se revisaron.
-  4. Si hay diagrama del stack y la feature añadió, quitó o cambió una
-     tecnología o un servicio externo, actualízalo y ejecuta `stack`. `status`
-     avisa cuando cambian `docs/stack.md` o las dependencias.
-  5. Si la feature cambió lo que el sistema hace para sus usuarios, actualiza los
-     diagramas de flujo afectados y ejecuta `flow`. Si no cambió nada y `status`
-     avisa solo por "se cerraron features", ejecuta igualmente `flow`.
+- **Cierre de cada feature** (`leader`): solo `bash scripts/project-maps graph`, si
+  graphify está instalado. Es código local, sin modelos.
+- **Los diagramas para personas, cuando la persona los pide** o al terminar un grupo de
+  features. Dibujarlos en cada cierre cuesta más que muchas features. Entonces:
+  1. Si se añadió o quitó un módulo, una capa, un servicio externo, una entidad o un
+     endpoint público, actualiza los diagramas afectados y ejecuta `render`.
+  2. Si cambió una tecnología y hay diagrama del stack, actualízalo y ejecuta `stack`.
+  3. Si cambió lo que el sistema hace para sus usuarios, actualiza los de flujo y
+     ejecuta `flow`.
+  4. Si `status` avisa pero nada de eso cambió, ejecuta igualmente `render` o `flow`:
+     deja constancia de que se revisaron.
 - **`./init.sh`** muestra `bash scripts/project-maps status` como aviso, nunca bloquea.
 - Las salidas del grafo y de los diagramas no son código de la aplicación: el
   leader puede generarlas y editarlas.

@@ -1,6 +1,236 @@
 #!/usr/bin/env bash
 : "${state:?}" "${ledger:?}"
 case "$1" in
+E21)
+  # Kilo por OmniRoute implementa y OpenCode Go revisa, en modo de suscripción.
+  fake_subscriptions
+  printf '#!/bin/sh\nexit 0\n' >"$TMP_DIR/bin/kilo"
+  # OpenCode 2: la interfaz ya no acepta --model.
+  printf '#!/bin/sh\necho "  --prompt string"\n' >"$TMP_DIR/bin/opencode"
+  chmod +x "$TMP_DIR/bin/kilo" "$TMP_DIR/bin/opencode"
+  sed 's/| \[ \] | opencode |/| [x] | opencode |/; s/| \[x\] | \(claude\) |/| [ ] | \1 |/; s/| \[x\] | \(codex\) |/| [ ] | \1 |/' "$PROFILE" |
+    awk '{print} /\| opencode \|/ {print "| [x] | kilo | prueba |"}' >"$TMP_DIR/f"
+  cat "$TMP_DIR/f" >"$PROFILE"
+  # Kilo no necesita modelos: sin elegirlos, reparte OmniRoute.
+  cat >docs/team-models.json <<'JSON'
+{"opencode":{"light":"opencode-go/mini","standard":"opencode-go/base","complex":"openai/de-pago"}}
+JSON
+  cat >>init.config.sh <<'CONFIG'
+TEAM_MODEL_ROUTING=1
+HARNESS_PROFILE=eco
+TEAM_TRACK_USAGE=1
+TEST_CMD='printf "1..1\nok 1 - demo\n" >"$HARNESS_TEST_REPORT"'
+CONFIG
+  git add -A && git commit -qm equipo
+  sin_turno() { [ ! -s "$ledger" ] && [ ! -e "$FAKE/turnos" ] || { cat "$ledger"; fail "$1"; }; }
+  # OmniRoute es opcional. Apagado, el equipo es el mismo sin Kilo.
+  team quota kilo included 15 && team quota opencode included 15 || fail 'cuota'
+  if team start a kilo; then fail 'Kilo empezó con OmniRoute desactivado'; fi
+  assert_contains "$OUTPUT_FILE" 'harness omniroute on'
+  team doctor || true
+  assert_contains "$OUTPUT_FILE" 'equipo aprobado: opencode ·'
+  assert_contains "$OUTPUT_FILE" 'OmniRoute está desactivado: no participa'
+  team model a implementer auto || fail 'el resto del equipo no pudo trabajar sin OmniRoute'
+  assert_contains "$OUTPUT_FILE" 'opencode-go/'
+  sin_turno 'se reservó un turno con OmniRoute desactivado'
+  team quota kilo exhausted || fail 'cuota'
+  bash scripts/harness omniroute on >/dev/null || fail 'no se activó OmniRoute'
+  git commit -qam omniroute
+  if team start a kilo; then fail 'empezó sin cuota declarada'; fi
+  team quota kilo included 15 || fail 'cuota'
+  if team start a kilo; then fail 'empezó sin la clave de OmniRoute'; fi
+  assert_contains "$OUTPUT_FILE" 'harness omniroute key'
+  sin_turno 'se reservó un turno sin clave'
+  printf 'clave-secreta-1' | team omniroute key || fail 'no guardó la clave'
+  key="$HOME/.local/state/harness/omniroute.key"
+  [ "$(cat "$key")" = clave-secreta-1 ] || fail 'clave distinta'
+  chmod 644 "$key"
+  if team omniroute check; then fail 'aceptó una clave legible por otros'; fi
+  chmod 600 "$key"
+  export HARNESS_OMNIROUTE_URL=http://127.0.0.1:1/v1
+  if team start a kilo; then fail 'empezó sin OmniRoute en marcha'; fi
+  assert_contains "$OUTPUT_FILE" 'OmniRoute no responde'
+  assert_contains "$OUTPUT_FILE" 'OMNIROUTE_SERVER_HOST=127.0.0.1 REQUIRE_API_KEY=true'
+  sin_turno 'se reservó un turno sin OmniRoute'
+  python3 "$ROOT_DIR/tests/gateway.py" "$FAKE/puerto" &
+  gateway=$!
+  trap 'kill "$gateway" 2>/dev/null || true; cleanup' EXIT
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+    [ -s "$FAKE/puerto" ] || sleep 0.2
+  done
+  HARNESS_OMNIROUTE_URL="http://127.0.0.1:$(cat "$FAKE/puerto")/v1"
+  team omniroute check || fail 'check'
+  assert_contains "$OUTPUT_FILE" 'OK OmniRoute responde'
+  refute_contains "$OUTPUT_FILE" 'AVISO'
+  team start a kilo || fail 'Kilo no arrancó'
+  assert_contains "$FAKE/turnos" 'a implementer kilo'
+  assert_contains "$FAKE/log" 'KILO_CONFIG_CONTENT={"model":"omniroute/auto"'
+  assert_contains "$FAKE/log" '"git push*":"deny"'
+  assert_contains "$FAKE/log" '"x-omniroute-compression":"engine:rtk"'
+  assert_contains "$FAKE/log" "\"baseURL\":\"$HARNESS_OMNIROUTE_URL\""
+  assert_contains "$FAKE/log" '--model omniroute/auto --prompt'
+  # Kilo ya recibe AGENTS.md: ni se le manda leer ni se repiten sus reglas.
+  assert_contains "$FAKE/encargo-a-implementer" 'ya está en tu contexto'
+  assert_contains "$TMP_COPIES/a/.agent-team/contexto.md" '**R1**: WHEN x THE SYSTEM SHALL y'
+  refute_contains "$TMP_COPIES/a/.agent-team/contexto.md" 'Reglas duras'
+  team review a opencode || fail 'OpenCode Go no revisó'
+  assert_contains "$FAKE/log" 'OPENCODE_CONFIG_CONTENT={"model":"opencode-go/base","permission":{"bash":{"git push*":"deny"'
+  assert_contains "$FAKE/log" '-- --standalone --prompt'
+  refute_contains "$FAKE/log" '--model opencode-go'
+  refute_contains "$FAKE/log" 'clave-secreta-1'
+  if grep -rqs 'clave-secreta-1' .agent-team "$TMP_COPIES/a/.agent-team"; then fail 'la clave llegó al proyecto'; fi
+  team integrate a --strict || fail 'no se integró'
+  [ -f src-a.txt ] && [ ! -d "$TMP_COPIES/a" ] || fail 'quedó la copia sin borrar'
+  # El mismo OpenCode con un modelo que puede cobrar aparte se rechaza.
+  features '[{"id":1,"name":"a","status":"done"},{"id":2,"name":"b","status":"spec_ready","priority":"P0"}]'
+  git add -A && git commit -qm siguiente
+  if team start b opencode; then fail 'usó un modelo fuera de la suscripción'; fi
+  assert_contains "$OUTPUT_FILE" 'opencode-go/…'
+  [ "$(wc -l <"$ledger")" -eq 2 ] || fail 'se reservó un modelo con cargos'
+  # Las consultas sueltas siguen yendo solo a Claude o Codex.
+  if printf 'hola' | team query b auto; then fail 'consultó a un cliente sin adaptador'; fi
+  [ "$(wc -l <"$ledger")" -eq 2 ] || fail 'la consulta gastó una reserva'
+  exit 0 ;;
+E22)
+  # Antigravity por suscripción, dos OpenCode con modelos distintos y salida de main.
+  fake_subscriptions
+  unset GEMINI_API_KEY GOOGLE_API_KEY AGY_ADC_AUTH
+  printf '#!/bin/sh\necho "  --prompt string"\n' >"$TMP_DIR/bin/opencode"
+  cat >"$TMP_DIR/bin/agy" <<'MOCK'
+#!/bin/sh
+[ "$1" = usage ] || exit 0
+[ ! -e "$FAKE/agy-sin-sesion" ] || exit 1
+echo usage >>"$FAKE/agy-lecturas"
+left="$(cat "$FAKE/agy-queda" 2>/dev/null || echo 0.8)"
+printf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":1},{"window":"5h","remaining_fraction":%s,"reset_time":"2099-01-01T00:00:00Z"}]},{"name":"Claude and GPT models","buckets":[]}]}}}\n' "$left"
+MOCK
+  chmod +x "$TMP_DIR/bin/agy" "$TMP_DIR/bin/opencode"
+  sed 's/| \[ \] | opencode |/| [x] | opencode |/; s/| \[x\] | \(claude\) |/| [ ] | \1 |/; s/| \[x\] | \(codex\) |/| [ ] | \1 |/' "$PROFILE" |
+    grep -v '| opencode[23] |' |
+    awk '{print} /\| opencode \|/ {print "| [x] | opencode2 | otro |\n| [x] | agy | prueba |"}' >"$TMP_DIR/f"
+  cat "$TMP_DIR/f" >"$PROFILE"
+  modelos() {
+    printf '{"agy":{"light":"gemini-4-carbon-low","standard":"gemini-4-carbon-medium","complex":"gemini-4-carbon-high"},
+ "opencode":{"light":"opencode-go/uno","standard":"opencode-go/uno","complex":"opencode-go/uno"}%s}\n' "$1" >docs/team-models.json
+    git add -A && git commit -qm modelos
+  }
+  segundo() { printf ',"opencode2":{"light":"%s","standard":"%s","complex":"%s"}' "$1" "$1" "$1"; }
+  sed '/^PROTECT_MAIN=0$/d' init.config.sh >"$TMP_DIR/f" && cat "$TMP_DIR/f" >init.config.sh
+  cat >>init.config.sh <<'CONFIG'
+TEAM_MODEL_ROUTING=1
+HARNESS_PROFILE=eco
+TEAM_TRACK_USAGE=1
+TEST_CMD='printf "1..1\nok 1 - demo\n" >"$HARNESS_TEST_REPORT"'
+CONFIG
+  # Quien no está en la lista de modelos no participa, y se dice
+  printf '{"agy":{"light":"gemini-x","standard":"gemini-x","complex":"gemini-x"}}\n' >docs/team-models.json
+  team doctor || true
+  assert_contains "$OUTPUT_FILE" 'opencode está en el equipo, pero no tiene modelos'
+  refute_contains "$OUTPUT_FILE" 'agy está en el equipo, pero'
+  modelos ''
+  principal="$(git rev-parse main)"
+  # Una segunda instancia sin modelo propio no cuenta como otro agente
+  team doctor || true
+  assert_contains "$OUTPUT_FILE" 'opencode2 está marcado, pero le falta su modelo'
+  assert_contains "$OUTPUT_FILE" 'equipo aprobado: opencode agy'
+  team quota all included 15 || fail 'cuota de todos'
+  assert_contains "$OUTPUT_FILE" 'agy · cuota incluida'
+  assert_contains "$OUTPUT_FILE" 'opencode · cuota incluida'
+
+  # Antigravity: sesión, clave de API y cuota agotada
+  touch "$FAKE/agy-sin-sesion"
+  if team start a agy; then fail 'agy sin sesión'; fi
+  rm "$FAKE/agy-sin-sesion"
+  if GEMINI_API_KEY=clave team start a agy; then fail 'agy con una clave de API'; fi
+  echo 0 >"$FAKE/agy-queda"
+  if team start a agy; then fail 'agy sin cuota'; fi
+  [ ! -s "$ledger" ] && [ ! -e "$FAKE/turnos" ] || fail 'se reservó un turno de agy sin cuota'
+  echo 0.8 >"$FAKE/agy-queda"
+  team quota refresh agy || fail 'no leyó la cuota'
+  assert_contains "$OUTPUT_FILE" '5 h · disponible 80%'
+
+  # Dos OpenCode: con el mismo modelo no hay revisión independiente
+  modelos "$(segundo opencode-go/uno)"
+  principal="$(git rev-parse main)"
+  team start a opencode || fail 'OpenCode no arrancó'
+  case "$(git symbolic-ref --short HEAD)" in prueba/*) ;; *) fail 'el equipo se quedó en main' ;; esac
+  assert_contains "$OUTPUT_FILE" 'Rama de prueba creada'
+  if team review a opencode2; then fail 'revisó el mismo modelo'; fi
+  assert_contains "$OUTPUT_FILE" 'usa el mismo modelo que quien la implementó'
+  modelos "$(segundo opencode-go/dos)"
+  team review a opencode2 || fail 'no revisó el segundo OpenCode'
+  assert_contains "$FAKE/log" 'OPENCODE_CONFIG_CONTENT={"model":"opencode-go/dos"'
+  assert_contains "$FAKE/log" 'reviewer: opencode2'
+  refute_contains "$FAKE/log" '--kind opencode2'
+  team integrate a --strict || fail 'no se integró'
+  [ -f src-a.txt ] || fail 'falta el código integrado'
+  [ "$(git rev-parse main)" = "$principal" ] || fail 'el equipo cambió main'
+
+  # Antigravity implementa con sus límites de sesión
+  features '[{"id":1,"name":"a","status":"done"},{"id":2,"name":"b","status":"spec_ready","files_affected":["src/b"]}]'
+  git add -A && git commit -qm siguiente
+  mkdir -p "$HOME/.gemini/antigravity-cli"
+  printf '{"trustedWorkspaces":["%s"]}\n' "$(pwd -P)" >"$HOME/.gemini/antigravity-cli/settings.json"
+  team start b agy || fail 'Antigravity no arrancó'
+  assert_contains "$FAKE/log" '--kind agy'
+  assert_contains "$FAKE/log" '--mode auto --settings {"useG1Credits":false'
+  assert_contains "$FAKE/log" 'command(git push)'
+  assert_contains "$FAKE/log" 'command(docker build)'
+  assert_contains "$FAKE/log" "\"trustedWorkspaces\":[\"$(pwd -P)\",\"$(cd "$TMP_COPIES/b" && pwd -P)\"]"
+  assert_contains "$FAKE/log" '--model gemini-4-carbon-low --prompt-interactive'
+  assert_contains "$FAKE/encargo-b-implementer" 'ya está en tu contexto'
+  assert_contains "$FAKE/encargo-b-implementer" 'No crees `Dockerfile`'
+  exit 0 ;;
+E20-fix)
+  # Sin MAX_FIX_ROUNDS, eco para tras dos correcciones y avisa al humano
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=eco
+TEST_CMD='printf "1..1\nok 1 - demo\n" >"$HARNESS_TEST_REPORT"'
+CONFIG
+  git add -A && git commit -qm eco
+  printf 'rechaza\nrechaza\nrechaza\n' >"$FAKE/plan/a-reviewer"
+  team start a claude && team review a codex || fail 'primera revisión'
+  for _ in 1 2; do team fix a claude && team review a codex || fail 'corrección permitida'; done
+  if team fix a claude; then fail 'eco lanzó una tercera corrección'; fi
+  assert_contains "$OUTPUT_FILE" 'a lleva 2 rondas de corrección'
+  exit 0 ;;
+E20*)
+  # Eco: el revisor aprovecha lo que probó el autor con el mismo código. El
+  # coordinador ejecuta todo una vez. Una ruta crítica lo sube a full.
+  cat >>init.config.sh <<'CONFIG'
+HARNESS_PROFILE=eco
+TEST_CMD='echo completa >>"$FAKE/suites"; printf "1..2\nok 1 - web\nok 2 - api\n" >"$HARNESS_TEST_REPORT"'
+FRONTEND_TEST_CMD='echo web >>"$FAKE/suites"; printf "1..1\nok 1 - web\n" >"$HARNESS_TEST_REPORT"'
+BACKEND_TEST_CMD='exit 42'
+AUDIT_CMD='echo auditoria >>"$FAKE/suites"'
+CONFIG
+  if [ "$1" = E20-critical ]; then
+    cat >>init.config.sh <<'CONFIG'
+CRITICAL_PATHS="src/a"
+BUILD_CMD=true
+LINT_CMD=true
+FORMAT_CMD=true
+TYPECHECK_CMD=true
+CONFIG
+  fi
+  budget 100
+  echo frontend >"$FAKE/plan/a-implementer"
+  echo frontend >"$FAKE/plan/a-reviewer"
+  team start a claude && team review a codex || fail 'turnos en eco'
+  if [ "$1" = E20-critical ]; then
+    assert_contains "$state" 'profile=full'
+    refute_contains "$FAKE/encargo-a-implementer" 'docs/eco.md'
+    [ "$(grep -c '^web$\|^completa$' "$FAKE/suites")" = 2 ] || fail 'una ruta crítica reutilizó pruebas'
+    exit 0
+  fi
+  for role in implementer reviewer; do assert_contains "$FAKE/encargo-a-$role" 'docs/eco.md'; done
+  assert_contains "$FAKE/pruebas-implementer" 'Pruebas: frontend'
+  assert_contains "$FAKE/pruebas-reviewer" 'pruebas ejecutadas ahora 0'
+  (unset CI; team integrate a --strict) || fail 'integración en eco'
+  printf 'web\ncompleta\nauditoria\n' >"$FAKE/esperado"
+  cmp "$FAKE/esperado" "$FAKE/suites" || fail 'eco repitió u omitió pruebas'
+  [ -f web/pagina ] && [ "$(wc -l <"$ledger")" -eq 2 ] || fail 'entrega incorrecta'
+  exit 0 ;;
 E19)
   cat >>init.config.sh <<'CONFIG'
 HARNESS_PROFILE=full

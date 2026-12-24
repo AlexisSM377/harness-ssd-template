@@ -1,6 +1,6 @@
 ---
 name: harness-agent-team
-description: Build several features at once by sharing them among the coding agents installed on this machine (Claude Code, Codex, OpenCode, Antigravity) with herdr. Checks whether herdr and the agents are installed, gets a one-time human approval of the team, prepares a batch of features that do not step on each other, then runs scripts/agent-team, which gives each feature its own git worktree, has one agent implement it and a different one review it, fixes rejections, and merges locally what passes ./init.sh. Use when the human wants to go faster, work in parallel, use herdr or several agents, when init.sh says several features can be done at once or are ready to share out, or when a running team needs attention.
+description: "Build several features at once by sharing them among the coding agents on this machine (Claude Code, Codex, OpenCode, Antigravity, Kilo) with herdr: one implements, another reviews. Use when the human wants to go faster, work in parallel or use several agents, when init.sh says features are ready to share out, or when a running team needs attention."
 ---
 
 # harness-agent-team
@@ -52,7 +52,11 @@ Escribe `.claude/agent-team.md` con los agentes encontrados. Explica en el chat,
 en pocas líneas, lo que el humano tiene que decidir:
 
 1. **Qué agentes usar.** Cada uno recibe el código del proyecto y gasta la cuota de
-   su cuenta. OpenCode trabaja sin aislamiento ni guardián.
+   su cuenta. OpenCode y Kilo trabajan sin aislamiento ni guardián. Antigravity usa
+   su modo automático. Para Antigravity, OpenCode Go, varios OpenCode a la vez, Kilo y
+   OmniRoute, sigue antes `docs/providers.md` §Antigravity, OpenCode Go y Kilo.
+   OmniRoute es opcional: solo si el humano quiere usarlo, lo activa él con
+   `bash scripts/harness omniroute on`. No lo propongas si no pregunta por Kilo.
 2. **Cuántas features a la vez** (`max_parallel`, 3 si no dice nada).
 3. Que **abra una vez cada agente** en la carpeta del proyecto y acepte confiar en
    ella. Si no, el agente se queda esperando esa respuesta al arrancar.
@@ -134,7 +138,7 @@ Lo que puede pedir:
 
 ## Fase 4 — Cierre
 
-Por cada feature integrada, los pasos 14 a 17 de `leader.md`: resumen en
+Por cada feature integrada, el cierre de `AGENTS.md` §7: resumen en
 `progress/history.md`, mapas y `./init.sh --harness-only`. El estado `done` y el
 conteo de `STATUS.md` ya los puso el script. Después, commit del cierre.
 
@@ -164,7 +168,7 @@ desactiva). Si no llega, la feature espera con ese motivo.
 
 No se lanzan más agentes que núcleos tiene la máquina, ni con menos memoria
 libre que `MIN_FREE_RAM_MIB` (1024 por defecto). `MAX_FIX_ROUNDS` (3 por
-defecto) es el tope de rondas de corrección por feature. Codex y Antigravity
+defecto, 2 en eco) es el tope de rondas de corrección por feature. Codex y Antigravity
 buscan las skills en `.agents/skills/`: si están en el equipo, ejecuta
 `bash scripts/skills-lock sync-clients` (`doctor` lo recuerda).
 
@@ -184,4 +188,6 @@ no responde, por ejemplo), se vuelve a lanzar solo.
 - Puertos y bases de datos se comparten: cada agente recibe `HARNESS_WORKER` (1, 2,
   3…) para usar los suyos. Si los tests usan un puerto o una base fijos, haz antes
   que dependan de esa variable.
-- Se integra en la rama donde estés. Si `main` está protegida, crea antes una rama.
+- Se integra en la rama de prueba. Si lanzas el equipo desde `main`, crea una
+  (`prueba/<fecha>`) y sigue en ella. Al terminar, pregunta a la persona y, con su
+  sí, `bash scripts/harness publish --authorized`.

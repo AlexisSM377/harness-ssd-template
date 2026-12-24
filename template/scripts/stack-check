@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # stack-check — Revisa la higiene del stack: gestor de paquetes (pnpm en JS/TS),
 # lockfile único, versiones de runtime fijadas, imágenes base con versión y
-# Tailwind v4 sin escanear .claude/.
+# Tailwind v4 sin escanear .claude/. Mira la raíz y, si las partes viven en
+# subcarpetas (frontend/, apps/api/…), cada una de ellas.
 # Determinista y sin red. Criterios: .claude/skills/harness-stack-advisor/criteria.md
 #
 # Uso: stack-check [directorio]
@@ -46,38 +47,74 @@ print("|".join([p.get("packageManager") or "", (p.get("engines") or {}).get("nod
   fi
 }
 
+# ¿Existe alguno de esos archivos en la carpeta o en una superior del proyecto?
+# Un workspace guarda en la raíz el lockfile y la versión del runtime.
+has_up() { # carpeta archivo…
+  local dir="$1" name
+  shift
+  while :; do
+    for name in "$@"; do [ ! -f "$dir/$name" ] || return 0; done
+    [ "$dir" != . ] || return 1
+    case "$dir" in */*) dir="${dir%/*}" ;; *) dir=. ;; esac
+  done
+}
+
+# Carpetas con ese manifiesto, sin las que cuelgan de otra que ya lo tiene
+manifest_dirs() { # nombre
+  local file dir previous seen=""
+  if [ -f "$1" ]; then printf '.\n'; return 0; fi
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    dir="${file%/*}"
+    while IFS= read -r previous; do
+      [ -z "$previous" ] || [[ "$dir" != "$previous"/* ]] || continue 2
+    done <<<"$seen"
+    seen="$seen$dir
+"
+    printf '%s\n' "$dir"
+  done < <(find_files -name "$1")
+}
+
 # ── JavaScript / TypeScript ───────────────────
-if [ -f package.json ]; then
+check_js() { # carpeta
+  local dir="$1" at="" fields package_manager engines_node has_deps workspaces_field nested_packages
+  [ "$dir" = . ] || at="$dir: "
+  if fields="$(read_package_json "$dir/package.json" 2>/dev/null)"; then
+    IFS='|' read -r package_manager engines_node has_deps workspaces_field <<EOF
+$fields
+EOF
+    if [ "$has_deps" = "1" ] && ! has_up "$dir" pnpm-lock.yaml; then
+      warn JS002 "${at}sin pnpm-lock.yaml: ejecuta 'pnpm install' y versiona el lockfile"
+    fi
+    case "$package_manager" in
+      pnpm@[0-9]*.[0-9]*.[0-9]*) ok "${at}pnpm fijado ($package_manager)" ;;
+      "") warn JS003 "${at}package.json sin \"packageManager\": añade \"packageManager\": \"pnpm@<versión>\" (la de 'pnpm --version')" ;;
+      *) warn JS003 "${at}\"packageManager\" es '$package_manager': en JS/TS se usa pnpm con versión exacta (\"pnpm@X.Y.Z\")" ;;
+    esac
+    if [ -n "$engines_node" ] || has_up "$dir" .nvmrc .node-version; then
+      ok "${at}versión de Node fijada"
+    else
+      warn JS004 "${at}versión de Node sin fijar: añade .nvmrc (o .node-version) con la LTS y \"engines\": {\"node\": \">=<LTS>\"}"
+    fi
+    if [ "$dir" = . ]; then
+      nested_packages="$(find_files -name package.json | grep -v '^package\.json$' || true)"
+      if { [ -n "$nested_packages" ] || [ "$workspaces_field" = "1" ]; } && [ ! -f pnpm-workspace.yaml ]; then
+        warn JS005 "varios package.json sin pnpm-workspace.yaml: declara el workspace (un solo lockfile en la raíz)"
+      fi
+    fi
+  else
+    warn JS000 "${at}no se pudo leer package.json (JSON inválido, o faltan node y python3)"
+  fi
+}
+
+js_dirs="$(manifest_dirs package.json)"
+if [ -n "$js_dirs" ]; then
   checked=1
   foreign_locks="$(find_files -name package-lock.json -o -name npm-shrinkwrap.json -o -name yarn.lock -o -name bun.lock -o -name bun.lockb | tr '\n' ' ')"
   if [ -n "$foreign_locks" ]; then
     warn JS001 "lockfiles de otro gestor (${foreign_locks% }). En JS/TS se usa pnpm: 'pnpm import', revisa, borra esos lockfiles y node_modules, y 'pnpm install'"
   fi
-
-  if fields="$(read_package_json package.json 2>/dev/null)"; then
-    IFS='|' read -r package_manager engines_node has_deps workspaces_field <<EOF
-$fields
-EOF
-    if [ "$has_deps" = "1" ] && [ ! -f pnpm-lock.yaml ]; then
-      warn JS002 "sin pnpm-lock.yaml: ejecuta 'pnpm install' y versiona el lockfile"
-    fi
-    case "$package_manager" in
-      pnpm@[0-9]*.[0-9]*.[0-9]*) ok "pnpm fijado ($package_manager)" ;;
-      "") warn JS003 "package.json sin \"packageManager\": añade \"packageManager\": \"pnpm@<versión>\" (la de 'pnpm --version')" ;;
-      *) warn JS003 "\"packageManager\" es '$package_manager': en JS/TS se usa pnpm con versión exacta (\"pnpm@X.Y.Z\")" ;;
-    esac
-    if [ -n "$engines_node" ] || [ -f .nvmrc ] || [ -f .node-version ]; then
-      ok "versión de Node fijada"
-    else
-      warn JS004 "versión de Node sin fijar: añade .nvmrc (o .node-version) con la LTS y \"engines\": {\"node\": \">=<LTS>\"}"
-    fi
-    nested_packages="$(find_files -name package.json | grep -v '^package\.json$' || true)"
-    if { [ -n "$nested_packages" ] || [ "$workspaces_field" = "1" ]; } && [ ! -f pnpm-workspace.yaml ]; then
-      warn JS005 "varios package.json sin pnpm-workspace.yaml: declara el workspace (un solo lockfile en la raíz)"
-    fi
-  else
-    warn JS000 "no se pudo leer package.json (JSON inválido, o faltan node y python3)"
-  fi
+  while IFS= read -r js_dir; do check_js "$js_dir"; done <<<"$js_dirs"
 fi
 
 # ── Tailwind v4 ───────────────────────────────
@@ -112,33 +149,65 @@ EOF
 fi
 
 # ── Python ────────────────────────────────────
-requirements="$(find . -maxdepth 1 -type f -name 'requirements*.txt' | sed 's|^\./||' | LC_ALL=C sort)"
-if [ -f pyproject.toml ] || [ -n "$requirements" ]; then
-  checked=1
-  if [ -f pyproject.toml ]; then
-    if [ -f uv.lock ] || [ -f poetry.lock ] || [ -f pdm.lock ] || [ -f Pipfile.lock ]; then
-      ok "lockfile de Python presente"
+check_python() { # carpeta
+  local dir="$1" at="" requirements unpinned
+  [ "$dir" = . ] || at="$dir: "
+  if [ -f "$dir/pyproject.toml" ]; then
+    if has_up "$dir" uv.lock poetry.lock pdm.lock Pipfile.lock; then
+      ok "${at}lockfile de Python presente"
     else
-      warn PY001 "pyproject.toml sin lockfile: usa uv ('uv lock') y versiona uv.lock"
+      warn PY001 "${at}pyproject.toml sin lockfile: usa uv ('uv lock') y versiona uv.lock"
     fi
-    if [ -f .python-version ] || grep -Eq '^[[:space:]]*requires-python[[:space:]]*=' pyproject.toml; then
-      ok "versión de Python fijada"
+    if has_up "$dir" .python-version || grep -Eq '^[[:space:]]*requires-python[[:space:]]*=' "$dir/pyproject.toml"; then
+      ok "${at}versión de Python fijada"
     else
-      warn PY002 "versión de Python sin fijar: añade .python-version o requires-python en pyproject.toml"
+      warn PY002 "${at}versión de Python sin fijar: añade .python-version o requires-python en pyproject.toml"
     fi
-  else
-    unpinned="$(
-      for f in $requirements; do
-        grep -Ev '^[[:space:]]*(#|-|$)' "$f" | grep -Ev '==' || true
-      done | head -n 3 | tr '\n' ' '
-    )"
-    if [ -n "$unpinned" ]; then
-      warn PY001 "dependencias sin versión fija en requirements (${unpinned% }): usa uv con uv.lock, o fija con =="
-    fi
-    [ -f .python-version ] ||
-      warn PY002 "versión de Python sin fijar: añade .python-version"
+    return 0
   fi
-fi
+  requirements="$(find "$dir" -maxdepth 1 -type f -name 'requirements*.txt' | LC_ALL=C sort)"
+  unpinned="$(
+    while IFS= read -r f; do
+      grep -Ev '^[[:space:]]*(#|-|$)' "$f" | grep -Ev '==' || true
+    done <<<"$requirements" | head -n 3 | tr '\n' ' '
+  )"
+  if [ -n "$unpinned" ]; then
+    warn PY001 "${at}dependencias sin versión fija en requirements (${unpinned% }): usa uv con uv.lock, o fija con =="
+  fi
+  has_up "$dir" .python-version ||
+    warn PY002 "${at}versión de Python sin fijar: añade .python-version"
+}
+
+# En subcarpetas, un pyproject.toml solo con ajustes de herramientas no cuenta
+while IFS= read -r py_dir; do
+  [ -n "$py_dir" ] || continue
+  if [ "$py_dir" != . ] && [ -f "$py_dir/pyproject.toml" ] &&
+    ! grep -Eq '^[[:space:]]*\[(project|tool\.poetry)\]' "$py_dir/pyproject.toml"; then continue; fi
+  checked=1
+  check_python "$py_dir"
+done < <(find_files -name pyproject.toml -o -name 'requirements*.txt' | sed -e 's|^[^/]*$|.|' -e 's|/[^/]*$||' | LC_ALL=C sort -u)
+
+# ── Otros lenguajes: lockfile versionado ──────
+check_lock() { # manifiesto lockfile orden-que-lo-genera
+  local dir at
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    checked=1
+    at=""
+    [ "$dir" = . ] || at="$dir: "
+    if has_up "$dir" "$2"; then ok "${at}$2 presente"
+    # go.sum no existe si el módulo no tiene dependencias
+    elif [ "$1" = go.mod ] && ! grep -Eq '^(require[[:space:]]|[[:space:]]+[^[:space:]]+[[:space:]]+v[0-9])' "$dir/go.mod"; then ok "${at}go.mod sin dependencias"
+    else warn LK001 "${at}$1 sin $2: ejecuta '$3' y versiona el lockfile"
+    fi
+  done < <(manifest_dirs "$1")
+}
+check_lock Cargo.toml Cargo.lock 'cargo generate-lockfile'
+check_lock go.mod go.sum 'go mod tidy'
+check_lock composer.json composer.lock 'composer update --lock'
+check_lock Gemfile Gemfile.lock 'bundle lock'
+check_lock mix.exs mix.lock 'mix deps.get'
+check_lock pubspec.yaml pubspec.lock 'flutter pub get'
 
 # ── Imágenes base de Docker ───────────────────
 dockerfiles="$(find_files -name Dockerfile -o -name 'Dockerfile.*' -o -name '*.dockerfile')"

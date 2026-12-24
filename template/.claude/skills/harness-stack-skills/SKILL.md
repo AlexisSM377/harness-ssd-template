@@ -1,6 +1,6 @@
 ---
 name: harness-stack-skills
-description: Detect the project's stack from its manifests — or, during a planned migration, the target stack — and propose the best-rated agent skills (scored on official origin, skills.sh security audits, installs, stars, maintenance and version fit) for it, for each part of the project — visual design and UI review, frontend, backend and API, database (front, back or fullstack, from detect-stack --roles) — and for cross-cutting needs — testing, deploy, security, vulnerability patching, migration and, for public sites only, SEO — using find-skills plus a security and quality review. Writes the proposal to .claude/stack-profile.md and stops for human approval before installing anything. Use after installing the harness, when init.sh warns that the stack changed, when the stack is decided in docs/architecture.md, or when asked which skills fit this stack.
+description: "Find and score the best agent skills for the project's stack: design, frontend, backend, database, testing and security. Writes the proposal to .claude/stack-profile.md and stops for approval before installing. Use when the stack is decided, when init.sh warns that it changed, or when asked which skills fit."
 ---
 
 # harness-stack-skills
@@ -156,7 +156,7 @@ Con las consultas de `sources.md` (§Necesidades), adaptadas a lo detectado
 | Necesidad | Cuándo | Qué ya cubre el harness (no lo dupliques) |
 |---|---|---|
 | Pruebas | Siempre | El ciclo TDD por R-id de `docs/verification.md`. Busca solo patrones de test del framework, e2e o accesibilidad. |
-| Deploy | Si hay infra detectada (`docker`, `vercel`, `fly-io`…) o el humano indica dónde se desplegará. Si no, pregúntalo. | Nada. |
+| Deploy | Solo si el humano quiere desplegar ya (`DEPLOY_ENABLED=1` en `init.config.sh`). Al empezar no lo preguntes ni lo propongas, aunque haya un `Dockerfile`. | `shipping-and-launch`, para el lanzamiento. |
 | Seguridad | Siempre | Nada. Busca revisión de código seguro, OWASP, modelado de amenazas y manejo de secretos. |
 | Vulnerabilidades | Siempre | `scripts/audit-deps` y la skill `security-vuln-patch`. Busca solo complementos específicos del lenguaje (análisis estático, por ejemplo). |
 | SEO | Solo con `exposure: public` | Nada. |
@@ -259,13 +259,10 @@ En secciones separadas del perfil, sin instalar nada:
 - **Servidores MCP**: solo los oficiales del proveedor de una tecnología
   detectada. Indica qué variables de entorno o credenciales piden. Si se
   aprueban, se documentan según la regla de variables de entorno de `AGENTS.md` §4.
-- **Comandos para `init.config.sh`**: si sus comandos están vacíos, propón
-  `REQUIRED_TOOLS`, `INSTALL_CMD`, `BUILD_CMD`, `TEST_CMD`, `LINT_CMD` y
-  `TYPECHECK_CMD` según el gestor de paquetes detectado (`pnpm`, `uv`, etc.) y
-  los scripts que **existen** en los manifiestos. No inventes scripts.
-  Si hay frontend y backend con pruebas independientes, propón también
-  sus carpetas, comandos e informes según `docs/verification.md`. Conserva
-  el comando conjunto para la integración y CI.
+- **Comandos para `init.config.sh`**: `bash scripts/harness setup --apply` los detecta,
+  los prueba y guarda los que funcionan, también con frontend y backend separados.
+  Propón a mano solo lo que no reconozca (`docs/verification.md`), con los scripts que
+  **existen** en los manifiestos.
 
 ### 10. Escribir el perfil y parar
 

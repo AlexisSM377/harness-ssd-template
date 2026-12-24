@@ -1,6 +1,6 @@
 ---
 name: security-vuln-patch
-description: Find, triage and patch known vulnerabilities in the project's dependencies (and security findings in its code) through the harness flow — audit with scripts/audit-deps, decide per finding, patch with the implementer, validate with the reviewer. Use when ./init.sh fails on the dependency audit, when a CVE/GHSA affects the stack, on a periodic security pass, or when asked to check or fix vulnerabilities.
+description: Find, triage and patch vulnerabilities in the dependencies and security findings in the code. Use when ./init.sh fails on the audit, when a CVE affects the stack, or when asked to check or fix vulnerabilities.
 ---
 
 # security-vuln-patch

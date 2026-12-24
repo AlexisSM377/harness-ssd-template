@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Estado de cada feature en .agent-team/ y sesión de herdr.
+# Lo carga scripts/agent-team, no se ejecuta solo: comparte sus variables con él y
+# con los demás módulos.
+# shellcheck disable=SC2034,SC2154
+
+# ── Estado en disco (.agent-team/, fuera de git) ─────────────
+
+task_owner=""
+resuming=""
+# stop se puede ejecutar durante init.sh. Serializar las escrituras del
+# estado y la decisión de reservar o entregar, nunca la suite del candidato.
+task_gate() (
+  local task_owner="$1" gate="$WORK/task-$1.lock" tries=0
+  shift
+  until mkdir "$gate" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || die "$task_owner: operación en curso. Comprueba $gate antes de reintentar"
+    sleep 0.05
+  done
+  trap 'rmdir "$gate"' EXIT
+  "$@"
+)
+
+sget() { sed -n "s/^$2=//p" "$WORK/state/$1" 2>/dev/null || true; }
+sset() {
+  if [ "$task_owner" != "$1" ]; then task_gate "$1" sset "$@" || exit $?; return; fi
+  local file="$WORK/state/$1"
+  [ -f "$file" ] || die "$1: ya no hay estado activo"
+  { sed "/^$2=/d" "$file" && printf '%s=%s\n' "$2" "$3"; } >"$WORK/state-$1.new" &&
+    mv "$WORK/state-$1.new" "$file" || die "$1: no se pudo guardar $2"
+}
+paused() {
+  local rc=0
+  grep -Eq '^(stopped|stop_requested)=1$' "$WORK/state/$1" || rc=$?
+  [ "$rc" = 0 ] || [ "$rc" = 1 ] || die "$1: no se pudo comprobar la pausa"
+  [ "$rc" = 0 ]
+}
+active_features() {
+  local file
+  for file in "$WORK"/state/*; do
+    [ ! -f "$file" ] || printf '%s\n' "${file##*/}"
+  done
+}
+
+in_worker_copy() { [ -f "$WORK/encargo.md" ]; }
+
+prepare_work() {
+  local exclude
+  mkdir -p "$WORK/state"
+  rm -f "$WORK/error"
+  # También en las copias, aunque el .gitignore del proyecto no lo incluya
+  exclude="$(git rev-parse --git-common-dir)/info/exclude"
+  mkdir -p "$(dirname "$exclude")"
+  grep -qx '/.agent-team/' "$exclude" 2>/dev/null || printf '/.agent-team/\n' >>"$exclude"
+}
+
+require_team() {
+  ! in_worker_copy || die "esta es la copia de trabajo de un agente: el equipo solo se maneja desde la principal"
+  has "$HERDR" || die "herdr no está instalado. Mira: bash scripts/agent-team doctor"
+  git rev-parse -q --verify HEAD >/dev/null 2>&1 || die "el proyecto necesita un repositorio git con al menos un commit"
+  [ -f "$PROFILE" ] || die "falta elegir el equipo: bash scripts/agent-team propose"
+  team_approved || die "el equipo espera la aprobación humana en $PROFILE (solo el humano marca las casillas)"
+  [ -n "$(team_agents)" ] || die "ningún agente marcado en $PROFILE está instalado"
+  prepare_work
+}
+
+require_active() { [ -f "$WORK/state/$1" ] || die "la feature '$1' no está en marcha. Mira: bash scripts/agent-team status"; }
+
+# ── herdr ────────────────────────────────────────────────────
+
+SESSION=""
+SOCKET=""
+
+hd() {
+  if [ -n "$SESSION" ]; then
+    (unset HERDR_SOCKET_PATH HERDR_ENV && "$HERDR" --session "$SESSION" "$@" </dev/null)
+  elif [ -n "$SOCKET" ]; then
+    HERDR_SOCKET_PATH="$SOCKET" "$HERDR" "$@" </dev/null
+  else
+    "$HERDR" "$@" </dev/null
+  fi
+}
+
+short_hash() { printf '%s' "$ROOT" | cksum | awk '{ printf "%04x", $1 % 65536 }'; }
+
+load_session() {
+  SESSION="$(sed -n 's/^session=//p' "$WORK/herdr" 2>/dev/null || true)"
+  SOCKET="$(sed -n 's/^socket=//p' "$WORK/herdr" 2>/dev/null || true)"
+}
+
+# Un fallo de RPC no acredita el cierre del servidor. Solo se puede sustituir
+# una sesión propia con trabajo activo si su proceso terminó y ningún espacio
+# anterior responde. Un PID reutilizado conserva la pausa.
+check_session_loss() {
+  local f ws id pid current
+  current="$(cat "$WORK/session-id" 2>/dev/null || true)"
+  for f in $(active_features); do
+    [ -z "$(sget "$f" stopped)" ] || continue
+    [ -n "$SESSION" ] && [ -n "$current" ] &&
+      read -r id pid <"$WORK/server-pid" && [ "$id" = "$current" ] &&
+      [[ "$pid" =~ ^[1-9][0-9]{0,8}$ ]] ||
+      die "$f: no se puede confirmar el cierre de Herdr. Comprueba la sesión antes de reanudar"
+    if kill -0 "$pid" 2>/dev/null; then
+      die "$f: el servidor de Herdr sigue activo. Se conserva el turno"
+    fi
+    [ "$(sget "$f" generation)" = "$current" ] || continue
+    ws="$(sget "$f" workspace)"
+    if [ -z "$ws" ] || hd workspace get "$ws" >/dev/null 2>&1; then
+      die "$f: no se puede descartar actividad en el espacio anterior. Se conserva el turno"
+    fi
+  done
+}
+
+# Dentro de herdr se usa la sesión del humano; fuera, una propia del proyecto:
+# así nunca se toca una sesión suya desde fuera.
+ensure_session() {
+  local i generation
+  load_session
+  if [ -z "$SESSION$SOCKET" ]; then
+    if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_SOCKET_PATH:-}" ]; then
+      SOCKET="$HERDR_SOCKET_PATH"
+      printf 'socket=%s\n' "$SOCKET" >"$WORK/herdr"
+    else
+      SESSION="harness-$(basename "$ROOT" | LC_ALL=C tr -c 'A-Za-z0-9\n' '-' | cut -c1-20)-$(short_hash)"
+      printf 'session=%s\n' "$SESSION" >"$WORK/herdr"
+    fi
+  fi
+  if hd workspace list >/dev/null 2>&1 ||
+     { [ -s "$WORK/session-id" ] && hd workspace list >/dev/null 2>&1; }; then
+    # También las sesiones ya abiertas necesitan una identidad local.
+    if [ ! -s "$WORK/session-id" ]; then
+      generation="$(mktemp "$WORK/session.XXXXXXXX")" || die "sin identificador de sesión"
+      printf '%s\n' "${generation##*/}" >"$generation"
+      mv "$generation" "$WORK/session-id" || die "no se pudo registrar la sesión"
+    fi
+    if [ -n "$TEAM_INVOCATION" ] && [ "$(cat "$WORK/scope-id" 2>/dev/null || true)" != "$TEAM_INVOCATION" ]; then
+      die "Herdr ya está activo fuera de este arranque. Cierra esa sesión antes de aplicar cuotas"
+    fi
+    return 0
+  fi
+  check_session_loss
+  if [ -z "$SESSION" ]; then
+    rm -f "$WORK/herdr"
+    die "la sesión de herdr donde trabajaba el equipo ya no responde. Repite la orden para usar otra"
+  fi
+  # Servidor de larga duración: conserva el inicio y drena el resto.
+  local limit
+  limit="$(config_value LOG_MAX_KIB)"
+  limit="${limit:-4096}"
+  [[ "$limit" =~ ^[1-9][0-9]{0,5}$ ]] || die "LOG_MAX_KIB inválido"
+  generation="$(mktemp "$WORK/session.XXXXXXXX")" || die "sin identificador de sesión"
+  (exec 9>&-
+   unset HERDR_SOCKET_PATH HERDR_ENV
+   nohup "$HERDR" --session "$SESSION" server </dev/null > >(
+     head -c "$((limit * 1024))" >"$WORK/herdr.log"; cat >/dev/null
+   ) 2>&1 &
+   printf '%s %s\n' "${generation##*/}" "$!" >"$generation") || die "no se pudo registrar el servidor"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    if hd workspace list >/dev/null 2>&1; then
+      # Publicar la identidad solo después de obtener una respuesta.
+      mv "$generation" "$WORK/server-pid" &&
+        printf '%s\n' "${generation##*/}" >"$WORK/session-id.new" &&
+        mv "$WORK/session-id.new" "$WORK/session-id" || die "no se pudo registrar la sesión"
+      SESSION_RESTARTED=1
+      if [ -n "$TEAM_INVOCATION" ]; then printf '%s\n' "$TEAM_INVOCATION" >"$WORK/scope-id"; else rm -f "$WORK/scope-id"; fi
+      return 0
+    fi
+    [ "$i" = 20 ] || sleep 0.5
+  done
+  rm -f "$generation"
+  die "no se pudo arrancar herdr. Detalle: .agent-team/herdr.log"
+}
+
+where_to_look() {
+  load_session
+  if [ -n "$SESSION" ]; then
+    printf 'herdr session attach %s' "$SESSION"
+  else
+    printf 'la barra lateral de herdr'
+  fi
+}
+
+notify() { hd notification show "$1" --body "$2" --sound request >/dev/null 2>&1 || true; }
+
+# Los números de espacio, panel y pestaña solo valen en su generación.
+same_session() {
+  [ -n "$SESSION$SOCKET" ] && [ -n "$1" ] && [ "$1" = "$(cat "$WORK/session-id" 2>/dev/null || true)" ]
+}
+
+# El formato de Herdr puede omitir la ruta. Si llega, debe ser la de la copia.
+workspace_matches() {
+  local ws="$1" path="$2" out actual
+  [ -n "$ws" ] && [ -n "$path" ] || return 1
+  out="$(hd workspace get "$ws" 2>/dev/null)" || return 1
+  actual="$(json_get result.worktree.path <<<"$out")" || return 2
+  if [ -z "$actual" ]; then actual="$(json_get result.workspace.cwd <<<"$out")" || return 2; fi
+  if [ -z "$actual" ]; then actual="$(json_get result.workspace.path <<<"$out")" || return 2; fi
+  if [ -n "$actual" ]; then
+    [ "$actual" -ef "$path" ] || return 2
+  else
+    [ "$(json_get result.workspace.workspace_id <<<"$out")" = "$ws" ] || return 2
+  fi
+}
+
+# El espacio de la feature, abriéndolo otra vez si se cerró
+ensure_workspace() {
+  local out ws
+  ws="$(sget "$1" workspace)"
+  if same_session "$(sget "$1" generation)" && [ -z "$(sget "$1" stopped)" ]; then
+    if workspace_matches "$ws" "$(sget "$1" path)"; then return 0
+    elif [ "$?" = 2 ]; then die "$1: el espacio pertenece a otra copia"; fi
+  fi
+  out="$(hd worktree open --cwd "$ROOT" --path "$(sget "$1" path)" --label "$1" --no-focus 2>&1)" ||
+    die "herdr no pudo abrir la copia de $1: $out"
+  ws="$(printf '%s' "$out" | json_get result.workspace.workspace_id)"
+  [ -n "$ws" ] || die "herdr no dijo qué espacio abrió para $1: $out"
+  workspace_matches "$ws" "$(sget "$1" path)" || die "$1: no se pudo confirmar la ruta del espacio"
+  sset "$1" workspace "$ws"
+  sset "$1" tab ""
+}

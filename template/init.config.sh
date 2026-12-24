@@ -8,6 +8,16 @@ PROJECT_NAME="{{PROJECT_NAME}}"
 # alguno, bash scripts/setup-tools dice cómo instalarlo (--install lo hace).
 REQUIRED_TOOLS=()
 
+# Rama principal. El trabajo se hace en una rama de prueba (harness branch) y pasa
+# a la principal probado y autorizado (harness publish). Se detecta main o
+# master; indícala si tiene otro nombre. Con PROTECT_MAIN=0 no se vigila.
+# MAIN_BRANCH="develop"
+# PROTECT_MAIN=0
+
+# Durante el desarrollo nadie prepara imágenes ni publicaciones: el código se
+# compila y se prueba en local. Actívalo cuando quieras desplegar.
+# DEPLOY_ENABLED=1
+
 # Features en in_progress a la vez en esta copia del proyecto. Por defecto 1.
 # Lo sube solo el humano, si decide llevar varias en paralelo: cada una en su
 # rama y su copia, con su propio implementer y reviewer. Con scripts/agent-team
@@ -82,9 +92,14 @@ TEST_CMD=""
 LINT_CMD=""
 TYPECHECK_CMD=""
 
-# Perfil del proyecto (lo decide el humano): lite, standard o full. Cada uno
+# Perfil del proyecto (lo decide el humano): eco, lite, standard o full. Se
+# cambia aquí o con: bash scripts/harness profile <perfil>. Cada uno
 # exige un mínimo de controles, que se suma a REQUIRED_CHECKS:
-#   lite: test · standard: build test · full: build test lint typecheck format audit
+#   eco y lite: test · standard: build test
+#   full: build test lint typecheck format audit
+# eco es para avanzar rápido con pocos tokens: prueba lo afectado, no repite lo
+# que ya pasó con el mismo código y resume la salida. Al integrar y en CI se
+# ejecuta todo. El ritmo de cada rol está en docs/eco.md.
 # Vacío = como siempre. Con full, scripts/agent-team no deja que revise la
 # feature el mismo agente que la implementó.
 HARNESS_PROFILE=""
@@ -105,7 +120,8 @@ REQUIRED_CHECKS=""
 # Recibos: los pasos de esta lista no se repiten si ya pasaron con el mismo
 # código (versionado, cambiado y nuevo), el mismo comando y el mismo perfil.
 # Ahorra tiempo en las vueltas de un agente. Nunca se usan en CI, con perfil
-# full, con HARNESS_FRESH=1, al integrar con agent-team ni para el revisor.
+# full, con HARNESS_FRESH=1 ni al integrar con agent-team. El revisor solo los
+# usa en eco, que activa los cuatro pasos por defecto (RESULT_CACHE="" lo evita).
 # No ven variables de entorno ni archivos ignorados por git (.env).
 # Valores: build test lint typecheck.
 # RESULT_CACHE="lint typecheck test"
@@ -174,6 +190,10 @@ AUDIT_CMD=""
 # Opcional. Al ejecutar team cleanup, retirar solo salidas registradas de
 # ejecuciones cerradas desde hace estas horas. Cero desactiva esta opción.
 # ARTIFACT_RETENTION_HOURS=0
+
+# OmniRoute es opcional y viene desactivado: solo sirve para sumar Kilo Code al
+# equipo. Se cambia aquí o con: bash scripts/harness omniroute on|off
+# OMNIROUTE_ENABLED=1
 
 # Integraciones opcionales. Ver docs/providers.md. Guarda las claves fuera del proyecto.
 # TEAM_MODEL_ROUTING=1

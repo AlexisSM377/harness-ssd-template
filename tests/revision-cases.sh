@@ -59,6 +59,20 @@ JSON
   assert_contains "$FAKE/log" 'HARNESS_ROUND_ID=round.'
   assert_contains "$state" requested_model=x-big
   counts 2 0 ;;
+routing-eco)
+  cat >docs/team-models.json <<'JSON'
+{"claude":{"light":"c-small","standard":"c","complex":"c-big"},
+ "codex":{"light":"x-small","standard":"x","complex":"x-big"}}
+JSON
+  printf '\nTEAM_MODEL_ROUTING=1\nHARNESS_PROFILE=eco\n' >>init.config.sh
+  budget 100
+  tier() { team model "$@" >/dev/null || fail "modelo de $*"; cat "$OUTPUT_FILE"; }
+  tier a implementer claude | grep -q 'c-small' || fail 'eco no usó el modelo pequeño'
+  tier a reviewer codex | grep -q 'revision-eco' || fail 'eco no bajó el modelo del revisor'
+  # El entorno puede exigir más, nunca menos. Una prioridad alta sube el nivel.
+  HARNESS_PROFILE=full tier a reviewer codex | grep -q 'x-big' || fail 'full no mandó sobre eco'
+  features '[{"id":1,"name":"a","status":"spec_ready","priority":"P0","files_affected":["src/a"]}]'
+  tier a reviewer codex | grep -q 'prioridad-o-alcance' || fail 'P0 se revisó con un modelo menor' ;;
 R01)
   cat >>init.config.sh <<'CONFIG'
 HARNESS_PROFILE=full

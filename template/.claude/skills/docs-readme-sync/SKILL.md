@@ -1,16 +1,16 @@
 ---
 name: docs-readme-sync
-description: Keep README.md's "componentes" table and AGENTS.md's map table in sync when files move or new top-level pieces are added to the harness. Use when a file referenced by either table is renamed, moved, or removed.
+description: Keep the tables of README.md and docs/mapa.md in sync when files move or new top-level pieces are added. Use when a file listed in either one is renamed, moved, or removed.
 ---
 
 # docs-readme-sync
 
-Cuando un archivo o carpeta referenciado en la tabla "Los 8 componentes" de
-`README.md` o en la tabla "Mapa del repositorio" de `AGENTS.md` cambia de
-ruta, se renombra o se elimina:
+Cuando un archivo o carpeta de las tablas de `README.md` o de `docs/mapa.md` cambia
+de ruta, se renombra o se elimina:
 
-1. Busca todas las referencias a la ruta vieja: `grep -rn "<ruta-vieja>" README.md AGENTS.md`
+1. Busca todas las referencias a la ruta vieja:
+   `grep -rn "<ruta-vieja>" README.md AGENTS.md docs .claude`
 2. Actualiza cada fila afectada con la ruta nueva.
-3. Si el cambio agrega un componente nuevo (no solo mueve uno existente),
-   añade una fila nueva en vez de sobrescribir una existente.
+3. Si es una pieza nueva, añade una fila en vez de sobrescribir otra. En `AGENTS.md` §2
+   va solo si los agentes la necesitan en casi todas las tareas: se carga en cada sesión.
 4. No toques el resto de la tabla ni reordenes filas no afectadas.

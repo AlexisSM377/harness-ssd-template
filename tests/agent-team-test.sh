@@ -111,13 +111,13 @@ if [ "$how" = frontend ]; then
   # La primera variable entregada al panel es la base real del turno.
   export HARNESS_TEAM_BASE="$(sed -n 's/^HARNESS_TEAM_BASE=//p' "$FAKE/pane/$pane.env")"
   [ -n "$HARNESS_TEAM_BASE" ] || exit 1
-  grep -Fq 'check --fresh --affected --brief' .agent-team/encargo.md
+  grep -Fq 'check --delivery' .agent-team/encargo.md
   if [ "$role" = implementer ]; then
     mkdir -p web
     echo R1 >web/pagina
     printf '| R1 | web/pagina::R1 | abc123 feat: %s (R1) |\n' "$f" >"specs/$f/traceability.md"
   fi
-  env -u CI HARNESS_WORKER=1 bash scripts/harness check --fresh --affected --brief >"$FAKE/pruebas-$role"
+  env -u CI HARNESS_WORKER=1 bash scripts/harness check --delivery >"$FAKE/pruebas-$role"
   if [ "$role" = implementer ]; then echo listo >"progress/impl_$f.md"
   else echo 'Veredicto: APROBADO' >"progress/review_$f.md"; fi
   save "feat: $role (R1)"
@@ -201,6 +201,8 @@ export PATH="$TMP_DIR/bin:$PATH" AGENT_TEAM_POLL=0 AGENT_TEAM_QUIET=0 AGENT_TEAM
 mkdir -p "$APP"
 bash "$ROOT_DIR/apply-template.sh" "$APP" app >/dev/null 2>&1
 cd "$APP"
+# Estas pruebas integran en main. La rama de prueba se comprueba en E22 y en work-branch-test.sh
+echo 'PROTECT_MAIN=0' >>init.config.sh
 team() { bash scripts/agent-team "$@" >"$OUTPUT_FILE" 2>&1; }
 approve() { sed "s/^status: [a-z]*/status: $2/; s/- \[ \] Aprobado por humano (fecha: ____-__-__)/- [x] Aprobado por humano (fecha: 2026-12-16)/" "$1" >"$TMP_DIR/f" && cat "$TMP_DIR/f" >"$1"; }
 approve docs/product.md skipped
@@ -354,7 +356,7 @@ assert_contains "$OUTPUT_FILE" 'no son tokens'
 refute_contains "$OUTPUT_FILE" 'instaló'
 # La integración usa la salida compacta: el resumen, no todo el log
 assert_contains .agent-team/metrics.tsv $'\tintegrate\t'
-assert_contains "$FAKE/encargo-a-implementer" 'bash scripts/harness check --fresh'
+assert_contains "$FAKE/encargo-a-implementer" 'bash scripts/harness check --delivery'
 assert_contains "$FAKE/encargo-a-implementer" 'a'
 assert_contains "$FAKE/encargo-b-reviewer" '.claude/agents/reviewer.md'
 assert_contains "$FAKE/log" '--agent implementer --permission-mode auto'

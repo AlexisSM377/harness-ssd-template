@@ -97,7 +97,8 @@ def trx(raw):
     return passed
 
 
-def go_json(raw):
+def go_cases(raw):
+    """Casos finales de go test -json: (paquete, prueba, pass o skip)."""
     packages, cases = {}, {}
     for line in raw.splitlines():
         event = json.loads(line)
@@ -125,12 +126,43 @@ def go_json(raw):
     # Un único t.Run puede incluir varias barras sin eventos intermedios.
     parents = {(pkg, name[:pos]) for pkg, name in cases
                for pos, char in enumerate(name) if char == '/' and (pkg, name[:pos]) in cases}
-    count = 0
+    found = []
     for key, result in cases.items():
-        if result == 'pass':
-            require(packages[key[0]] == 'pass')
-            count += key not in parents
-    return count
+        require(result != 'pass' or packages[key[0]] == 'pass')
+        if key not in parents:
+            found.append((*key, result))
+    return found
+
+
+def go_json(raw):
+    return sum(result == 'pass' for _, _, result in go_cases(raw))
+
+
+def jest_cases(raw):
+    """Casos del JSON de Jest: (archivo, prueba, pass o skip)."""
+    data = json.loads(raw)
+    require(data.get('success') is True and data.get('wasInterrupted') is False
+            and data.get('numFailedTests') == 0 and data.get('numFailedTestSuites') == 0)
+    found = []
+    for suite in data['testResults']:
+        require(suite.get('status') in ('passed', 'pending', 'skipped', 'disabled', None))
+        for case in suite['assertionResults']:
+            require(case.get('status') in ('passed', 'pending', 'skipped', 'disabled', 'todo'))
+            found.append((Path(suite.get('name') or 'jest').name, case.get('fullName') or case['title'],
+                          'pass' if case['status'] == 'passed' else 'skip'))
+    require(sum(result == 'pass' for _, _, result in found) == data.get('numPassedTests'))
+    return found
+
+
+def cases_junit(cases):
+    """Para unir en un solo informe pruebas de ejecutores distintos (merge-junit)."""
+    root = ET.Element('testsuites')
+    suite = ET.SubElement(root, 'testsuite', name='casos')
+    for group, name, result in cases:
+        case = ET.SubElement(suite, 'testcase', classname=group, name=name)
+        if result != 'pass':
+            ET.SubElement(case, 'skipped')
+    return root
 
 
 def cargo_junit(lines):
@@ -452,6 +484,10 @@ if __name__ == '__main__':
             limit = report_limit()
             with Path(sys.argv[2]).open('rb') as stream:
                 write_junit(cargo_junit(cargo_lines(stream, limit)), limit)
+            sys.exit(0)
+        if sys.argv[1] in ('jest-junit', 'go-junit'):
+            reader = {'jest-junit': jest_cases, 'go-junit': go_cases}[sys.argv[1]]
+            write_junit(cases_junit(reader(Path(sys.argv[2]).read_bytes())), report_limit())
             sys.exit(0)
         if sys.argv[1] == 'merge-junit':
             merge_junit(sys.argv[2:], report_limit())

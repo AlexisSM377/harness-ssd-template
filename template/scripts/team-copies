@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+# Copias de trabajo: crearlas, instalar, medir el espacio y retirarlas.
+# Lo carga scripts/agent-team, no se ejecuta solo: comparte sus variables con él y
+# con los demás módulos.
+# shellcheck disable=SC2034,SC2154
+
+# ── Pasos ────────────────────────────────────────────────────
+
+commit_bookkeeping() { # copia mensaje
+  git -C "$1" commit -qm "$2" >"$WORK/commit.log" 2>&1 ||
+    die "git no pudo guardar «$2»: $(tail -n 3 "$WORK/commit.log" | tr '\n' ' ')"
+}
+
+# Valor de una variable de init.config.sh (vacío si no está)
+config_value() { # VARIABLE
+  (cd "$ROOT" && eval "$1=''" && . ./init.config.sh >/dev/null 2>&1 && eval "printf '%s' \"\${$1:-}\"") || [ "${2:-}" != strict ]
+}
+
+# Una línea por paso medido en .agent-team/metrics.tsv (agent-team report)
+metric() { # feature fase segundos código bytes_de_salida
+  [ -f "$WORK/metrics.tsv" ] ||
+    printf 'fecha\tfeature\tfase\tagente\tsegundos\tcodigo\tbytes_salida\tdisco_libre_mib\n' >"$WORK/metrics.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$1" "$2" "$(sget "$1" agent)" \
+    "$3" "$4" "$5" "$(free_disk_mib "$ROOT")" >>"$WORK/metrics.tsv"
+}
+
+file_bytes() { wc -c <"$1" 2>/dev/null | tr -d ' ' || printf 0; }
+
+# Instala las dependencias en una copia nueva. Al integrar no se llama: ahí
+# instala ./init.sh, una sola vez por candidato.
+run_install() { # feature
+  local path cmd began code=0 output
+  path="$(sget "$1" path)"
+  cmd="$(config_value INSTALL_CMD)"
+  [ -n "$cmd" ] || return 0
+  began="$(date +%s)"
+  local jobs cpu mem limit
+  jobs="$(config_value WORKER_JOBS)"
+  cpu="$(config_value WORKER_CPU_SECONDS)"
+  mem="$(config_value WORKER_VMEM_MIB)"
+  limit="$(config_value LOG_MAX_KIB)"
+  output="$(run_output "$1")" || die "salidas sin verificar"
+  guard_policy || die "revisa los límites de disco"
+  (HARNESS_SCCACHE="$(config_value HARNESS_SCCACHE)" &&
+    HARNESS_SCCACHE_DIR="$(config_value HARNESS_SCCACHE_DIR)" &&
+    HARNESS_SCCACHE_SIZE="$(config_value HARNESS_SCCACHE_SIZE)" &&
+    export HARNESS_SCCACHE HARNESS_SCCACHE_DIR HARNESS_SCCACHE_SIZE &&
+    cd "$path" && export HARNESS_RUN_DIR="$output" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
+    WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits && guard_command bash -e -o pipefail -c "$cmd") </dev/null 2>&1 |
+    LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/install.log" || code=$?
+  record_output "$1" .agent-team/install.log
+  metric "$1" install "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/install.log")"
+  return "$code"
+}
+
+# La política solo puede subir mientras viva la tarea, incluso al cambiar de terminal.
+team_profile() {
+  local project
+  project="$(config_value HARNESS_PROFILE strict)" || return 1
+  strictest_profile "$project" "${HARNESS_PROFILE:-}" "$(sget "$1" profile)"
+}
+
+feature_profile() {
+  local f="$1" profile critical file pattern diff declared
+  local -a patterns
+  profile="$(team_profile "$f")" || die "perfil inválido para $f"
+  critical="$(config_value CRITICAL_PATHS strict)" || die "no se pudo leer CRITICAL_PATHS"
+  PROFILE_REASON=""
+  if [ -n "$critical" ]; then
+    read -r -a patterns <<<"$critical"
+    diff="$WORK/paths-$f"
+    git -C "$(sget "$f" path)" diff --no-renames --name-only -z "$(sget "$f" base)...HEAD" >"$diff" ||
+      die "no se pudo leer el diff de $f para comprobar CRITICAL_PATHS"
+    # Las rutas previstas permiten elevar el perfil antes del primer turno.
+    declared="$(query "$ROOT" plan | awk -F '|' -v f="$f" '$1==f {print $5}')" ||
+      die "no se pudieron leer las rutas previstas de $f"
+    while IFS= read -r file; do
+      [ -z "$file" ] || printf '%s\0' "${file#./}" >>"$diff" || die "no se pudieron comprobar las rutas"
+    done <<<"${declared//$'\t'/$'\n'}"
+    while IFS= read -r -d '' file; do
+      for pattern in "${patterns[@]}"; do
+        # shellcheck disable=SC2254 # el patrón es un glob a propósito
+        case "$file" in $pattern) PROFILE_REASON="toca $file (CRITICAL_PATHS)"; profile=full; break 2 ;; esac
+      done
+    done <"$diff"
+    rm -f "$diff"
+  fi
+  if [ "$profile" != "$(sget "$f" profile)" ]; then
+    sset "$f" profile "$profile" || die "no se pudo conservar el perfil de $f"
+  fi
+  FEATURE_PROFILE="$profile"
+}
+
+# MiB libres en el disco de una carpeta (vacío si no se puede medir)
+free_disk_mib() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print int($4 / 1024) }'; }
+
+# MiB de memoria disponible (vacío si no se sabe)
+free_ram_mib() {
+  if [ -r /proc/meminfo ]; then
+    awk '/^MemAvailable:/ { print int($2 / 1024); exit }' /proc/meminfo
+  elif command -v vm_stat >/dev/null 2>&1; then
+    vm_stat 2>/dev/null | awk '
+      /page size of/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) size = $i }
+      /Pages (free|inactive|speculative)/ { gsub(/\./, "", $NF); pages += $NF }
+      END { if (size && pages) print int(pages * size / 1048576) }'
+  fi
+}
+
+# ¿Hay sitio (disco y memoria) para otra copia con su agente? Si no, deja el
+# motivo en DISK_REASON
+disk_room() {
+  local min free growth slots
+  min="${AGENT_TEAM_MIN_FREE_RAM_MIB:-$(config_value MIN_FREE_RAM_MIB)}"
+  case "$min" in ''|*[!0-9]*) min=1024 ;; esac
+  free="$(free_ram_mib)"
+  if [ "$min" -gt 0 ] && [ -z "$free" ]; then
+    DISK_REASON="no se pudo medir la memoria disponible (MIN_FREE_RAM_MIB)"
+    return 1
+  fi
+  if [ "$min" -gt 0 ] && [ "$free" -lt "$min" ]; then
+    DISK_REASON="sin memoria: quedan $free MiB disponibles y el mínimo es $min MiB (MIN_FREE_RAM_MIB). Espera a que termine otro agente o cierra programas"
+    return 1
+  fi
+  min="${AGENT_TEAM_MIN_FREE_MIB:-$(config_value MIN_FREE_DISK_MIB)}"
+  case "$min" in ''|*[!0-9]*) min=2048 ;; esac
+  growth="$(config_value WORKTREE_GROWTH_MIB)"
+  if [ "$growth" = auto ]; then
+    growth="$(python3 -I "$ROOT/lib/harness/supervisor.py" forecast)" ||
+      { DISK_REASON="no se pudo verificar el historial de disco"; return 1; }
+  fi
+  case "$growth" in
+    ''|0) ;;
+    *[!0-9]*) DISK_REASON="WORKTREE_GROWTH_MIB debe ser un entero en MiB"; return 1 ;;
+    *)
+      # Presupuesto conservador para todas las plazas en cada volumen.
+      slots="$(max_parallel)"
+      min=$((min + slots * 10#$growth))
+      ;;
+  esac
+  min=$((min + ${2:-0}))
+  [ "$min" -gt 0 ] || return 0
+  free="$(free_disk_mib "${1:-$ROOT}")"
+  [ -n "$free" ] || { DISK_REASON="no se pudo medir el espacio libre"; return 1; }
+  [ "$free" -lt "$min" ] || return 0
+  DISK_REASON="sin espacio: quedan $free MiB libres y el mínimo es $min MiB (MIN_FREE_DISK_MIB). Libera espacio o revisa bash scripts/agent-team cleanup"
+  return 1
+}
+
+require_capacity() {
+  team_capacity "" "$1" || die "$DISK_REASON"
+  if [ -n "${2:-}" ]; then disk_room "$2" || die "$DISK_REASON"; fi
+}
+
+free_slot() {
+  local n=1
+  while grep -qx "slot=$n" "$WORK"/state/* 2>/dev/null; do n=$((n + 1)); done
+  printf '%s\n' "$n"
+}
+
+check_start_args() { # feature agente
+  case "$1" in
+    ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*|*..*|*.lock|*.) die "el nombre '$1' no sirve para una rama: usa letras sin tilde, números y guiones" ;;
+  esac
+  if [ "$(client_of "$2")" = kilo ] && [ "$HARNESS_OMNIROUTE$SPEND_POLICY" = 0subscription ]; then
+    die "$2 trabaja con OmniRoute, que es opcional y está desactivado en este proyecto. Actívalo con: bash scripts/harness omniroute on"
+  fi
+  [ -z "$2" ] || grep -qx "$2" <<<"$(team_agents)" || die "'$2' no está en el equipo aprobado ($(team_agents | tr '\n' ' '))"
+}
+
+# Copia nueva (worktree) en su propia rama, con su estado anotado
+make_copy() { # feature rol
+  local f="$1" others base branch out path initial
+  [ ! -e "$WORK/cleanup/$f" ] || die "queda una copia pendiente de $f"
+  require_capacity "$f"
+  local reason
+  reason="$(team_budget check "$f" 2>&1)" || die "$reason"
+  others="$(git status --porcelain --untracked-files=no | sed 's/^...//' | tr '\n' ' ')"
+  [ -z "$others" ] || event "aviso: los agentes no verán estos cambios sin commit: $others"
+  # Se integra en una rama de prueba, no en la principal. Con features en marcha
+  # no se cambia: salieron de la rama actual.
+  if [ -z "$(active_features)" ] && ! bash scripts/work-branch guard >/dev/null 2>&1; then
+    event "$(bash scripts/work-branch start)" || die "no se pudo preparar la rama de prueba"
+  fi
+  base="$(git symbolic-ref -q --short HEAD)" || die "la copia principal no está en ninguna rama"
+  branch="equipo/$f"
+  ! git show-ref -q --verify "refs/heads/$branch" ||
+    die "la rama $branch ya existe de otra vez. Si no la quieres, bórrala con git branch -D $branch"
+
+  out="$(hd worktree create --cwd "$ROOT" --branch "$branch" --base HEAD --label "$f" --no-focus 2>&1)" ||
+    die "herdr no pudo crear la copia de $f: $out"
+  path="$(printf '%s' "$out" | json_get result.worktree.path)"
+  [ -n "$path" ] && [ -d "$path" ] || die "herdr no dijo dónde creó la copia de $f: $out"
+  initial="$(git -C "$path" rev-parse HEAD)" || die "no se pudo identificar el inicio de $f"
+  {
+    printf 'task_start=%s\n' "$initial"
+    printf 'path=%s\nbranch=%s\nbase=%s\n' "$path" "$branch" "$base"
+    printf 'workspace=%s\n' "$(printf '%s' "$out" | json_get result.workspace.workspace_id)"
+    printf 'generation=%s\n' "$(cat "$WORK/session-id")"
+    printf 'slot=%s\nuid=%s\n' "$(free_slot)" "$(printf '%s' "$f" | cksum | awk '{ printf "%x", $1 }')"
+    printf 'role=%s\nround=0\nfixes=0\ncreated=%s\n' "$2" "$(date +%s)"
+  } >"$WORK/state.start"
+  mv "$WORK/state.start" "$WORK/state/$f"
+  sset "$f" gitdir "$(git -C "$path" rev-parse --absolute-git-dir)"
+  feature_profile "$f"
+  local run
+  run="$(new_inventory "$f")" || die "no se pudo crear el inventario de $f"
+  sset "$f" run "$run"
+  : >"$WORK/outputs-$f"
+  rm -f "$WORK/closed-$f"
+  # Los agentes también pueden ejecutar init.sh antes de la integración.
+  if mkdir "$path/.harness-logs" 2>/dev/null; then
+    printf '*\n' >"$path/.harness-logs/.gitignore"
+    record_output "$f" .harness-logs/.gitignore
+  fi
+}
+
+# Solo se descartan salidas cerradas y registradas por el coordinador.
+record_output() {
+  local hash
+  hash="$(git hash-object --no-filters -- "$(sget "$1" path)/$2")" || return 1
+  printf '%s\t%s\n' "$hash" "$2" >>"$WORK/outputs-$1"
+}
+
+# Se usa la misma ruta al terminar y al reintentar. Git retira únicamente
+# la ruta verificada, nunca un workspace identificado solo por su número.
+retire_copy() {
+  local f="$1" path branch base pane status file hash expected gitdir
+  path="$(cget "$f" path)" branch="$(cget "$f" branch)" base="$(cget "$f" base)"
+  gitdir="$(cget "$f" gitdir)"
+  [ -n "$path" ] && [ "$branch" = "equipo/$f" ] && [ -f "$path/.git" ] && [ ! -L "$path" ] &&
+    [ -n "$gitdir" ] && [ "$gitdir" = "$(git -C "$path" rev-parse --absolute-git-dir)" ] &&
+    [ "$(git -C "$path" symbolic-ref HEAD)" = "refs/heads/$branch" ] &&
+    [ "$(git symbolic-ref -q --short HEAD)" = "$base" ] &&
+    git -c core.quotePath=false worktree list --porcelain | grep -Fx "worktree $path" >/dev/null &&
+    git merge-base --is-ancestor "refs/heads/$branch" HEAD ||
+    { echo "no se pudo confirmar la copia, su rama o la integración"; return 1; }
+
+  pane="$(cget "$f" pane)"
+  # Tras detener el equipo no se debe consultar el panel en la sesión
+  # predeterminada del usuario. Mantener el destino del cierre confirmado.
+  local SESSION="$SESSION"
+  if [ -z "$SESSION$SOCKET" ] && [ -f "$WORK/closed-$f" ]; then
+    SESSION="$(cat "$WORK/closed-$f")" || return 1
+  fi
+  same_session "$(cget "$f" generation)" ||
+    { echo "espacio de otra sesión, se conserva la copia"; return 1; }
+  if [ ! -f "$WORK/closed-$f" ]; then
+    workspace_matches "$(cget "$f" workspace)" "$path" ||
+      { echo "no se pudo confirmar la sesión y la ruta del espacio"; return 1; }
+    status="$(hd agent get "$pane" | json_get result.agent.agent_status)" || { echo "no se pudo comprobar la actividad del agente"; return 1; }
+    [ "$status" = idle ] || { echo "agente activo o estado desconocido ($status)"; return 1; }
+    hd workspace close "$(cget "$f" workspace)" || { echo "no se pudo cerrar el espacio del agente"; return 1; }
+    printf '%s\n' "$SESSION" >"$WORK/closed-$f" || return 1
+  elif status="$(hd agent get "$pane" 2>/dev/null | json_get result.agent.agent_status)" && [ "$status" != idle ]; then
+    echo "el agente volvió a estar activo o en estado desconocido ($status)"
+    return 1
+  fi
+  git -C "$path" ls-files -v >"$WORK/others-$f" || return 1
+  ! LC_ALL=C grep -Eq '^[a-zS]' "$WORK/others-$f" ||
+    { echo "hay archivos con cambios ocultos al índice"; return 1; }
+  git -C "$path" diff --quiet HEAD -- && git -C "$path" diff --cached --quiet HEAD -- ||
+    { echo "hay cambios sin guardar"; return 1; }
+  # Sin --exclude-standard se incluyen también .env y demás ignorados.
+  git -C "$path" ls-files --others -z >"$WORK/others-$f" 2>"$WORK/scan-$f" || { cat "$WORK/scan-$f"; return 1; }
+  if [ -s "$WORK/scan-$f" ]; then cat "$WORK/scan-$f"; return 1; fi
+  rm -f "$WORK/scan-$f"
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      .agent-team/encargo.md|.agent-team/contexto.md|.agent-team/init.log|.agent-team/install.log|.harness-logs/.gitignore|.harness-logs/install.log|.harness-logs/build.log|.harness-logs/test.log|.harness-logs/lint.log|.harness-logs/typecheck.log|.harness-logs/format.log|.harness-logs/audit.log) ;;
+      *) printf 'archivo ajeno: %q\n' "$file"; return 1 ;;
+    esac
+    [ -f "$path/$file" ] && [ ! -L "$path/$file" ] || { echo "salida no verificable: $file"; return 1; }
+    hash="$(git hash-object --no-filters -- "$path/$file")" || return 1
+    expected="$(awk -F '\t' -v p="$file" '$2 == p { h=$1 } END {print h}' "$WORK/outputs-$f")" || return 1
+    [ "$hash" = "$expected" ] || { echo "salida sin registrar o modificada: $file"; return 1; }
+  done <"$WORK/others-$f"
+  local run
+  run="$(cget "$f" run)"
+  git worktree remove "$path" || return 1
+  if [[ "$run" =~ ^run\.[a-zA-Z0-9]+$ ]] && [ ! -L "$WORK/runs" ] && [ ! -L "$WORK/runs/$run" ]; then
+    mkdir "$WORK/runs/$run/closed" || echo "no se pudo registrar el cierre de $run"
+  fi
+  git branch -q -d "$branch" || echo "se conserva la rama $branch"
+  rm -f "$WORK/cleanup/$f" "$WORK/outputs-$f" "$WORK/others-$f" "$WORK/closed-$f"
+}
+
+drop_copy() {
+  local f="$1" why
+  sset "$f" cleanup_since "$(date +%s)"
+  mkdir -p "$WORK/cleanup"
+  mv "$WORK/state/$f" "$WORK/cleanup/$f" || die "no se pudo registrar la copia de $f"
+  if retire_copy "$f" >"$WORK/remove.log" 2>&1; then return 0; fi
+  why="$(tail -n 2 "$WORK/remove.log" | tr '\n' ' ' | cut -c1-200)"
+  printf 'cleanup_reason=%s\n' "${why:-no se pudo confirmar el retiro}" >>"$WORK/cleanup/$f"
+  event "aviso: la copia de $f sigue en $(cget "$f" path) ($why). Revísala y después: bash scripts/agent-team cleanup"
+}
+
+cget() { sed -n "s/^$2=//p" "$WORK/cleanup/$1" 2>/dev/null || true; }
+pending_cleanup() {
+  local file
+  for file in "$WORK"/cleanup/*; do
+    [ ! -f "$file" ] || printf '%s\n' "${file##*/}"
+  done
+}
+
+# Reintenta borrar las copias pendientes. Nunca fuerza: si git o herdr se
+# niegan (archivos sin guardar, rama sin integrar), la copia se queda.
+cmd_cleanup() {
+  local f left=0
+  if [ -z "$(pending_cleanup)" ]; then say "No hay copias pendientes de borrar."; return 0; fi
+  load_session
+  for f in $(pending_cleanup); do
+    if retire_copy "$f" >"$WORK/remove.log" 2>&1; then
+      say "✓ $f: copia borrada"
+    else
+      left=$((left + 1))
+      say "… $f sigue en $(cget "$f" path): $(tail -n 1 "$WORK/remove.log" | cut -c1-200)"
+    fi
+  done
+  [ "$left" -eq 0 ]
+}

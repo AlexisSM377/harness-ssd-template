@@ -57,6 +57,42 @@ grep -Fq "$(printf 'framework\tnextjs\tapps/web/package.json')" "$OUTPUT_FILE" |
 [ "$(bash "$DETECT" --summary "$NODE")" = "javascript, typescript, nextjs, react, prisma" ] ||
   fail "resumen inesperado: $(bash "$DETECT" --summary "$NODE")"
 
+# ── Formas de declarar dependencias que antes se perdían, y con ellas las
+#    skills de backend y datos. Las listas ajenas (keywords) no cuentan.
+roles() { # carpeta rol esperado
+  [ "$(bash "$DETECT" --roles "$1" | awk -F '\t' -v role="$2" '$1 == role { print $2 }')" = "$3" ] ||
+    fail "rol $2 en $1: $(bash "$DETECT" --roles "$1" | tr '\n' ' ')"
+}
+mkdir -p "$TMP_DIR/uv" "$TMP_DIR/setup" "$TMP_DIR/cargo/api" "$TMP_DIR/bun"
+cat >"$TMP_DIR/uv/pyproject.toml" <<'TOML'
+[project]
+name = "api"
+keywords = ["django", "flask"]
+dependencies = ["fastapi[standard]>=0.115", 'sqlmodel'] # en una línea
+
+[dependency-groups]
+dev = [
+  "pytest", "ruff>=0.6",
+]
+
+[tool.ruff]
+extend-exclude = ["celery"]
+TOML
+roles "$TMP_DIR/uv" backend fastapi
+roles "$TMP_DIR/uv" data sqlmodel
+assert_tag "$TMP_DIR/uv" pytest
+for tag in django flask celery; do refute_tag "$TMP_DIR/uv" "$tag"; done
+printf 'from setuptools import setup\nsetup(name="x", install_requires=["flask", "sqlalchemy"])\n' >"$TMP_DIR/setup/setup.py"
+roles "$TMP_DIR/setup" backend flask
+roles "$TMP_DIR/setup" data sqlalchemy
+printf '[workspace]\nmembers = ["api"]\n' >"$TMP_DIR/cargo/Cargo.toml"
+printf '[package]\nname = "api"\n[dependencies]\naxum.workspace = true\n[dependencies.sqlx]\nversion = "0.8"\n' >"$TMP_DIR/cargo/api/Cargo.toml"
+roles "$TMP_DIR/cargo" backend axum
+roles "$TMP_DIR/cargo" data sqlx
+printf '{"dependencies":{"elysia":"1.0.0","kysely":"0.27.0"}}\n' >"$TMP_DIR/bun/package.json"
+roles "$TMP_DIR/bun" backend elysia
+roles "$TMP_DIR/bun" data kysely
+
 # ── Python: PEP 621 + Poetry + requirements; las descripciones no cuentan
 PY="$TMP_DIR/py"
 mkdir -p "$PY"

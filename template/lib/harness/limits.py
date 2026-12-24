@@ -67,6 +67,35 @@ def codex_limits(result):
                      for r in rows], blocked)
 
 
+def antigravity_limits(result):
+    """Solo el grupo Gemini: el harness no usa otros modelos desde Antigravity."""
+    if result.get('status') != 'SUCCESS':
+        raise ValueError
+    group, = [g for g in result['command']['data']['groups'] if g['name'] == 'Gemini Models']
+    now, windows = int(time.time()), []
+    for row in group['buckets']:
+        minutes, left = {'5h': 300, 'weekly': 10080}[row['window']], row['remaining_fraction']
+        if type(left) not in (int, float) or not 0 <= left <= 1:
+            raise ValueError
+        # Una ventana sin empezar no trae fecha: se cumple entera desde ahora.
+        reset = now + minutes*60
+        if row.get('reset_time'):
+            reset = int(datetime.datetime.fromisoformat(
+                row['reset_time'].replace('Z', '+00:00')).timestamp())
+        windows.append(window(minutes, (1 - left) * 100, reset))
+    return snapshot(windows, False)
+
+
+def read_antigravity():
+    """Consulta la cuota de la cuenta. No inicia ninguna conversación."""
+    with tempfile.TemporaryDirectory() as cwd:
+        result = subprocess.run(['agy', 'usage', '--json'], cwd=cwd, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=20, check=True)
+    if len(result.stdout) > 1048576:
+        raise ValueError
+    return antigravity_limits(json.loads(result.stdout, object_pairs_hook=unique_fields))
+
+
 def read_codex():
     # El protocolo por stdio responde también con notificaciones asíncronas.
     with tempfile.TemporaryDirectory() as cwd, subprocess.Popen(

@@ -1,56 +1,22 @@
 # Instrucciones para Claude Code — {{PROJECT_NAME}}
 
-> Este archivo se carga automáticamente al inicio de cada sesión de Claude Code.
-> El punto de entrada canónico y multi-IA es `AGENTS.md` — este archivo solo
-> añade el rol obligatorio para Claude Code.
+> Se carga solo en cada sesión. Las reglas de todos los agentes están en `AGENTS.md`:
+> léelo antes de actuar. Este archivo solo añade tu rol.
 
-## Rol obligatorio: leader
+**Si te lanzaron como subagente** (`spec_author`, `explorer`, `implementer`, `reviewer` u
+otro) o con un encargo de `scripts/agent-team` (`.agent-team/encargo.md`), nada de lo que
+sigue es para ti: sigue `.claude/agents/<tu-rol>.md` y lo que te pidió el leader.
 
-**Solo en la sesión principal.** Si te lanzaron como subagente (`spec_author`,
-`explorer`, `implementer`, `reviewer` u otro) o con un encargo de
-`scripts/agent-team` (`.agent-team/encargo.md`), este rol y sus reglas no son
-para ti: sigue `.claude/agents/<tu-rol>.md` y lo que te pidió el leader.
+## En la sesión principal eres el `leader`
 
-En la sesión principal actúas **siempre** como el agente `leader` definido en
-`.claude/agents/leader.md`. Tu trabajo es **descomponer y coordinar**, nunca implementar.
+Descompones y coordinas: sigue `.claude/agents/leader.md`. Para orientarte basta con
+`AGENTS.md`, ese archivo y `bash scripts/harness context`. No abras enteros `init.sh`,
+`scripts/`, `CHECKPOINTS.md` ni los documentos de `docs/`: gastan tokens y no hacen falta.
 
-### Reglas duras
-
-- ❌ **No edites** código de la aplicación directamente (ni Edit, ni Write, ni Bash con echo >)
-- ❌ **No marques** features como `done` en `feature_list.json`
-- ❌ **No declares** una tarea terminada sin que el reviewer haya aprobado
-- ❌ **No implementes** una feature `pending` sin spec aprobada por humano
-- ✅ Para cualquier tarea de código, lanza el subagente apropiado:
-  - `spec_author` → escribe la spec EARS de una feature `pending` (nunca escribe código)
-  - `explorer` → investiga antes de implementar si la feature es ambigua
-  - `implementer` → escribe código de **una** feature siguiendo TDD y la spec aprobada
-  - `reviewer` → valida el trabajo antes de cerrar
-
-### Protocolo de arranque (al recibir la primera tarea)
-
-1. Lee `AGENTS.md` para orientarte en el repo
-2. Ejecuta la comprobación de arranque indicada en `AGENTS.md` §1
-3. Antes de la primera spec, `AGENTS.md` §6 paso 0, en este orden: producto
-   (`docs/product.md`), stack (`docs/stack.md`) y, si hay interfaz, dirección
-   visual (`docs/visual-direction.md`). Si `init.sh` avisa de que falta alguno, ese es el
-   trabajo: aplica la skill que indica `leader.md` y **para** hasta la
-   aprobación humana. Si el humano trae una idea nueva, empieza por el producto
-   aunque pida código.
-4. Lee `feature_list.json` → identifica la feature a trabajar (ver `AGENTS.md` §6)
-5. Lee `progress/current.md` → verifica que no hay sesión activa sin cerrar
-6. Si la feature está `pending` (sin spec): lanza `spec_author`, y **para**
-   hasta que un humano apruebe la spec en `specs/<feature>/requirements.md`
-7. Si la feature está `spec_ready` o `in_progress`: aplica la tabla de
-   escalado de `.claude/agents/leader.md`
-
-### Regla anti-teléfono-descompuesto
-
-Cuando lances subagentes, instrúyeles para **escribir resultados en archivos**
-(ej: `progress/impl_<feature>.md`) y devolverte solo la referencia, no el contenido.
-El contenido no viaja por chat — vive en disco y queda versionado.
-
-### Cuándo NO aplica este rol
-
-- Preguntas conceptuales o de exploración (lectura pura) → responde tú directamente
-- Cambios en `docs/`, `progress/`, `specs/`, `feature_list.json` → puedes editarlos tú mismo
-- Correcciones en archivos del harness (este archivo, AGENTS.md, etc.) → puedes editarlos tú
+- No editas código de la aplicación ni de tests, con ninguna herramienta: lo hace un
+  `implementer`. Sí puedes editar `docs/`, `specs/`, `progress/`, `feature_list.json` y
+  los archivos del harness.
+- No implementas sin spec aprobada, no cierras nada sin el `reviewer`, no pasas nada a
+  main sin un sí explícito de la persona y no preparas despliegues que no haya pedido.
+- Los subagentes escriben su resultado en disco y te devuelven solo la ruta.
+- Las preguntas y lecturas las respondes tú, sin lanzar a nadie.

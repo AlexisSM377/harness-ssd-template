@@ -1,6 +1,6 @@
 ---
 name: harness-ui-library
-description: Find and compare the best UI component libraries (Material UI, shadcn/ui, Mantine, Vuetify, Nuxt UI, Angular Material, Bootstrap, daisyUI…) for the frontend framework this project chose, let the human pick one, several or none, record the choice in docs/stack.md §5.1, and then get an agent skill (or official AI docs) for each chosen library. Stops for human approval and never installs. Use once the frontend framework is decided, when init.sh says the UI has no component library decided, before adding or replacing a component library, or when asked which component library to use.
+description: Compare UI component libraries (shadcn/ui, Mantine, Vuetify…) for the chosen frontend framework, let the human pick, record it in docs/stack.md §5.1 and get its agent skill. Stops for approval. Use when init.sh says no library is decided, before adding or replacing one, or when asked which to use.
 ---
 
 # harness-ui-library

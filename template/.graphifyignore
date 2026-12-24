@@ -7,3 +7,40 @@
 .stack-diagram/
 .flow-diagram/
 .agent-team/
+
+# El propio harness. Ocupaba el 95 % del grafo de un proyecto recién creado
+# (589 nodos frente a 25) y desviaba las búsquedas. Solo sus archivos: el código
+# que guardes en scripts/ o lib/ sí entra.
+.githooks/
+.github/workflows/harness.yml
+.oxfmtrc.json
+/init.sh
+/init.config.sh
+/feature_list.json
+/lib/harness/
+/scripts/agent-team
+/scripts/audit-deps
+/scripts/detect-stack
+/scripts/feature-list-query
+/scripts/format
+/scripts/harness
+/scripts/project-maps
+/scripts/setup-tools
+/scripts/skills-lock
+/scripts/stack-check
+/scripts/team-budget
+/scripts/team-clients
+/scripts/team-state
+/scripts/team-work
+/scripts/team-copies
+/scripts/team-delivery
+/scripts/team-control
+/scripts/team-inventory
+/scripts/team-routing
+/scripts/test-cargo-vitest
+/scripts/test-impact
+/scripts/test-node
+/scripts/validate-feature-gates
+/scripts/validate-test-report
+/scripts/work-branch
+/scripts/worker-runtime

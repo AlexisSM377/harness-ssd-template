@@ -62,4 +62,52 @@ for role in spec_author explorer implementer reviewer; do
   assert_contains template/CLAUDE.md "\`$role\`"
 done
 
+# La documentación es la puerta de entrada: ningún enlace ni sección se queda atrás.
+if command -v python3 >/dev/null 2>&1; then
+  python3 -I - README.md STATUS.md docs/*.md template/*.md template/docs/*.md plans/*.md <<'PY' || fail "hay enlaces rotos en la documentación"
+import re
+import sys
+from pathlib import Path
+
+
+def slug(text):
+    text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'[`*]', '', text).strip().lower()
+    return re.sub(r'[^\w\- ]', '', text).replace(' ', '-')
+
+
+def body(path):
+    return re.sub(r'(?ms)^```.*?^```', '', path.read_text(encoding='utf-8'))
+
+
+broken = 0
+for name in sys.argv[1:]:
+    page = Path(name)
+    for link in re.findall(r'\]\(([^)\s]+)\)', body(page)):
+        if re.match(r'[a-z]+:', link):
+            continue
+        path, _, anchor = link.partition('#')
+        target = page.parent / path if path else page
+        if not target.exists():
+            print(f'{name}: {link} no existe', file=sys.stderr)
+            broken += 1
+        elif anchor and target.suffix == '.md' and anchor not in {
+                slug(title) for title in re.findall(r'(?m)^#+ (.*)$', body(target))}:
+            print(f'{name}: {link} apunta a una sección que no existe', file=sys.stderr)
+            broken += 1
+sys.exit(broken > 0)
+PY
+fi
+
+# Cada skill incluida aparece en el README, y STATUS cuenta las suites reales.
+for skill in template/.claude/skills/*/SKILL.md; do
+  skill="${skill%/SKILL.md}"
+  assert_contains README.md "\`${skill##*/}\`"
+done
+suites=0
+for _ in tests/*-test.sh tests/*-consistency.sh; do suites=$((suites + 1)); done
+assert_contains STATUS.md "$suites suites en \`bash tests/run.sh\`"
+# El README manda ejecutarlo recién clonado.
+[ -x apply-template.sh ] || fail "apply-template.sh no es ejecutable"
+
 printf 'PASS: agentes registrables y referencias de checkpoints sincronizadas (C1–C%s)\n' "$checkpoint_max"

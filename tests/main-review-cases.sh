@@ -28,8 +28,8 @@ M01)
   # Inyectar la lectura de RAM solo en el simulador.
   sed '/^cmd_start() {/i\
 free_ram_mib() { echo 1200; }
-' scripts/agent-team >"$TMP_DIR/coordinator"
-  cp "$TMP_DIR/coordinator" scripts/agent-team
+' scripts/team-delivery >"$TMP_DIR/coordinator"
+  cp "$TMP_DIR/coordinator" scripts/team-delivery
   echo TEAM_RAM_PER_AGENT_MIB=1000 >>init.config.sh
   if team start a claude; then fail 'A excedió la reserva de memoria'; fi
   counts 2 0

@@ -44,9 +44,10 @@ while IFS= read -r -d '' file; do
     # shellcheck disable=SC2053 # Comodines configurados por el proyecto.
     for glob in "${patterns[@]}"; do [[ "$file" != $glob ]] || exit 1; done
   fi
+  # La traza y los informes acompañan al código del agente en el mismo commit.
+  # Si solo cambian ellos no hay selección y se ejecuta la suite completa.
+  case "$file" in progress/current.md|progress/impl_*.md|progress/review_*.md|specs/*/traceability.md|specs/*/tasks.md) continue ;; esac
   if [ "${1:-}" = --area ]; then
-    # La traza y los informes acompañan al código del agente en el mismo commit.
-    case "$file" in progress/current.md|progress/impl_*.md|progress/review_*.md|specs/*/traceability.md) continue ;; esac
     current=""
     if in_dirs "${frontend[@]}"; then current=frontend; fi
     if in_dirs "${backend[@]}"; then

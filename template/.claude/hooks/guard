@@ -12,6 +12,9 @@
 #                                skills (npx/pnpm dlx/bunx/yarn dlx); git push
 #                                forzado; saltarse o cambiar los hooks de git
 #                                (--no-verify, core.hooksPath); npm audit fix --force
+#                                construir imágenes o crear el primer Dockerfile
+#                                sin DEPLOY_ENABLED=1; commit o fusión directa en
+#                                la rama principal
 #   Pide confirmación ("ask")    otros usos de .env o claves (cp .env.example .env);
 #                                copiar o clonar en .claude/skills/; crear una
 #                                skill nueva; tocar skills.lock, settings o hooks
@@ -19,7 +22,7 @@
 #
 # Es una heurística sobre texto, no un aislamiento: un comando ofuscado
 # (base64, variables) puede pasar. Para aislamiento real, el sandbox de Claude
-# Code (sección "sandbox" de settings.json). Ver README §Permisos.
+# Code (sección "sandbox" de settings.json). Ver docs/guia.md §Permisos.
 #
 # Si no puede leer la entrada (falta node y python3, JSON inválido) no bloquea:
 # lo dice por stderr y deja la decisión a los permisos normales.
@@ -76,6 +79,16 @@ if [ "${#fields[@]}" -lt 6 ]; then
 fi
 tool="${fields[0]}" command="${fields[1]}" file_path="${fields[2]}"
 notebook_path="${fields[3]}" search_path="${fields[4]}" search_glob="${fields[5]}"
+
+PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd || pwd)"
+
+# «docker build», «docker buildx build», «docker compose build» y «up --build».
+# No «docker run … npm run build» ni «docker compose up» para una base de datos.
+IMAGE_BUILD='(^|[^A-Za-z0-9_./-])((docker|podman|nerdctl)([[:space:]]+-[^[:space:]]+)*[[:space:]]+((image|buildx|builder)[[:space:]]+)?(build|bake)|(docker[[:space:]]+compose|(docker|podman)-compose)([[:space:]]+(-f|-p|--file|--profile|--project-name)[[:space:]=]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+(build|up[[:space:]]([^;&|]*[[:space:]])?--build))([[:space:]]|$)'
+
+deploy_enabled() {
+  [ "$( (. "$PROJECT/init.config.sh" >/dev/null 2>&1; printf '%s' "${DEPLOY_ENABLED:-}") 2>/dev/null)" = 1 ]
+}
 
 # ── Rutas ──────────────────────────────────────────────────────────────
 is_env_template() {
@@ -303,6 +316,17 @@ check_bash() {
   if printf '%s\n' "$plain" | grep -qiE 'core\.hookspath'; then
     deny "cambiar core.hooksPath desactiva los hooks de git del harness; para activarlos: bash scripts/harness hooks"
   fi
+  # Construir una imagen en cada vuelta es lo que más frena el desarrollo
+  if printf '%s\n' "$plain" | grep -qE "$IMAGE_BUILD" &&
+    ! deploy_enabled; then
+    deny "no se construyen imágenes durante el desarrollo: prueba en local con los comandos del proyecto. Si la persona ya pidió desplegar, pon DEPLOY_ENABLED=1 en init.config.sh"
+  fi
+  # Commit o fusión directa en la rama principal (pull no cuenta)
+  if printf '%s\n' "$plain" | grep -qE '(^|[;&|])[[:space:]]*git[[:space:]]+(commit|merge|cherry-pick|revert|am)([[:space:]]|$)' &&
+    ! printf '%s\n' "$plain" | grep -qE 'git[[:space:]]+(checkout|switch|init)|git[[:space:]]+merge[[:space:]]+([^;&|]*[[:space:]])?(--abort|--continue|origin/)|(^|[;&|])[[:space:]]*(cd|pushd)[[:space:]]' &&
+    [ -f "$PROJECT/scripts/work-branch" ] && ! why="$(bash "$PROJECT/scripts/work-branch" guard 2>&1)"; then
+    deny "$why"
+  fi
   if printf '%s\n' "$plain" | grep -qE 'npm[[:space:]]+audit[[:space:]]+fix([[:space:]]+[^;&|]*)?[[:space:]]--force'; then
     deny "npm audit fix --force hace saltos mayores sin revisión; usa la skill security-vuln-patch"
   fi
@@ -330,6 +354,13 @@ check_bash() {
   fi
   return 0
 }
+
+# Un primer Dockerfile escrito sin que nadie pidiera desplegar
+case "$tool:${file_path##*/}" in
+  Write:Dockerfile|Write:Dockerfile.*|Write:Containerfile|Write:*.dockerfile)
+    [ -e "$file_path" ] || deploy_enabled ||
+      deny "el proyecto está en desarrollo y nadie pidió una imagen de despliegue. Si la persona ya lo pidió, pon DEPLOY_ENABLED=1 en init.config.sh" ;;
+esac
 
 case "$tool" in
   Bash) check_bash "$command" ;;

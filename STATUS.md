@@ -1,12 +1,41 @@
 # harness-sdd-template — Status
 
 **Última actualización**: 2026-12-23
-**Versión**: Harness SDD 2.1 — `v2.1.0`
+**Versión**: Harness SDD 2.2 — preparada, sin etiquetar. Última publicada: `v2.1.0`
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 30 suites en `bash tests/run.sh`
+**Pruebas**: 34 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## Arranque asistido, menos contexto fijo y versión 2.2
+
+El [plan 059](plans/059-arranque-contexto-y-version.md) añade `harness setup` y
+`harness protect`, reduce a menos de la mitad las instrucciones que carga cada agente,
+deja los diagramas para cuando se pidan y divide `agent-team` en módulos. Las novedades
+para quien usa el harness están en [docs/novedades.md](docs/novedades.md).
+
+## Rama de prueba, desarrollo en local y más clientes
+
+El [plan 058](plans/058-ramas-clientes-y-guia.md) lleva el trabajo a una rama de
+prueba y pide autorización para pasar a la principal, evita crear imágenes durante
+el desarrollo, suma Antigravity y hasta tres OpenCode al equipo, y deja OmniRoute
+solo para Kilo, como opción que se activa si se quiere. El README explica qué hace
+el harness y la guía de cada herramienta está en `template/docs/guia.md`.
+
+## Contexto mínimo, Kilo y OmniRoute
+
+El [plan 057](plans/057-contexto-y-clientes.md) añade `harness context` y la
+integración con Obsidian, suma Kilo Code y OpenCode Go al equipo, prepara
+OmniRoute con sus registros recortados y corrige el arranque con OpenCode 2.
+Incluye las skills `ponytail`, `shipping-and-launch` y
+`observability-and-instrumentation`.
+
+## Perfil eco y piezas reconectadas
+
+El [plan 056](plans/056-perfil-eco.md) añade el perfil `eco`, vuelve a usar los
+recibos en la entrega y la revisión, y corrige la detección del stack en
+proyectos con frontend y backend en carpetas separadas.
 
 ## Pruebas de frontend y backend
 
@@ -275,7 +304,7 @@ regresión se ejecutan con `bash tests/run.sh`. `template/init.sh` es el
 - **Harness SDD 2.0** (planes 027–031, 2026-12-17). Todo es opcional: sin
   configurar nada, un proyecto funciona igual que antes.
   - Verificación:
-    - `REQUIRED_CHECKS` y perfiles `HARNESS_PROFILE` lite/standard/full;
+    - `REQUIRED_CHECKS` y perfiles `HARNESS_PROFILE` eco/lite/standard/full;
     - `CRITICAL_PATHS` sube una feature a full, con revisión por otro agente;
     - salida compacta (`HARNESS_COMPACT=1`) con secretos tapados;
     - recibos (`RESULT_CACHE`) que nunca se usan en CI, en full ni al integrar.
