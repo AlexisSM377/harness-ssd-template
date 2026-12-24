@@ -23,9 +23,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, group: all, timeout: 35, suffix: ''}
-          - {os: macos-latest, group: rest, timeout: 45, suffix: ''}
-          - {os: macos-latest, group: delivery, timeout: 45, suffix: ' (delivery)'}
+          - {os: ubuntu-latest, group: rest, part: 1/1, timeout: 35, suffix: ''}
+          - {os: ubuntu-latest, group: delivery, part: 1/2, timeout: 35, suffix: ' (delivery 1/2)'}
+          - {os: ubuntu-latest, group: delivery, part: 2/2, timeout: 35, suffix: ' (delivery 2/2)'}
+          - {os: macos-latest, group: rest, part: 1/2, timeout: 45, suffix: ' (1/2)'}
+          - {os: macos-latest, group: rest, part: 2/2, timeout: 45, suffix: ' (2/2)'}
+          - {os: macos-latest, group: delivery, part: 1/2, timeout: 45, suffix: ' (delivery 1/2)'}
+          - {os: macos-latest, group: delivery, part: 2/2, timeout: 45, suffix: ' (delivery 2/2)'}
 
     steps:
       - name: Check out repository
@@ -50,7 +54,7 @@ jobs:
         shell: bash
         env:
           HARNESS_REQUIRE_GO: '1'
-        run: bash tests/run.sh "${{ matrix.group }}"
+        run: bash tests/run.sh "${{ matrix.group }}" "${{ matrix.part }}"
 
       - name: Install ShellCheck when missing
         if: ${{ !cancelled() && matrix.group != 'delivery' }}

@@ -132,6 +132,10 @@ echo ambos >choque.txt && commit resuelto
 # main por detrás del remoto
 git clone -q --bare . "$TMP_DIR/remoto.git"
 git remote add origin "$TMP_DIR/remoto.git" && git fetch -q origin
+# Lo primero que se subió fue la rama de prueba: el remoto la da por principal. Git
+# lo anota al traer cambios desde la 2.48; aquí se fija para probarlo con cualquiera
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/prueba/login
+[ "$(bash scripts/work-branch main)" = main ] || fail 'tomó una rama de prueba por la principal'
 (git clone -q "$TMP_DIR/remoto.git" "$TMP_DIR/otro" 2>/dev/null && cd "$TMP_DIR/otro" && git checkout -q main &&
   echo z >z && git add z && git commit -qm z && git push -q origin main)
 git fetch -q origin

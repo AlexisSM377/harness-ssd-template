@@ -34,12 +34,14 @@ Este documento es para quien cambia el harness, no para quien lo usa.
 bash tests/run.sh                     # todas las suites
 bash tests/work-branch-test.sh        # una sola
 bash tests/delivery-test.sh E21 E22   # casos concretos del equipo
+bash tests/run.sh rest 1/2            # la mitad de las suites, sin las entregas
+bash tests/run.sh delivery 2/2        # la mitad de los casos de entrega
 ```
 
 Trabajan en carpetas temporales y simulan herdr, los clientes de IA, las cuotas y los
 recibos. No instalan nada, no piden contraseñas y no gastan tokens.
 
-El CI ejecuta lo mismo en Ubuntu y macOS, además de:
+El CI ejecuta lo mismo en Ubuntu y macOS, repartido en trabajos simultáneos, además de:
 
 ```bash
 shellcheck --severity=warning apply-template.sh template/init.sh template/scripts/* \

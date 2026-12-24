@@ -56,10 +56,12 @@ Las ejecuciones intermedias descubrieron tres gastos que la versión final corri
 ## Primera ejecución en CI
 
 La suite local pasaba con las herramientas de quien desarrolla. En las máquinas de GitHub
-fallaron dos suites, y revisarlo descubrió un tercer caso:
+fallaron tres suites, y revisarlo descubrió un cuarto caso:
 
 | Fallo | Corrección |
 |---|---|
 | `harness setup` exigía `pnpm` en un proyecto de Node sin ninguna orden que lo usara, y `harness check` se paraba | El gestor solo se exige si alguna orden lo usa |
+| Si el remoto tenía por defecto una rama `prueba/*`, `harness publish` la tomaba por la principal. Git lo anota solo al traer cambios desde la 2.48 | Una rama `prueba/*` nunca es la principal |
+| Ubuntu superó los 35 minutos y las entregas de macOS rozaban los 45 | `tests/run.sh` acepta parte/total y el CI lanza las partes a la vez |
 | `E20-critical` contaba con `grep '^web$\|^completa$'`, que en macOS no encuentra nada | `grep -cxE` |
 | Con el Bash 3.2 original de GNU, `set -e` no se detiene al fallar un subshell: sin perfil, una suite que falla se daba por buena. El Bash de macOS lleva ese punto corregido | `run_tests` y la verificación del instalador comprueban el código de salida |

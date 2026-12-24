@@ -45,6 +45,8 @@ main_branch() {
   if [ -z "$name" ]; then
     name="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"
     name="${name#*/}"
+    # Si lo primero que se subió fue una rama de prueba, GitHub la deja por defecto
+    case "$name" in prueba/*) name="" ;; esac
     if [ -n "$name" ] && ! branch_exists "$name"; then name=""; fi
     for candidate in main master; do
       if [ -z "$name" ] && branch_exists "$candidate"; then name="$candidate"; fi
