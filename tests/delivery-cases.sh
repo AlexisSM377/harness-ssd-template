@@ -220,7 +220,8 @@ CONFIG
   if [ "$1" = E20-critical ]; then
     assert_contains "$state" 'profile=full'
     refute_contains "$FAKE/encargo-a-implementer" 'docs/eco.md'
-    [ "$(grep -c '^web$\|^completa$' "$FAKE/suites")" = 2 ] || fail 'una ruta crítica reutilizó pruebas'
+    # Con -E: el grep de macOS no ancla ^ y $ junto a \| en un patrón básico
+    [ "$(grep -cxE 'web|completa' "$FAKE/suites")" = 2 ] || fail 'una ruta crítica no ejecutó las pruebas en cada rol'
     exit 0
   fi
   for role in implementer reviewer; do assert_contains "$FAKE/encargo-a-$role" 'docs/eco.md'; done

@@ -46,6 +46,18 @@ shellcheck --severity=warning apply-template.sh template/init.sh template/script
   template/.claude/hooks/* template/.githooks/* tests/*.sh
 ```
 
+Las máquinas del CI no tienen `pnpm` ni lo que haya en tu `~/.local`. Para no descubrirlo
+allí, repite las suites sin tus herramientas, con `node` como único añadido:
+
+```bash
+limpio="$(mktemp -d)" && mkdir "$limpio/bin" "$limpio/home"
+ln -s "$(node -p process.execPath)" "$limpio/bin/node"
+env -i HOME="$limpio/home" PATH="$limpio/bin:/usr/bin:/bin" LANG=C.UTF-8 bash tests/run.sh
+```
+
+El `grep` y el `sed` de macOS son los de BSD: usa `grep -E` para las alternativas, porque
+en un patrón básico `^a$\|^b$` no encuentra nada.
+
 `integration-review-test.sh F05` usa `go test` si está instalado. Con
 `HARNESS_REQUIRE_GO=1` falla si no lo está, como en CI.
 

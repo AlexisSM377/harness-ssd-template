@@ -1134,7 +1134,7 @@ if [ "$upgrade" = true ]; then
     [ "$excluded" = false ] || exit 1
   fi
   if [ "$dry_run" = false ] && [ -n "${HARNESS_UPGRADE_VERIFY:-}" ]; then
-    (cd "$DEST_DIR" && bash -e -o pipefail -c "$HARNESS_UPGRADE_VERIFY")
+    (cd "$DEST_DIR" && bash -e -o pipefail -c "$HARNESS_UPGRADE_VERIFY") || exit $?
   fi
   echo "Resumen: $copied nuevos, $updated actualizados, $merged_count fusionados, $conflicts en conflicto, $kept con cambios tuyos conservados, $deleted borrados por ti (respetados)."
   if [ "$conflicts" -gt 0 ]; then

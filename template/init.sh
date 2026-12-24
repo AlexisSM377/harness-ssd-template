@@ -179,11 +179,16 @@ run_step() { # paso comando
 # Un archivo nuevo por ejecución. Se comprueba el detalle de los casos. Si las pruebas
 # no son obligatorias, basta el código de salida, pero el comando recibe igual la ruta.
 run_tests() (
-  local report count
+  local report count status
   report="$(mktemp -d "${TMPDIR:-/tmp}/harness-tests.XXXXXX")"
   trap 'rm -rf "$report"' EXIT
   export HARNESS_TEST_REPORT="$report/results"
-  (run_step_now test "$1")
+  # El Bash 3.2 de GNU no aplica set -e al fallo de un subshell: se mira aparte
+  set +e
+  (set -e; run_step_now test "$1")
+  status=$?
+  set -e
+  [ "$status" = 0 ] || exit "$status"
   if [[ " $REQUIRED_CHECKS " != *" test "* ]]; then
     count="$(bash scripts/validate-test-report "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT" 2>/dev/null)" || return 0
   else

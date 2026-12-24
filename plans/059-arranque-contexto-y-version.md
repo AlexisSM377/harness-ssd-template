@@ -52,4 +52,14 @@ Las ejecuciones intermedias descubrieron tres gastos que la versión final corri
 - `harness protect` no se ha ejecutado contra un repositorio real.
 - `harness setup` se ha probado de verdad con Node, Vitest con pytest y Rust. En Go, PHP,
   .NET, Jest y Poetry solo está comprobado qué comandos propone.
-- La versión no está etiquetada ni publicada.
+
+## Primera ejecución en CI
+
+La suite local pasaba con las herramientas de quien desarrolla. En las máquinas de GitHub
+fallaron dos suites, y revisarlo descubrió un tercer caso:
+
+| Fallo | Corrección |
+|---|---|
+| `harness setup` exigía `pnpm` en un proyecto de Node sin ninguna orden que lo usara, y `harness check` se paraba | El gestor solo se exige si alguna orden lo usa |
+| `E20-critical` contaba con `grep '^web$\|^completa$'`, que en macOS no encuentra nada | `grep -cxE` |
+| Con el Bash 3.2 original de GNU, `set -e` no se detiene al fallar un subshell: sin perfil, una suite que falla se daba por buena. El Bash de macOS lleva ese punto corregido | `run_tests` y la verificación del instalador comprueban el código de salida |

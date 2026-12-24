@@ -55,6 +55,9 @@ has 'TEST_CMD|bash scripts/test-node --import tsx src/*.test.ts'
 detect raro package.json '{"scripts":{"test":"mi-ejecutor"}}'
 has 'NOTA|`mi-ejecutor` no se reconoce'
 hasnt 'TEST_CMD|'
+detect nativo package.json '{"scripts":{"test":"node --test"}}'
+has 'TEST_CMD|bash scripts/test-node'
+hasnt pnpm # ninguna orden lo usa: no se exige tenerlo
 detect uv pyproject.toml '[dependency-groups]
 dev = ["pytest", "ruff"]' uv.lock ''
 has 'INSTALL_CMD|uv sync --locked'

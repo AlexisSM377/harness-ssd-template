@@ -65,7 +65,6 @@ def node(part, joined):
     locked = bool(manager)
     manager = manager or 'pnpm'
     execute = {'pnpm': 'pnpm exec', 'yarn': 'yarn', 'bun': 'bunx --no-install', 'npm': 'npx --no-install'}[manager]
-    part.tools += ['node'] + ([manager] if needs or scripts else [])
     if needs:
         if not locked:
             part.commands['install'] = f'{manager} install'
@@ -101,6 +100,9 @@ def node(part, joined):
         part.test = f'bash {part.up("scripts/test-node")} {flags}'.strip()
     elif script and 'no test specified' not in script:
         part.notes.append(f'`{script}` no se reconoce. Configura TEST_CMD a mano (docs/verification.md)')
+    # El gestor solo se exige si alguna orden lo usa.
+    used = ' '.join([*part.commands.values(), part.test]).split()
+    part.tools += ['node'] + ([manager] if manager in used or execute.split()[0] in used else [])
 
 
 def python(part, joined):
