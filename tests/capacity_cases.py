@@ -96,6 +96,14 @@ class AutoTests(unittest.TestCase):
                 self.assertEqual((p['effective_profile'], p['slots'], p['jobs']), expected)
                 self.assertFalse(p['reason'])
 
+    def test_load_boundary_and_fixed_grant(self):
+        # Con 4 CPU, superar el 65 % cambia la concesión usada por los recibos.
+        for profile, expected in [('auto', [2, 2, 1]), ('eco', [1, 1, 1])]:
+            with self.subTest(profile=profile):
+                jobs = [self.measure(cpus=4, load=load, HARNESS_RESOURCE_PROFILE=profile)['jobs']
+                        for load in (2.59, 2.60, 2.61)]
+                self.assertEqual(jobs, expected)
+
     def test_reserves_and_overrides(self):
         for inputs in [dict(free=3071), dict(ram=1023), dict(ram=None), dict(ram=0),
                        dict(load=8, HARNESS_RESOURCE_LOAD_PERCENT='50')]:

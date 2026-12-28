@@ -106,6 +106,7 @@ echo 'PASS: estado, facturación, salida breve, modelos y actualización estrict
   echo '[]' >feature_list.json
   cat >>init.config.sh <<'CONFIG'
 HARNESS_PROFILE=standard
+HARNESS_RESOURCE_PROFILE=eco
 RESULT_CACHE="test build"
 BUILD_CMD='echo build >>"$COUNTER"'
 TEST_CMD='echo test >>"$COUNTER"; printf "1..1\nok 1 - demo\n" >"$HARNESS_TEST_REPORT"'

@@ -29,6 +29,7 @@ echo '.toolchain' >>.gitignore
 echo 'v1' >.toolchain
 cat >>init.config.sh <<'CONFIG'
 HARNESS_PROFILE=eco
+HARNESS_RESOURCE_PROFILE=eco
 TEST_MODULES=1
 RECEIPT_FILES=".toolchain"
 RECEIPT_TOOLS="demo-compiler"

@@ -227,7 +227,7 @@ CONFIG
     [ ! -e "$DEST_DIR/.harness-logs/recibos/test" ] || fail "se publicó sin HEAD"
     cp "$TMP_DIR/init.config.original" "$DEST_DIR/init.config.sh"
     (cd "$DEST_DIR" && git init -q . 2>/dev/null; git add -A >/dev/null 2>&1; git -c user.name=t -c user.email=t@t.invalid commit -qm base >/dev/null 2>&1 || true)
-    printf '%s\n' "TEST_CMD='echo corre >>\"$TMP_DIR/veces-test\"'" "RESULT_CACHE='test'" >>"$DEST_DIR/init.config.sh"
+    printf '%s\n' "TEST_CMD='echo corre >>\"$TMP_DIR/veces-test\"'" "HARNESS_RESOURCE_PROFILE=eco" "RESULT_CACHE='test'" >>"$DEST_DIR/init.config.sh"
     for _ in 1 2; do
       (cd "$DEST_DIR" && env -u CI HARNESS_JSON_RUNTIME="$json_runtime" bash ./init.sh) >"$OUTPUT_FILE" 2>&1 || fail "init.sh con recibos falló"
     done
