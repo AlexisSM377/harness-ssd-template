@@ -51,10 +51,16 @@ resource_open() {
 worker_limits() {
   configure_sccache || return 1
   local jobs="${WORKER_JOBS:-1}" cpu="${WORKER_CPU_SECONDS:-0}" mem="${WORKER_VMEM_MIB:-0}" grant
-  if [ "${HARNESS_RESOURCE_PROFILE:-off}" != off ]; then
+  if [ "${HARNESS_RESOURCE_PROFILE:-auto}" != off ]; then
+    # Reabrir 8 y 9 en un run anidado soltaría la plaza del proceso exterior.
+    if [ -n "${HARNESS_RESOURCE_LEASE:-}" ]; then
+      echo "Paso ya gestionado. Ejecuta el programa directamente dentro del paso" >&2
+      return 75
+    fi
     resource_open || return "$?"
     grant="$(resource_policy enter)" || return "$?"
-    read -r jobs HARNESS_RESOURCE_LEASE <<<"$grant" || return 75
+    read -r jobs HARNESS_RESOURCE_LEASE granted_slots <<<"$grant" || return 75
+    case "$granted_slots" in 1|2) ;; *) return 75 ;; esac
     export HARNESS_RESOURCE_LEASE
     export CARGO_BUILD_JOBS="$jobs" CMAKE_BUILD_PARALLEL_LEVEL="$jobs" HARNESS_BUILD_JOBS="$jobs"
     export GOMAXPROCS="$jobs" DOTNET_PROCESSOR_COUNT="$jobs" RUST_TEST_THREADS="$jobs" CTEST_PARALLEL_LEVEL="$jobs"

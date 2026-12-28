@@ -8,6 +8,7 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'template/lib/harness'))
 import capacity
+import workload
 
 
 class CapacityTests(unittest.TestCase):
@@ -66,6 +67,63 @@ class CapacityTests(unittest.TestCase):
                 patch.object(capacity, '_query', side_effect=['4', stats, 'bad input']):
             self.assertEqual(capacity.capacity(), (4, 3))
             self.assertIsNone(capacity._mac_ram())
+
+
+class AutoTests(unittest.TestCase):
+    def measure(self, cpus=12, ram=16384, free=32768, load=0, **env):
+        with patch.dict(workload.os.environ, env, clear=True), \
+                patch.object(workload, 'capacity', return_value=(cpus, ram)), \
+                patch.object(workload.os, 'getloadavg', return_value=(load, 0, 0)), \
+                patch.object(workload.shutil, 'disk_usage') as usage:
+            usage.return_value.free = free * capacity.MIB
+            p = workload.policy()
+            p['reason'] = workload.pressure(p)
+            return p
+
+    def test_scaling_and_recovery(self):
+        for inputs, expected in [
+            ({}, ('performance', 2, 4)), ({'cpus': 8}, ('performance', 2, 3)),
+            ({'cpus': 4}, ('balanced', 1, 2)), ({'cpus': 1}, ('eco', 1, 1)),
+            ({'ram': 4096}, ('balanced', 1, 2)), ({'ram': 1800}, ('eco', 1, 1)),
+            ({'free': 7000}, ('balanced', 1, 2)), ({'free': 3400}, ('eco', 1, 1)),
+            ({'load': 6}, ('balanced', 1, 2)), ({'load': 16}, ('eco', 1, 1)),
+            ({'HARNESS_RESOURCE_GROWTH_MIB': '16000'}, ('balanced', 1, 2)),
+            ({}, ('performance', 2, 4)),
+        ]:
+            with self.subTest(inputs=inputs):
+                p = self.measure(**inputs)
+                self.assertEqual(p['profile'], 'auto')
+                self.assertEqual((p['effective_profile'], p['slots'], p['jobs']), expected)
+                self.assertFalse(p['reason'])
+
+    def test_reserves_and_overrides(self):
+        for inputs in [dict(free=3071), dict(ram=1023), dict(ram=None), dict(ram=0),
+                       dict(load=8, HARNESS_RESOURCE_LOAD_PERCENT='50')]:
+            with self.subTest(inputs=inputs):
+                self.assertTrue(self.measure(**inputs)['reason'])
+        self.assertFalse(self.measure(free=2048, HARNESS_RESOURCE_GROWTH_MIB='0')['reason'])
+        self.assertEqual(self.measure(ram=None, HARNESS_RESOURCE_RAM_MIB='0')['jobs'], 1)
+        self.assertEqual(self.measure(HARNESS_WORKER='1')['jobs'], 4)
+        self.assertEqual(self.measure(HARNESS_WORKER='1', WORKER_JOBS='2')['jobs'], 2)
+        self.assertEqual(self.measure(HARNESS_WORKER='1', HARNESS_RESOURCE_PROFILE='balanced')['jobs'], 1)
+        self.assertEqual(self.measure(CMAKE_BUILD_PARALLEL_LEVEL='1')['jobs'], 1)
+        manual = self.measure(load=15, free=2048, HARNESS_RESOURCE_PROFILE='balanced')
+        self.assertEqual((manual['slots'], manual['jobs'], manual['growth_mib']), (1, 2, 0))
+        self.assertFalse(manual['reason'])
+
+    def test_least_free_volume(self):
+        from types import SimpleNamespace
+        for key in ['TMPDIR', 'TEAM_CACHE_DIRS', 'HARNESS_GUARD_CACHES', 'HARNESS_RUN_DIR',
+                    'HARNESS_SCCACHE_DIR']:
+            with self.subTest(key=key), patch.dict(workload.os.environ,
+                    {key: '/small', 'HARNESS_SCCACHE': '1'}, clear=True), \
+                    patch.object(workload, 'capacity', return_value=(12, 16384)), \
+                    patch.object(workload.os, 'getloadavg', return_value=(0, 0, 0)), \
+                    patch.object(workload.shutil, 'disk_usage', side_effect=lambda path:
+                                 SimpleNamespace(free=(3000 if path == '/small' else 32768) * capacity.MIB)):
+                p = workload.policy()
+                self.assertIn('disco', workload.pressure(p))
+                self.assertEqual((p['disk_mib'], p['slots'], p['jobs']), (3000, 1, 1))
 
 
 if __name__ == '__main__':

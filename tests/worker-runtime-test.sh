@@ -148,7 +148,8 @@ JSON
 fi
 
 (
-  export HARNESS_WORKER=1 WORKER_JOBS=2 WORKER_CPU_SECONDS=30
+  # Aísla los límites manuales del tamaño del equipo que ejecuta CI.
+  export HARNESS_RESOURCE_PROFILE=off HARNESS_WORKER=1 WORKER_JOBS=2 WORKER_CPU_SECONDS=30
   if [ "$(uname -s)" = Linux ]; then export WORKER_VMEM_MIB=512; fi
   worker_limits
   [ "$HARNESS_BUILD_JOBS" = 2 ] && [ "$CARGO_BUILD_JOBS" = 2 ] && [ "$CMAKE_BUILD_PARALLEL_LEVEL" = 2 ] || exit 1

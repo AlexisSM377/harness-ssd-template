@@ -13,8 +13,11 @@ chmod +x "$tmp/bin/sccache"
 (
   source scripts/worker-runtime
   unset RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
-  HARNESS_SCCACHE=0 worker_limits
-  [ -z "${RUSTC_WRAPPER:-}" ]
+  # Igual que en init.sh, cada paso libera su plaza al salir del subshell.
+  (
+    HARNESS_SCCACHE=0 worker_limits
+    [ -z "${RUSTC_WRAPPER:-}" ]
+  )
   export HARNESS_SCCACHE=1
   export HARNESS_SCCACHE_DIR="$tmp/cache"
   export HARNESS_SCCACHE_SIZE=64M

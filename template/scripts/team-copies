@@ -33,7 +33,7 @@ install_resources() {
     HARNESS_RESOURCE_DISK_MIB HARNESS_RESOURCE_GROWTH_MIB HARNESS_RESOURCE_LOAD_PERCENT; do
     value="$(config_value "$key" strict)" || return 1
     if [ -n "$value" ]; then printf -v "$key" '%s' "$value"; fi
-    if [ "${HARNESS_RESOURCE_PROFILE:-off}" = off ]; then break; fi
+    if [ "${HARNESS_RESOURCE_PROFILE:-auto}" = off ]; then break; fi
   done
 }
 
@@ -47,6 +47,7 @@ run_install() { # feature
   began="$(date +%s)"
   local jobs cpu mem limit
   jobs="$(config_value WORKER_JOBS)"
+  jobs="${jobs:-${WORKER_JOBS:-}}"
   cpu="$(config_value WORKER_CPU_SECONDS)"
   mem="$(config_value WORKER_VMEM_MIB)"
   limit="$(config_value LOG_MAX_KIB)"
@@ -59,7 +60,7 @@ run_install() { # feature
     export HARNESS_SCCACHE HARNESS_SCCACHE_DIR HARNESS_SCCACHE_SIZE &&
     cd "$path" && export HARNESS_RUN_DIR="$output" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
     WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits &&
-    if [ "${HARNESS_RESOURCE_PROFILE:-off}" = off ]; then guard_command bash -e -o pipefail -c "$cmd"
+    if [ "${HARNESS_RESOURCE_PROFILE:-auto}" = off ]; then guard_command bash -e -o pipefail -c "$cmd"
     else guard_command bash -e -o pipefail -c "$cmd" 8<&- 9<&-; fi) </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/install.log" || code=$?
   record_output "$1" .agent-team/install.log
@@ -117,7 +118,7 @@ free_ram_mib() {
   elif command -v vm_stat >/dev/null 2>&1; then
     vm_stat 2>/dev/null | awk '
       /page size of/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) size = $i }
-      /Pages (free|inactive|speculative)/ { gsub(/\./, "", $NF); pages += $NF }
+      /Pages (free|inactive)/ { gsub(/\./, "", $NF); pages += $NF }
       END { if (size && pages) print int(pages * size / 1048576) }'
   fi
 }

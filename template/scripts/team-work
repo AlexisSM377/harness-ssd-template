@@ -278,8 +278,9 @@ launch_reserved() {
     python3 -I lib/harness/subscriptions.py guard "$kind" || die "Pausa antes de arrancar $kind. Revisa team quota."
   fi
   # Herdr puede estar ejecutándose desde antes de exportar estos límites.
+  clean_env+=(--env "HARNESS_RESOURCE_PROFILE=${HARNESS_RESOURCE_PROFILE:-auto}")
   local resource
-  for resource in HARNESS_RESOURCE_PROFILE HARNESS_RESOURCE_WAIT_SECONDS HARNESS_RESOURCE_RAM_MIB \
+  for resource in HARNESS_RESOURCE_WAIT_SECONDS HARNESS_RESOURCE_RAM_MIB \
     HARNESS_RESOURCE_DISK_MIB HARNESS_RESOURCE_GROWTH_MIB HARNESS_RESOURCE_LOAD_PERCENT; do
     if [ -n "${!resource:-}" ]; then clean_env+=(--env "$resource=${!resource}"); fi
   done

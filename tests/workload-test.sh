@@ -8,6 +8,7 @@ export HOME="$tmp/home" XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/state"
 unset HARNESS_RESOURCE_LEASE HARNESS_RESOURCE_LOAD_PERCENT HARNESS_RESOURCE_GROWTH_MIB HARNESS_SUPERVISED CI
 unset HARNESS_ROOT HARNESS_PROFILE HARNESS_WORKER HARNESS_BUILD_JOBS HARNESS_RESOURCE_PROFILE
 unset CARGO_BUILD_JOBS CMAKE_BUILD_PARALLEL_LEVEL GOMAXPROCS WORKER_JOBS
+unset DOTNET_PROCESSOR_COUNT RUST_TEST_THREADS CTEST_PARALLEL_LEVEL
 mkdir "$HOME"
 python3 -I "$root/tests/capacity_cases.py"
 cd "$tmp"
@@ -44,7 +45,22 @@ def state():
     return json.loads(call(['resources', '--json']))
 
 
-assert state()['profile'] == 'off'
+data = state()
+assert data['profile'] == 'auto' and data['effective_profile'] in ('eco', 'balanced', 'performance'), data
+assert data['growth_mib'] == 1024
+assert 1 <= data['jobs'] <= 4 and 1 <= data['slots'] <= 2
+assert 'auto' in call(['resources'])
+keys = ('HARNESS_BUILD_JOBS', 'CARGO_BUILD_JOBS', 'CMAKE_BUILD_PARALLEL_LEVEL',
+        'CTEST_PARALLEL_LEVEL', 'RUST_TEST_THREADS', 'GOMAXPROCS', 'DOTNET_PROCESSOR_COUNT')
+probe = [sys.executable, '-I', '-c', 'import os,sys;print(*(os.getenv(k, "-") for k in sys.argv[1:]))', *keys]
+assert call(run + probe, CTEST_PARALLEL_LEVEL='1').split() == ['1'] * len(keys)
+assert call(run + probe, HARNESS_RESOURCE_PROFILE='off').split() == ['-'] * len(keys)
+assert json.loads(call(['resources', '--json'], HARNESS_RESOURCE_PROFILE='off'))['profile'] == 'off'
+call(run + ['touch', 'lanzado'], 75, HARNESS_RESOURCE_GROWTH_MIB='99999999')
+assert not Path('app/lanzado').exists()
+call(run + cli + ['run', '--', 'touch', 'lanzado'], 75)
+assert not Path('app/lanzado').exists()
+print('PASS: presupuesto automático predeterminado, adaptadores, anidación y off explícito')
 for profile, jobs, slots in [('performance', 4, 2), ('balanced', 2, 1), ('eco', 1, 1)]:
     os.environ['HARNESS_RESOURCE_PROFILE'] = profile
     data = state()
@@ -127,6 +143,12 @@ finally:
 assert state()['active'] == 0
 assert 'Pruebas acreditadas: 1' in call(check)
 assert marker.read_text().strip() == '1/1/1/1'
+config.write_text(config.read_text().replace('HARNESS_RESOURCE_PROFILE=eco', ''))
+assert state()['profile'] == 'auto'
+assert 'Pruebas acreditadas: 1' in call(check)
+jobs = marker.read_text().strip().split('/')
+assert len(set(jobs)) == 1 and 1 <= int(jobs[0]) <= 4
+print('PASS: full conserva sus seis controles con ajuste automático')
 with config.open('a') as f:
     f.write('AUDIT_CMD=""\n')
 assert 'audit' in call(check, None).lower()

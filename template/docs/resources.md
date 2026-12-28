@@ -12,44 +12,80 @@ bash scripts/harness team artifacts --builds --older-hours 168
 
 ## Compartir el equipo entre proyectos y agentes
 
-Usa este control si varios proyectos, terminales o agentes de la misma cuenta
-ejecutan tareas pesadas. Funciona con programas de cualquier lenguaje. Requiere
-Bash, Python 3 y un directorio personal local con bloqueos de archivo en Linux,
-WSL o macOS. Arranca desactivado para conservar las instalaciones existentes.
+El presupuesto compartido está activo por defecto en instalaciones nuevas y
+actualizadas. Coordina tareas de cualquier lenguaje entre proyectos y agentes de
+la misma cuenta. Necesita Bash, Python 3.9 o posterior y un directorio personal
+local que permita escribir y bloquear archivos en Linux, WSL2 o macOS.
 
-Para probarlo en la terminal, desde la raíz de un proyecto actualizado, ejecuta
+Desde la raíz de tu proyecto puedes consultar qué admite el equipo ahora.
 
 ```bash
-export HARNESS_RESOURCE_PROFILE=balanced
 bash scripts/harness resources
-bash scripts/harness check --fresh
+bash scripts/harness resources --json
 ```
 
-Para compartir la política con todo el equipo, añade a `init.config.sh` las
-opciones que quieras conservar. La configuración del proyecto tiene prioridad
-sobre las variables del entorno. Para Herdr, exporta las opciones antes de
-iniciar el coordinador. Cada proyecto que participe necesita activar el control.
+En el JSON, `profile` indica la configuración, `effective_profile` el nivel elegido,
+`slots` las plazas y `jobs` los trabajos por plaza. `reason` indica qué impide
+iniciar otra tarea. El diagnóstico no reserva una plaza.
 
-| HARNESS_RESOURCE_PROFILE | Tareas simultáneas como máximo | Trabajos por tarea como máximo |
+### Cómo decide auto
+
+Al iniciar cada paso y al reintentar, se miden las CPU efectivas, la carga media
+de un minuto, la memoria disponible y el espacio libre del volumen con menos
+margen. En Linux se tienen en cuenta la afinidad del proceso y las cuotas de
+CPU y memoria visibles en cgroups v2. Se descuenta la reserva mínima de RAM
+y disco antes de aplicar la tabla. Se elige la primera fila que cumpla todas
+las condiciones y pueda cubrir el crecimiento por plaza.
+
+| Nivel elegido | CPU mínimas | Carga / CPU | RAM sobre el mínimo | Disco sobre el mínimo | Plazas × trabajos máximos |
+|---|---:|---:|---:|---:|---:|
+| `performance` | 8 | ≤ 40 % | 8 GiB | 12 GiB | 2 × 4 |
+| `balanced` | 3 | ≤ 65 % | 2 GiB | 4 GiB | 1 × 2 |
+| `eco` | 1 | Cualquiera | Si se cumplen las reservas | Si se cumplen las reservas | 1 × 1 |
+
+Con `auto` se deja una CPU de margen cuando hay más de una. En un equipo de
+ocho CPU, dos plazas se reparten hasta tres trabajos cada una. La carga media
+también incluye esperas y puede reflejar la carga del anfitrión. Una carga
+elevada reduce el paralelismo. El límite opcional `HARNESS_RESOURCE_LOAD_PERCENT`
+permite además pausar los arranques. Las tareas ya iniciadas acaban con los
+límites que recibieron.
+
+Por defecto se piden 1 GiB de RAM disponible y 2 GiB de disco libre más
+1 GiB de crecimiento previsto por plaza. Si quedan 2,5 GiB de disco, el paso
+espera aunque haya CPU y RAM de sobra. Ajusta `HARNESS_RESOURCE_GROWTH_MIB`
+si una compilación suele ocupar más. El control no borra archivos ni cambia
+las pruebas para liberar recursos.
+
+### Opciones por proyecto
+
+Elige `HARNESS_RESOURCE_PROFILE` en `init.config.sh` o en el entorno antes de
+iniciar el coordinador. Tiene prioridad el valor explícito del proyecto. Si
+la variable falta o está vacía se usa `auto`. Al actualizar se conservan los
+ajustes existentes, incluso un `off` explícito.
+
+| Valor | Tareas simultáneas como máximo | Trabajos por tarea como máximo |
 |---|---:|---:|
-| `off` | Sin coordinación adicional | Conserva los valores previos |
+| `auto` (predeterminado) | 1 o 2 | 1 a 4 |
 | `eco` | 1 | 1 |
 | `balanced` | 1 | 2 |
 | `performance` | 2 | 4 |
+| `off` | Sin coordinación adicional | Conserva los valores previos |
 
 Se respeta la política más restrictiva entre las tareas activas y la que quiere
 entrar. Solo se admite una tarea a la vez en cada copia. Dos worktrees distintos
 pueden compartir las dos plazas. Se ajustan los trabajos a las CPU disponibles,
 a los límites positivos ya configurados para las herramientas y, para los
-trabajadores de Herdr, a `WORKER_JOBS` (uno por defecto).
+trabajadores de Herdr, al máximo indicado en `WORKER_JOBS`. Sin ese ajuste,
+los trabajadores siguen la decisión automática o usan un trabajo con perfiles manuales.
 
 **La calidad va por separado.** Con `HARNESS_PROFILE=full` y
-`HARNESS_RESOURCE_PROFILE=eco` se mantienen todas las comprobaciones de
+`HARNESS_RESOURCE_PROFILE=auto` se mantienen todas las comprobaciones de
 `full`. El control se adquiere por paso de instalación, build, tests, lint,
 formato, tipos y auditoría. También cubre las pruebas del asistente de
 configuración y la instalación inicial en las copias del equipo. Un recibo
 válido evita adquirir plaza. Su clave incluye el perfil de recursos y el
-paralelismo calculado. `--fresh` continúa ejecutando las pruebas.
+paralelismo. Se comprueba que los límites concedidos al ejecutar coincidan con
+los previstos antes de guardar el recibo. `--fresh` continúa ejecutando las pruebas.
 
 ### Ejecutar otras cargas
 
@@ -97,7 +133,8 @@ HARNESS_RESOURCE_WAIT_SECONDS=120
 ```
 
 - El mínimo de RAM predeterminado es 1024 MiB y el de disco 2048 MiB.
-  El crecimiento por plaza comienza en cero. Cada mínimo admite cero. Ante
+  El crecimiento por plaza empieza en 1024 MiB con `auto` y en cero con los
+  perfiles manuales. Cada mínimo admite cero. Ante
   una lectura desconocida de RAM con mínimo positivo se conserva la pausa.
 - Se comprueban proyecto, temporales, salidas del agente, carpetas de
   `TEAM_CACHE_DIRS` y la caché de sccache si se activa. Las carpetas deben

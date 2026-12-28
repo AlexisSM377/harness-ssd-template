@@ -8,6 +8,7 @@ va a hacer, luego lo programan con pruebas, otro agente lo revisa y nada llega a
 
 [Instalar](#instalar-en-tres-pasos) ·
 [Cómo se trabaja](#cómo-se-trabaja) ·
+[Recursos automáticos](#recursos-automáticos) ·
 [Todo lo que incluye](#todo-lo-que-incluye) ·
 [Guía de cada herramienta](template/docs/guia.md) ·
 [Actualizar](docs/actualizar.md) ·
@@ -131,6 +132,45 @@ Puedes trabajar en `eco` y pedir `full` solo en lo delicado:
 
 ---
 
+## Recursos automáticos
+
+**El control de recursos viene activo por defecto** en Linux, WSL2 y macOS.
+Antes de cada paso, el harness mide las CPU disponibles, la carga del último
+minuto, la RAM disponible y el espacio libre del volumen más ajustado. Los
+agentes y proyectos de la misma cuenta comparten las plazas de ejecución.
+
+| Capacidad del equipo | Tareas simultáneas | Trabajos por tarea |
+|---|---:|---:|
+| Poca capacidad o carga alta | 1 | 1 |
+| Capacidad intermedia | 1 | Hasta 2 |
+| Capacidad alta y poca carga | Hasta 2 | Hasta 4 |
+
+**La calidad se conserva.** Si eliges `full`, el harness sigue exigiendo
+compilación, pruebas, lint, tipos, formato y auditoría. Si faltan recursos,
+espera y vuelve a medir. Al agotar el tiempo comunica una pausa (salida 75).
+Una pausa no cuenta como prueba aprobada.
+
+Desde un proyecto instalado puedes ver la decisión y ejecutar cualquier programa.
+
+```bash
+bash scripts/harness resources
+bash scripts/harness check --fresh
+bash scripts/harness run -- python3 -m unittest discover
+bash scripts/harness run -- cmake --build build
+```
+
+Los pasos de `check` ya tienen una plaza. Para tareas externas usa `run --`.
+La coordinación funciona con cualquier lenguaje. Los programas que gestionan
+sus propios hilos pueden usar `HARNESS_BUILD_JOBS`. Las órdenes ejecutadas
+fuera del harness quedan fuera del control.
+
+Al [actualizar un proyecto](docs/actualizar.md), la ausencia de
+`HARNESS_RESOURCE_PROFILE` equivale a `auto`. Se respetan los valores
+explícitos, incluido `off`. Consulta los [umbrales, reservas y ejemplos por
+herramienta](template/docs/resources.md).
+
+---
+
 ## Todo lo que incluye
 
 ### Para decidir bien antes de programar
@@ -165,7 +205,7 @@ Puedes trabajar en `eco` y pedir `full` solo en lo delicado:
 | `harness team` | Reparte features entre agentes con [herdr](https://herdr.dev) | Varias tareas avanzan a la vez, cada una en su copia |
 | Revisión cruzada | Revisa un agente distinto del que programó | Se detectan errores que el autor no ve |
 | Control de cuota | Comprueba tu suscripción antes de lanzar | No pasa a pago por uso sin que lo decidas |
-| [Presupuesto compartido](template/docs/resources.md) | `harness resources` muestra las plazas y `harness run -- …` gestiona cualquier comando | Activa `HARNESS_RESOURCE_PROFILE=balanced` para alternar tareas pesadas de distintos proyectos sin cambiar la calidad |
+| [Presupuesto compartido](template/docs/resources.md) | `harness resources` muestra las plazas y `harness run -- …` gestiona cualquier comando | `auto` reparte CPU, RAM y espacio de disco entre tareas desde la instalación |
 | `harness watch` | Panel en vivo de tareas, cuota y recursos | Ves qué hace cada uno |
 
 ### Para que no se rompa nada

@@ -363,15 +363,16 @@ El registro de arranque de Herdr conserva el principio para diagnosticar el
 inicio del servidor. Las métricas y el historial del proyecto se mantienen
 por separado. El límite se aplica por archivo y por copia.
 
-En procesos con `HARNESS_WORKER`, `WORKER_JOBS` fija el paralelismo solicitado
-a Cargo y CMake. Otros comandos pueden leer `HARNESS_BUILD_JOBS`. Por defecto
-se pide un trabajo por compilador. Los límites opcionales
+En procesos con `HARNESS_WORKER`, `WORKER_JOBS` limita el paralelismo solicitado
+a Cargo y CMake. Otros comandos pueden leer `HARNESS_BUILD_JOBS`. Si se omite
+ese límite, se usa la capacidad calculada en `auto` y un trabajo por compilador
+con los perfiles manuales. Los límites opcionales
 `WORKER_CPU_SECONDS` y `WORKER_VMEM_MIB` usan `ulimit` por proceso para
 los comandos del proyecto. Un valor de 0 deja el límite del sistema.
 Si el sistema no admite un límite solicitado, falla el paso. La memoria
 virtual puede superar ampliamente la RAM usada, especialmente en Node.js.
 
-Para repartir las plazas entre proyectos activa el [presupuesto compartido](resources.md).
+El [presupuesto compartido](resources.md) reparte las plazas automáticamente entre proyectos.
 Cada programa decide cómo usa los trabajos que se le asignan. Para imponer cuotas
 globales, ejecuta el equipo en un entorno con
 límites de grupo. Mantén los mínimos de memoria y disco previos a cada fase.

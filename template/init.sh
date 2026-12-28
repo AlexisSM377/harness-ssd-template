@@ -137,15 +137,16 @@ receipt_key() ( # paso comando
   git rm -r -q -f --cached --ignore-unmatch -- 'progress/*.md' 'specs/*/traceability.md' 'specs/*/tasks.md' || exit 1
   tree="$(git write-tree --missing-ok)" || exit 1
   inputs="$(python3 -I lib/harness/impact.py fingerprint "$2")" || exit 1
-  if [ "${HARNESS_RESOURCE_PROFILE:-off}" != off ]; then
-    resources="$(resource_policy key)" || exit 1
+  if [ "${HARNESS_RESOURCE_PROFILE:-auto}" != off ]; then
+    if [ -n "${3:-}" ]; then resources="$3"
+    else resources="$(resource_policy key)" || exit 1; fi
   fi
   printf 'v7:%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" \
     "${TEST_REPORT_FORMAT:-tap}" "${receipt_scope:-}" "$tree:$inputs:$resources" | git hash-object --stdin
 )
 
 run_step() { # paso comando
-  local key="" tmp receipt=".harness-logs/recibos/$1"
+  local key="" tmp grant_record="" receipt=".harness-logs/recibos/$1"
   # Un éxito parcial nunca puede acreditar otra área ni la suite completa.
   if [ "$1" = test ] && [ -n "${test_area:-}" ]; then receipt="$receipt-$test_area"; fi
   case " ${RESULT_CACHE:-} " in
@@ -167,13 +168,25 @@ run_step() { # paso comando
   # Sin "||": dentro de él bash ignoraría set -e y un fallo a mitad del
   # comando no pararía. Si falla, init.sh termina aquí, como antes
   rm -f "$receipt"
+  # El paralelismo puede cambiar entre la consulta del recibo y la admisión.
+  # Registrar la concesión del subshell, sin guardar la carga ni el identificador.
+  if [ -n "$key" ] && [ "${HARNESS_RESOURCE_PROFILE:-auto}" != off ]; then
+    grant_record="$(mktemp "${TMPDIR:-/tmp}/harness-grant.XXXXXXXX")"
+    trap 'rm -f "$grant_record"' EXIT
+  fi
   if [ "$1" = test ]; then
     run_tests "$2"
   else
     run_step_now "$1" "$2"
   fi
-  local after
-  if [ -n "$key" ] && after="$(receipt_key "$1" "$2" 2>/dev/null)" && [ "$after" = "$key" ]; then
+  local after granted=""
+  if [ -n "$grant_record" ]; then
+    granted="$(cat "$grant_record")"
+    rm -f "$grant_record"
+    trap - EXIT
+    [ -n "$granted" ] || key=""
+  fi
+  if [ -n "$key" ] && after="$(receipt_key "$1" "$2" "$granted" 2>/dev/null)" && [ "$after" = "$key" ]; then
     mkdir -p .harness-logs/recibos
     [ -f .harness-logs/.gitignore ] || printf '*\n' >.harness-logs/.gitignore
     tmp="$(mktemp "$receipt.XXXXXX")"
@@ -278,8 +291,12 @@ failure_summary() { # registro líneas_finales
 # Mantener los arrays y funciones de la configuración al evaluar el paso.
 # Cerrar las plazas en los hijos para que un servidor no las retenga al salir.
 execute_step() {
+  local granted_slots
   worker_limits || return "$?"
-  if [ "${HARNESS_RESOURCE_PROFILE:-off}" = off ]; then eval "$2"
+  if [ -n "${grant_record:-}" ]; then
+    printf '%s %s %s\n' "${HARNESS_RESOURCE_PROFILE:-auto}" "$HARNESS_BUILD_JOBS" "$granted_slots" >"$grant_record"
+  fi
+  if [ "${HARNESS_RESOURCE_PROFILE:-auto}" = off ]; then eval "$2"
   else eval "$2" 8<&- 9<&-; fi
 }
 

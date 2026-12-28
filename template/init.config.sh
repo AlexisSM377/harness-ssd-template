@@ -57,17 +57,18 @@ REQUIRED_TOOLS=()
 # merge-junit lo aplica a la suma de entradas y también al XML final.
 # TEST_REPORT_MAX_KIB=16384
 
-# Presupuesto compartido por los proyectos de esta cuenta, independiente de
-# HARNESS_PROFILE. off conserva el comportamiento anterior. eco, balanced y
-# performance limitan tareas y trabajos. Ver docs/resources.md.
-# HARNESS_RESOURCE_PROFILE=off
+# El presupuesto compartido se ajusta por defecto a CPU, RAM y disco.
+# No cambia HARNESS_PROFILE. Para fijar un límite usa eco, balanced o
+# performance. Para desactivarlo usa off. Ver docs/resources.md.
+# HARNESS_RESOURCE_PROFILE=auto
 # HARNESS_RESOURCE_WAIT_SECONDS=60
 # HARNESS_RESOURCE_RAM_MIB=1024
 # HARNESS_RESOURCE_DISK_MIB=2048
-# HARNESS_RESOURCE_GROWTH_MIB=0
+# Crecimiento por plaza en auto. Con un perfil manual el valor inicial es 0.
+# HARNESS_RESOURCE_GROWTH_MIB=1024
 # HARNESS_RESOURCE_LOAD_PERCENT=0
 
-# Trabajos por compilador en copias del equipo (Cargo, CMake y comandos
+# Máximo opcional de trabajos en copias del equipo (Cargo, CMake y comandos
 # que lean HARNESS_BUILD_JOBS). Límites por proceso, 0 los desactiva.
 # WORKER_JOBS=1
 # WORKER_CPU_SECONDS=0

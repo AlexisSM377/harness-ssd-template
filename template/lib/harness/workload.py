@@ -30,16 +30,47 @@ def number(name, default, maximum=999999999):
     return int(value)
 
 
+def available_disk():
+    paths = [os.getcwd(), os.getenv('TMPDIR') or '/tmp', os.getenv('HARNESS_RUN_DIR')]
+    for key in ('TEAM_CACHE_DIRS', 'HARNESS_GUARD_CACHES'):
+        paths.extend(os.getenv(key, '').splitlines())
+    if os.getenv('HARNESS_SCCACHE') == '1':
+        paths.append(os.getenv('HARNESS_SCCACHE_DIR'))
+    return min(shutil.disk_usage(path).free // MIB for path in set(paths) if path)
+
+
+def automatic(cpus, load, ram_margin, disk_margin, growth):
+    """Escalones discretos. La carga alta por sí sola no bloquea el último trabajo."""
+    for name, cores, percent, memory, space in (
+        ('performance', 8, 40, 8192, 12288),
+        ('balanced', 3, 65, 2048, 4096),
+    ):
+        slots, _ = PROFILES[name]
+        if (cpus >= cores and load * 100 <= cpus * percent and ram_margin >= memory
+                and disk_margin >= max(space, slots * growth)):
+            return name
+    return 'eco'
+
+
 def policy():
-    profile = os.getenv('HARNESS_RESOURCE_PROFILE') or 'off'
-    if profile not in PROFILES:
-        raise ValueError('HARNESS_RESOURCE_PROFILE requiere off, eco, balanced o performance')
-    slots, jobs = PROFILES[profile]
+    profile = os.getenv('HARNESS_RESOURCE_PROFILE') or 'auto'
+    if profile != 'auto' and profile not in PROFILES:
+        raise ValueError('HARNESS_RESOURCE_PROFILE requiere auto, off, eco, balanced o performance')
     cpus, ram = capacity()
-    slots = min(slots, cpus)
-    jobs = min(jobs, cpus // max(1, slots))
+    free = available_disk()
+    load = round(os.getloadavg()[0], 2)
+    min_ram, min_disk = number('RAM_MIB', 1024), number('DISK_MIB', 2048)
+    growth = number('GROWTH_MIB', 1024 if profile == 'auto' else 0)
+    effective = profile
+    budget = cpus
+    if profile == 'auto':
+        effective = automatic(cpus, load, (ram or 0) - min_ram, free - min_disk, growth)
+        budget = max(1, cpus - 1)
+    slots, jobs = PROFILES[effective]
+    slots = min(slots, budget)
+    jobs = min(jobs, budget // max(1, slots))
     if os.getenv('HARNESS_WORKER'):
-        worker = os.getenv('WORKER_JOBS') or '1'
+        worker = os.getenv('WORKER_JOBS') or (str(jobs) if profile == 'auto' else '1')
         if not re.fullmatch('[1-9][0-9]{0,4}', worker):
             raise ValueError('Revisa WORKER_JOBS')
         jobs = min(jobs, int(worker))
@@ -48,9 +79,10 @@ def policy():
         value = os.getenv(key, '')
         if value.isdecimal() and int(value):
             jobs = min(jobs, int(value))
-    return dict(profile=profile, jobs=jobs, slots=slots, cpus=cpus, ram_mib=ram,
-                min_ram_mib=number('RAM_MIB', 1024), min_disk_mib=number('DISK_MIB', 2048),
-                growth_mib=number('GROWTH_MIB', 0), wait=number('WAIT_SECONDS', 60, 86400),
+    return dict(profile=profile, effective_profile=effective, jobs=jobs, slots=slots,
+                cpus=cpus, cpu_budget=budget, load_1m=load, ram_mib=ram, disk_mib=free,
+                min_ram_mib=min_ram, min_disk_mib=min_disk, growth_mib=growth,
+                wait=number('WAIT_SECONDS', 60, 86400),
                 max_load=number('LOAD_PERCENT', 0, 100))
 
 
@@ -75,15 +107,7 @@ def prepare():
 
 
 def pressure(p):
-    paths = [os.getcwd(), os.getenv('TMPDIR') or '/tmp', os.getenv('HARNESS_RUN_DIR')]
-    for key in ('TEAM_CACHE_DIRS', 'HARNESS_GUARD_CACHES'):
-        paths.extend(os.getenv(key, '').splitlines())
-    if os.getenv('HARNESS_SCCACHE') == '1':
-        paths.append(os.getenv('HARNESS_SCCACHE_DIR'))
-    # No sumar dos veces el mismo volumen ni crear cachés solo para consultar.
-    free = min(shutil.disk_usage(path).free // MIB for path in set(paths) if path)
-    p['disk_mib'] = free
-    p['load_1m'] = round(os.getloadavg()[0], 2)
+    free = p['disk_mib']
     need = p['min_disk_mib'] + p['slots'] * p['growth_mib']
     if free < need:
         return f'disco libre {free} MiB, se necesitan {need} MiB'
@@ -127,13 +151,15 @@ def inspect(p, acquire):
             reason = 'ya hay una tarea en esta copia'
         elif len(busy) >= p['slots'] or any(task['slots'] == 1 for task in busy):
             reason = 'plazas ocupadas'
-        elif p['busy_jobs'] + p['jobs'] > p['cpus']:
+        elif p['busy_jobs'] + p['jobs'] > min([p['cpu_budget']] + [
+                task.get('cpu_budget', p['cpus']) for task in busy]):
             reason = 'trabajos de CPU ya reservados'
         p['reason'] = reason
         if acquire and not reason:
             fd, path = vacant[0]
             lease = secrets.token_hex(16)
-            path.write_text(json.dumps(dict(lease=lease, slots=p['slots'], jobs=p['jobs'], workspace=workspace)))
+            path.write_text(json.dumps(dict(lease=lease, slots=p['slots'], jobs=p['jobs'],
+                                            cpu_budget=p['cpu_budget'], workspace=workspace)))
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return lease
 
@@ -156,7 +182,7 @@ def main(args):
             if not acquire:
                 break
             if lease:
-                print(p['jobs'], lease)
+                print(p['jobs'], lease, p['slots'])
                 return
             reason = p['reason']
         except BlockingIOError:
@@ -169,9 +195,12 @@ def main(args):
     if '--json' in args:
         print(json.dumps(p, sort_keys=True))
     else:
-        print('Recursos {profile} · {active} tareas activas · {slots} plazas · {jobs} trabajos por tarea\n'
+        selected = p['profile']
+        if selected == 'auto':
+            selected += ' → ' + p['effective_profile']
+        print('Recursos {selected} · {active} tareas activas · {slots} plazas · {jobs} trabajos por tarea\n'
               '{cpus} CPU · carga 1 min {load_1m} · RAM disponible {ram_mib} MiB · '
-              'disco libre {disk_mib} MiB'.format(**p))
+              'disco libre {disk_mib} MiB'.format(selected=selected, **p))
         print(p['reason'] or 'Hay capacidad para otra tarea')
 
 
