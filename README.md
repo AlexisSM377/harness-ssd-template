@@ -179,7 +179,7 @@ herramienta](template/docs/resources.md).
 |---|---|---|
 | Definición de producto | Entrevista por rondas y escribe `docs/product.md` | La aplicación habla el idioma de tu negocio y no sale genérica |
 | Asesor de stack | Recomienda, diagnostica o planifica una migración en `docs/stack.md` | Empiezas con tecnología estable y con soporte |
-| Buscador de skills | Puntúa las skills disponibles para tu stack y revisa su seguridad | El agente usa bien tu framework a la primera |
+| Buscador de skills | Revisa seguridad, compatibilidad y utilidad para tu tarea | Puedes descubrir skills especializadas aunque tengan pocas instalaciones |
 | Librerías de componentes | Compara tres o cuatro según tu framework | Eliges con licencia, accesibilidad y mantenimiento a la vista |
 | Dirección visual | Propone diseños con colores, tipografía y estados | La interfaz tiene identidad propia |
 | Specs | Requisitos comprobables, diseño y tareas por feature | Sabes qué vas a recibir antes de gastar tokens en ello |
@@ -289,6 +289,16 @@ Todas se ejecutan dentro de tu proyecto con `bash scripts/harness …`.
 
 Se cargan solas cuando hacen falta. Las que dependen de tu stack se proponen aparte.
 
+El buscador propone skills desde **40/100**. Entre **40 y 59** explica en
+`.claude/stack-profile.md` qué tarea resuelven, dónde lo comprobó y por qué
+obtuvieron esa puntuación. Una auditoría fallida, la falta de licencia o una
+incompatibilidad con el harness siguen siendo motivo de rechazo. Tú eliges
+cuáles instalar marcando sus casillas y el agente fija la revisión evaluada.
+
+Si ya tenías un perfil, después de actualizar la plantilla pídele al agente
+«Busca skills para mi proyecto y vuelve a evaluar las descartadas solo por
+puntuación». Se respetan tus rechazos anteriores.
+
 | Tema | Skills |
 |---|---|
 | Producto y stack | `harness-product-design`, `harness-stack-advisor`, `harness-stack-skills`, `harness-ui-library`, `find-skills` |
@@ -346,6 +356,11 @@ bash apply-template.sh --upgrade ~/proyectos/mi-app
 Conserva tus specs, tu configuración y lo que hayas modificado. Si los dos cambiasteis
 lo mismo, deja la versión nueva al lado para que decidas. Los casos especiales están en
 [Actualizar](docs/actualizar.md).
+
+Si usas las copias de `.agents/skills` con Codex, Gemini o Antigravity, ejecuta
+`bash scripts/skills-lock sync-clients` desde la raíz de **tu proyecto**
+después de actualizar. Comprueba el resultado con
+`bash scripts/skills-lock sync-clients --check`.
 
 ---
 

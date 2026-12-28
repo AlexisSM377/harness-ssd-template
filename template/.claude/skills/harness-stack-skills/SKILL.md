@@ -74,6 +74,9 @@ Si existe `.claude/stack-profile.md`, cárgalo:
 
 - No vuelvas a proponer las skills de "Rechazadas" salvo que su tecnología sea
   nueva o el motivo del rechazo ya no aplique. Si la vuelves a proponer, explica el porqué.
+- Reevalúa las de "Sin skill adecuada" que quedaron fuera solo por puntuación.
+  Verifica de nuevo las señales y la revisión actual. El cambio de mínimo
+  nunca anula un rechazo humano ni una objeción de seguridad.
 - Mantén las "Instaladas" y comprueba que su tecnología sigue en el stack. Si
   ya no está, proponla para **desinstalar** (mismo criterio que C7: nada huérfano).
 
@@ -111,6 +114,8 @@ tecnología:
    tecnología de interfaz: ya trae revisión, ruta y puntuación.
 2. Sigue el método de `.claude/skills/find-skills/SKILL.md`: el ranking de
    skills.sh y después `npx skills find <consulta>` con las consultas de `sources.md`.
+   Si falta una tarea o versión, búscala específicamente. Aplica el baremo
+   de `sources.md` sin filtrar antes por popularidad.
 3. Si no hay `node`/`npx` o no hay red, no inventes resultados. Escribe el
    perfil con las consultas pendientes y deja `status: proposed` con la nota
    "búsqueda sin conexión: ejecutar las consultas listadas".
@@ -214,8 +219,8 @@ Lee el `SKILL.md` y **todos** los scripts que incluye. Aplica en orden:
 1. **Seguridad**: aplica los criterios de rechazo de `sources.md`. Uno solo
    basta para descartarla, incluida una auditoría `fail` en skills.sh.
 2. **Puntuación** (`sources.md` §Puntuación): origen, auditorías de skills.sh,
-   instalaciones, estrellas, mantenimiento y ajuste a la versión. Solo se
-   proponen las que tienen 60 o más; para cada necesidad, la mejor puntuada.
+   instalaciones, estrellas, mantenimiento y ajuste a la versión. El mínimo
+   para proponer es **40/100**. Termina la revisión antes de decidir.
 3. **Compatibilidad con el harness**: se rechaza si contradice `AGENTS.md` §4,
    por ejemplo si hace commits o push automáticos, se salta los tests o el TDD,
    se aprueba sola, o edita `feature_list.json` o `specs/` por su cuenta.
@@ -231,8 +236,9 @@ Lee el `SKILL.md` y **todos** los scripts que incluye. Aplica en orden:
    más corta y la de alcance más estrecho. Una skill de más de ~3000 tokens
    al usarla necesita un motivo concreto en "Por qué".
 
-Anota la revisión del repositorio de origen (commit SHA) que revisaste: es lo
-que se instalará y lo que quedará en el catálogo.
+Elige por tarea y versión según `sources.md`. De **40 a 59** incluye la misma
+casilla `[ ]` y justifica el beneficio con evidencia del repositorio y el motivo
+de la puntuación. Anota el SHA completo de la revisión que se instalaría.
 
 ### 8. Recortar al presupuesto
 
@@ -246,7 +252,7 @@ Proponer de más empeora al agente.
 - Las skills de seguridad pasan una revisión más estricta: suelen ejecutar
   herramientas. Prefiere las que usan escáneres conocidos y no suben código a
   servicios externos.
-- Prefiere una skill amplia y oficial a varias estrechas.
+- Prefiere una skill amplia y oficial si cubre las mismas tareas y versiones.
 - Ninguna skill se precarga en todos los agentes: cada rol carga la que usa
   cuando la usa. Lo que solo vale para un módulo va como regla por ruta.
 - Si una tecnología no tiene candidata que supere la revisión, déjala en

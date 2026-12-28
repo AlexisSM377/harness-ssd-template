@@ -27,11 +27,13 @@ updated: YYYY-MM-DD
 
 Puntuación sobre 100 según `sources.md` §Puntuación: **O**rigen, **A**uditorías
 de skills.sh, **I**nstalaciones, **E**strellas, **M**antenimiento, **Aj**uste.
-Solo se proponen las de 60 o más.
+El mínimo es **40/100** tras superar la revisión. De 40 a 59 detalla en
+"Por qué" la utilidad comprobada y el motivo de la puntuación. Solo el
+responsable del proyecto marca las casillas. Sustituye el ejemplo al completar el perfil.
 
 | Aprobar | Tecnología | Skill | Fuente · revisión · licencia | Puntuación | Señales | Temporal | Por qué | Revisión de seguridad |
 |---|---|---|---|---|---|---|---|---|
-| [ ] | nextjs | `owner/repo@skill` | [owner/repo](https://github.com/owner/repo) · `abc1234` · MIT | 86 = O30 A20 I16 E8 M6 Aj6 | 12K inst · 3.1K★ · auditorías pass/pass/warn · 2026-10 | no | … | Leídos SKILL.md y 2 scripts; sin red ni secretos |
+| [ ] | laravel | `owner/repo@skill` | [owner/repo](https://github.com/owner/repo) · `<sha-40>` · MIT | 40 = O0 A20 I0 E0 M10 Aj10 | 37 inst · 8★ · auditorías pass/pass/pass · hace un mes | no | SKILL.md §Colas cubre reintentos en Laravel 11. Autor nuevo y poca difusión. | Solo SKILL.md, sin scripts ni acceso a la red |
 
 Instalación (fijada al commit revisado): `bash scripts/skills-lock install <nombre> https://github.com/owner/repo <sha-40> <ruta>`
 
@@ -106,7 +108,7 @@ cerrar `migracion-limpieza`.
 
 ## Sin skill adecuada
 
-| Tecnología | Qué se buscó | Mejor candidata y puntuación (< 60) | Motivo |
+| Tecnología | Qué se buscó | Mejor candidata y puntuación | Motivo |
 |---|---|---|---|
 
 ## Servidores MCP propuestos (opcional)

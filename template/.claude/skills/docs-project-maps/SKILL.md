@@ -111,7 +111,7 @@ o elige otra más reciente.
    | Mantenimiento | 10 | actualizada el mismo día de la revisión |
    | Ajuste | 5 | genérica, sin versión de tecnología |
 
-   Queda por debajo de 60, así que **solo se instala si el humano la acepta
+   Explica la advertencia de Snyk. **Solo se instala si el humano la acepta
    expresamente** en `.claude/stack-profile.md` ("Herramientas propuestas").
    Para instalar otra revisión, repite la revisión completa.
 2. Instala fijando ese commit (nunca con `npx skills add`):
@@ -149,8 +149,8 @@ o elige otra más reciente.
    | Mantenimiento | 10 | último cambio el 13-12-2026 |
    | Ajuste | 5 | genérica, sin versión de tecnología |
 
-   Queda por debajo de 60, el mínimo para proponerla sola. **Está incluida por
-   decisión expresa del responsable de la plantilla (15-12-2026)**, copiada tal
+   **Está incluida por decisión expresa del responsable de la plantilla
+   (15-12-2026)**, copiada tal
    cual de ese commit, más su `LICENSE` y `THIRD_PARTY_LICENSES.md`. `skills.lock`
    guarda su huella. Para cambiar de revisión, repite la revisión completa.
 2. Si un proyecto no la quiere: `bash scripts/skills-lock remove diagram-design`.

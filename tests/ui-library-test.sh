@@ -129,20 +129,46 @@ done
 awk '/^### Proponibles/ { on = 1; next } /^### / { on = 0 } on && /^\| / && !/^\| Librería/' \
   "$SKILL/libraries.md" >"$TMP_DIR/skills"
 [ "$(wc -l <"$TMP_DIR/skills" | tr -d ' ')" -ge 5 ] || fail "libraries.md debía listar al menos 5 skills proponibles"
+STACK_SKILLS="$TEMPLATE/.claude/skills/harness-stack-skills"
+SOURCES="$STACK_SKILLS/sources.md"
+for doc in "$SOURCES" "$STACK_SKILLS/SKILL.md" "$STACK_SKILLS/profile-template.md" "$ROOT_DIR/README.md"; do
+  assert_contains "$doc" '40/100'
+done
+assert_contains "$SOURCES" 'cualquier `fail` = rechazo'
+assert_contains "$STACK_SKILLS/SKILL.md" 'Instala **solo** las marcadas `[x]`'
+
+# Valida la tabla de seis señales de sources.md, incluida la banda de 40 a 59.
+valid_score() { # desglose, señales
+  awk -v signals="$2" '
+    NF != 8 || $1 !~ /^[0-9]+$/ || $2 != "=" || tolower(signals) ~ /fail/ { exit 1 }
+    tolower(signals) ~ /warn/ && $4 != "A8" { exit 1 }
+    $3 !~ /^O(0|10|20|30)$/ || $4 !~ /^A(0|5|8|20)$/ || $5 !~ /^I(0|6|12|16|20)$/ { exit 1 }
+    $6 !~ /^E(0|5|8|10)$/ || $7 !~ /^M(0|3|6|10)$/ || $8 !~ /^Aj(0|5|10)$/ { exit 1 }
+    {
+      for (i = 3; i <= NF; i++) { sub(/^[A-Za-z]+/, "", $i); sum += $i }
+      exit !(sum == $1 && sum >= 40)
+    }' <<<"$1"
+}
+valid_score '40 = O0 A20 I0 E0 M10 Aj10' 'pass/pass/pass' || fail "se perdió una skill de nicho con 40"
+valid_score '59 = O10 A20 I16 E0 M3 Aj10' 'pass/pass/pass' || fail "se excluyeron 59 puntos"
+valid_score '60 = O10 A20 I0 E10 M10 Aj10' 'pass/pass/pass' || fail "regresión en el mínimo anterior"
+if valid_score '39 = O0 A20 I6 E0 M3 Aj10' 'pass/pass/pass'; then fail "se aceptaron 39 puntos"; fi
+if valid_score '40 = O0 A20 I6 E0 M3 Aj10' 'pass/pass/pass'; then fail "suma incorrecta"; fi
+if valid_score '86 = O30 A20 I16 E8 M6 Aj6' 'pass/pass/pass'; then fail "ajuste fuera de escala"; fi
+if valid_score '40 = O0 A20 I0 E0 M10 Aj10' 'pass/pass/warn'; then fail "se puntuó warn como pass"; fi
+if valid_score '80 = O30 A0 I20 E10 M10 Aj10' 'pass/pass/**fail**'; then fail "se ignoró un fail"; fi
+
 check_rows() { # archivo con filas de una tabla de candidatas
+  local row score signals
   while IFS= read -r row; do
     grep -Eq '`[0-9a-f]{40}`' <<<"$row" || fail "skill sin revisión fijada: $row"
-    printf '%s\n' "$row" | awk -F '|' '{
-      split($5, side, "="); total = side[1] + 0; gsub(/[^0-9 ]/, "", side[2])
-      k = split(side[2], part, " "); for (i = 1; i <= k; i++) sum += part[i]
-      exit !(k == 6 && sum == total && total >= 60)
-    }' || fail "puntuación incorrecta o menor de 60: $row"
+    IFS='|' read -r _ _ _ _ score signals _ <<<"$row"
+    valid_score "$score" "$signals" || fail "puntuación o auditoría inválida: $row"
   done <"$1"
 }
 check_rows "$TMP_DIR/skills"
 
 # ── Candidatas por tecnología de interfaz (catálogo UI Skills)
-SOURCES="$TEMPLATE/.claude/skills/harness-stack-skills/sources.md"
 awk '/^### Candidatas por tecnología de interfaz/ { on = 1; next } /^### / { on = 0 } on && /^\| / && !/^\| Tecnología/' \
   "$SOURCES" >"$TMP_DIR/by-stack"
 [ "$(wc -l <"$TMP_DIR/by-stack" | tr -d ' ')" -ge 12 ] || fail "sources.md debía listar al menos 12 candidatas por tecnología"

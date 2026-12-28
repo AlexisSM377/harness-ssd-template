@@ -17,14 +17,15 @@ confía en otras fuentes, añádelas aquí y quedará versionado.
    publicadas por la empresa que mantiene cada tecnología.
 4. **Catálogo [UI Skills](https://www.ui-skills.com/)**, solo si hay interfaz y
    solo para descubrir candidatas (ver §Catálogo UI Skills).
-5. **Búsqueda abierta** con `npx skills find <consulta>`, solo si 1–4 no cubren
-   la tecnología. Estos resultados parten con 0 puntos de origen (ver §Puntuación).
+5. **Búsqueda abierta** si 1–4 dejan sin cubrir una tarea o versión concreta.
+   Prueba una consulta específica, por ejemplo `npx skills find "laravel 11 queues"`.
+   Revisa también resultados con pocas instalaciones o estrellas. Parten
+   con 0 puntos de origen salvo que puedas verificar otra categoría de la tabla.
 
 ## Puntuación de candidatas
 
-"Mejor calificada" = mejor puntuación con esta tabla, no solo más
-instalaciones. skills.sh no tiene valoraciones ni reseñas, y sus instalaciones
-salen de telemetría anónima del CLI: cuentan, pero no deciden solas.
+Primero comprueba qué tarea resuelve cada candidata para la versión del
+proyecto. Las instalaciones y las estrellas suman puntos, sin mínimo propio.
 
 ### Dónde mirar cada señal
 
@@ -55,17 +56,22 @@ salen de telemetría anónima del CLI: cuentan, pero no deciden solas.
 Reglas:
 
 - Los **criterios de rechazo** de abajo mandan sobre cualquier puntuación.
-- Se proponen solo candidatas con **60 o más**. Por debajo van a "Sin skill
-  adecuada" con su puntuación, por si el humano quiere aceptarla igualmente.
-- Entre candidatas para la misma necesidad gana la de mayor puntuación. En caso
-  de empate: la oficial y, después, la que cubre exactamente la versión.
+- El mínimo para proponer es **40/100**. Si ninguna llega al mínimo, registra
+  la mejor opción revisada y el motivo en "Sin skill adecuada", sin casilla.
+- De **40 a 59** incluye la casilla habitual sin marcar. Explica en "Por qué"
+  qué tarea cubre, dónde lo comprobaste y qué señales le faltan. A partir de
+  **60** sigue el formato habitual. Toda instalación requiere aprobación humana.
+- Prioriza la que resuelva la necesidad concreta en la versión del proyecto.
+  A igual cobertura, prefiere la de menor coste en contexto y después la de
+  mayor puntuación. Si persiste el empate, elige la oficial.
 - Si dos skills tienen el mismo contenido (copias o forks), puntúa y propone la
   original.
 - "Trending" y "Hot" de skills.sh miden ruido reciente, no calidad: úsalos solo
   para descubrir candidatas de tecnologías nuevas.
-- Escribe el desglose en el perfil, p. ej. `86 = O30 A20 I16 E8 M6 Aj6`, y las
-  señales en bruto (`12K inst · 3.1K★ · auditorías pass/pass/warn · 2026-10`),
-  para que el humano vea por qué.
+- Escribe el desglose y las señales en bruto en el perfil. Por ejemplo,
+  `40 = O0 A20 I0 E0 M10 Aj10` para una skill de autor nuevo con 37 instalaciones,
+  8 estrellas, auditorías `pass/pass/pass`, actualizada hace un mes y con
+  soporte explícito para la versión del proyecto.
 
 ## Consultas por categoría
 
@@ -139,7 +145,7 @@ antes de proponerlas, vuelve a comprobar las señales y lee el diff entre la
 revisión anotada y la actual (`git diff <rev> <nueva> -- <ruta>`). Si algo
 cambió, la puntuación de abajo ya no vale.
 
-### Propuestas posibles (60 o más)
+### Propuestas posibles
 
 | Oficio | Skill (nombre a instalar) | Repositorio · ruta · revisión · licencia | Puntuación | Señales | Notas de la revisión |
 |---|---|---|---|---|---|
