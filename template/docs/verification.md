@@ -371,8 +371,9 @@ los comandos del proyecto. Un valor de 0 deja el límite del sistema.
 Si el sistema no admite un límite solicitado, falla el paso. La memoria
 virtual puede superar ampliamente la RAM usada, especialmente en Node.js.
 
-Estos valores no limitan la suma de todos los procesos ni las sesiones de IA
-externas. Para imponer cuotas globales, ejecuta el equipo en un entorno con
+Para repartir las plazas entre proyectos activa el [presupuesto compartido](resources.md).
+Cada programa decide cómo usa los trabajos que se le asignan. Para imponer cuotas
+globales, ejecuta el equipo en un entorno con
 límites de grupo. Mantén los mínimos de memoria y disco previos a cada fase.
 
 ## Disciplina TDD

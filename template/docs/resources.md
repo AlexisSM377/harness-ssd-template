@@ -10,6 +10,121 @@ bash scripts/harness team inventory
 bash scripts/harness team artifacts --builds --older-hours 168
 ```
 
+## Compartir el equipo entre proyectos y agentes
+
+Usa este control si varios proyectos, terminales o agentes de la misma cuenta
+ejecutan tareas pesadas. Funciona con programas de cualquier lenguaje. Requiere
+Bash, Python 3 y un directorio personal local con bloqueos de archivo en Linux,
+WSL o macOS. Arranca desactivado para conservar las instalaciones existentes.
+
+Para probarlo en la terminal, desde la raíz de un proyecto actualizado, ejecuta
+
+```bash
+export HARNESS_RESOURCE_PROFILE=balanced
+bash scripts/harness resources
+bash scripts/harness check --fresh
+```
+
+Para compartir la política con todo el equipo, añade a `init.config.sh` las
+opciones que quieras conservar. La configuración del proyecto tiene prioridad
+sobre las variables del entorno. Para Herdr, exporta las opciones antes de
+iniciar el coordinador. Cada proyecto que participe necesita activar el control.
+
+| HARNESS_RESOURCE_PROFILE | Tareas simultáneas como máximo | Trabajos por tarea como máximo |
+|---|---:|---:|
+| `off` | Sin coordinación adicional | Conserva los valores previos |
+| `eco` | 1 | 1 |
+| `balanced` | 1 | 2 |
+| `performance` | 2 | 4 |
+
+Se respeta la política más restrictiva entre las tareas activas y la que quiere
+entrar. Solo se admite una tarea a la vez en cada copia. Dos worktrees distintos
+pueden compartir las dos plazas. Se ajustan los trabajos a las CPU disponibles,
+a los límites positivos ya configurados para las herramientas y, para los
+trabajadores de Herdr, a `WORKER_JOBS` (uno por defecto).
+
+**La calidad va por separado.** Con `HARNESS_PROFILE=full` y
+`HARNESS_RESOURCE_PROFILE=eco` se mantienen todas las comprobaciones de
+`full`. El control se adquiere por paso de instalación, build, tests, lint,
+formato, tipos y auditoría. También cubre las pruebas del asistente de
+configuración y la instalación inicial en las copias del equipo. Un recibo
+válido evita adquirir plaza. Su clave incluye el perfil de recursos y el
+paralelismo calculado. `--fresh` continúa ejecutando las pruebas.
+
+### Ejecutar otras cargas
+
+Para una tarea puntual usa `bash scripts/harness run -- programa argumentos`.
+Conserva las comillas y los argumentos del programa. Elige el ejemplo aplicable
+a tu stack. Los comandos se ejecutan desde la raíz del proyecto.
+
+```bash
+bash scripts/harness run -- cargo check
+bash scripts/harness run -- cmake --build build
+bash scripts/harness run -- go test ./...
+bash scripts/harness run -- dotnet build
+bash scripts/harness run -- python3 -m unittest discover
+bash scripts/harness run -- node scripts/generar.mjs
+bash scripts/harness run -- bash -c 'make -j"$HARNESS_BUILD_JOBS"'
+bash scripts/harness run -- bash -c './gradlew --max-workers="$HARNESS_BUILD_JOBS" test'
+bash scripts/harness run -- bash -c 'pnpm exec vitest run --maxWorkers="$HARNESS_BUILD_JOBS"'
+```
+
+La plaza limita cuántas tareas arrancan aunque el programa ignore los límites
+de hilos. Se exportan `HARNESS_BUILD_JOBS`, `CARGO_BUILD_JOBS`,
+`RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL`, `CTEST_PARALLEL_LEVEL`,
+`GOMAXPROCS` y `DOTNET_PROCESSOR_COUNT`. Para otros ejecutores, conecta
+`HARNESS_BUILD_JOBS` a su opción de paralelismo en un script del proyecto.
+Evita opciones explícitas que suban el paralelismo. El gestor no instala
+compiladores ni modifica archivos de configuración de las herramientas.
+
+Usa `run` para procesos finitos en primer plano. Los pasos de `check` ya
+tienen una plaza y deben llamar directamente a sus programas. Se rechaza
+anidar tareas gestionadas. Un `run` suelto nunca acredita una entrega.
+Las terminales que ejecutan directamente los binarios quedan fuera del control.
+
+### Cuándo esperar y cómo diagnosticar
+
+Este ejemplo pide 2 GiB libres de RAM y conserva 4 GiB libres de disco más
+1 GiB de crecimiento previsto por plaza. Ajusta los valores al volumen más
+pequeño, incluido el de temporales.
+
+```bash
+HARNESS_RESOURCE_PROFILE=balanced
+HARNESS_RESOURCE_RAM_MIB=2048
+HARNESS_RESOURCE_DISK_MIB=4096
+HARNESS_RESOURCE_GROWTH_MIB=1024
+HARNESS_RESOURCE_WAIT_SECONDS=120
+```
+
+- El mínimo de RAM predeterminado es 1024 MiB y el de disco 2048 MiB.
+  El crecimiento por plaza comienza en cero. Cada mínimo admite cero. Ante
+  una lectura desconocida de RAM con mínimo positivo se conserva la pausa.
+- Se comprueban proyecto, temporales, salidas del agente, carpetas de
+  `TEAM_CACHE_DIRS` y la caché de sccache si se activa. Las carpetas deben
+  existir. Al admitir se compara cada volumen con el mínimo más el crecimiento
+  por todas las plazas del perfil. Esta previsión es conservadora.
+- `HARNESS_RESOURCE_LOAD_PERCENT` de 1 a 100 pausa el inicio cuando la
+  carga media de un minuto supera esa fracción de las CPU disponibles. Cero
+  lo desactiva por defecto. La carga incluye esperas del sistema y puede
+  reflejar la máquina anfitriona dentro de un contenedor.
+- La espera máxima predeterminada es 60 segundos, configurable entre 0 y
+  86400. Con cero se intenta una vez. Si falta capacidad, el comando sale
+  con 75 y explica la pausa. Consulta `bash scripts/harness resources --json`.
+  No reintentes en bucle ni cambies la calidad para saltarte una pausa.
+- Las plazas se coordinan mediante bloqueos del sistema en
+  `$HOME/.harness-workloads`. Se guardan identificadores locales y límites,
+  sin rutas del proyecto, argumentos ni salidas. Los bloqueos se liberan al
+  cerrar el último descriptor. Evita servidores persistentes en `run` y
+  programas que cierren descriptores heredados. Los entornos con otro
+  directorio personal o sin soporte de bloqueo local requieren coordinación aparte.
+
+Estos umbrales se comprueban **antes de arrancar**. Un comando aislado puede
+crecer más de lo previsto. En el equipo de agentes se mantiene además el
+supervisor de disco en ejecución. Para límites estrictos revisa las
+[cuotas de grupo](team-operations.md) y las cuotas del sistema de archivos.
+No se retira ninguna salida para conseguir plaza. Consulta el inventario
+antes de usar la retirada opcional descrita más abajo.
+
 ## Reserva para la primera compilación
 
 Ejemplo orientativo para un proyecto que necesita al menos 2 GiB por copia,
