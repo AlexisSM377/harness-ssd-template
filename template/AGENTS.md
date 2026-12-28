@@ -40,6 +40,7 @@ documentos enteros. El mapa completo está en `docs/mapa.md`.
 | Orden (`bash scripts/…`) | Para qué |
 |---|---|
 | `harness check --delivery` · `check --fresh` | Entregar y revisar · integrar |
+| `harness resources` · `harness run -- programa …` | Con presupuesto activo, usa `run` para cargas pesadas fuera de `check`. Ante una pausa revisa `docs/resources.md` |
 | `harness setup` | Detectar, probar y guardar los comandos del proyecto |
 | `format <archivos>` | Formato. Un hook lo aplica tras cada Edit o Write: relee antes de volver a editar |
 | `setup-tools` · `audit-deps` · `stack-check` | Herramientas que faltan · vulnerabilidades · dependencias |

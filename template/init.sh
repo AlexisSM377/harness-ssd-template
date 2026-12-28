@@ -113,7 +113,7 @@ redact() {
 # después de probar y no son código: no cuentan.
 receipt_key() ( # paso comando
   set -o pipefail
-  local file index objects tree tmp inputs
+  local file index objects tree tmp inputs resources=off
   git rev-parse --verify -q 'HEAD^{tree}' >/dev/null || exit 1
   # Un enlace o un repositorio anidado sin versionar apunta a contenido que
   # Git no ve. Lo mismo un submódulo con cambios propios.
@@ -137,8 +137,11 @@ receipt_key() ( # paso comando
   git rm -r -q -f --cached --ignore-unmatch -- 'progress/*.md' 'specs/*/traceability.md' 'specs/*/tasks.md' || exit 1
   tree="$(git write-tree --missing-ok)" || exit 1
   inputs="$(python3 -I lib/harness/impact.py fingerprint "$2")" || exit 1
-  printf 'v6:%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" \
-    "${TEST_REPORT_FORMAT:-tap}" "${receipt_scope:-}" "$tree:$inputs" | git hash-object --stdin
+  if [ "${HARNESS_RESOURCE_PROFILE:-off}" != off ]; then
+    resources="$(resource_policy key)" || exit 1
+  fi
+  printf 'v7:%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" \
+    "${TEST_REPORT_FORMAT:-tap}" "${receipt_scope:-}" "$tree:$inputs:$resources" | git hash-object --stdin
 )
 
 run_step() { # paso comando
@@ -272,11 +275,19 @@ failure_summary() { # registro líneas_finales
   ' "$1"
 }
 
+# Mantener los arrays y funciones de la configuración al evaluar el paso.
+# Cerrar las plazas en los hijos para que un servidor no las retenga al salir.
+execute_step() {
+  worker_limits || return "$?"
+  if [ "${HARNESS_RESOURCE_PROFILE:-off}" = off ]; then eval "$2"
+  else eval "$2" 8<&- 9<&-; fi
+}
+
 run_step_now() { # paso comando
   local log status codes
   if [ "${HARNESS_COMPACT:-0}" != 1 ]; then
     set +e
-    (set -e; worker_limits; eval "$2") 2>&1
+    (set -e; execute_step "$1" "$2") 2>&1
     status=$?
     set -e
     if [ "$status" -ne 0 ]; then step_hint "$1"; fi
@@ -289,7 +300,7 @@ run_step_now() { # paso comando
   fi
   log=".harness-logs/$1.log"
   set +e
-  (set -e; worker_limits; eval "$2") </dev/null 2>&1 | bounded_log "$log"
+  (set -e; execute_step "$1" "$2") </dev/null 2>&1 | bounded_log "$log"
   codes=("${PIPESTATUS[@]}")
   status="${codes[0]}"
   set -e
