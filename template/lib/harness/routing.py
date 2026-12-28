@@ -16,6 +16,46 @@ from subscriptions import ready
 TIERS = ('light', 'standard', 'complex')
 
 
+
+class Denied(ValueError):
+    """Una ruta excluida puede descartarse antes de reservar cuota."""
+
+
+def unique_keys(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError
+    return data
+
+
+def authorize(feature, client, model):
+    """Política optativa del coordinador, válida también para consultas y modelos fijos."""
+    path = Path('docs/team-policy.json')
+    if path.is_symlink():
+        raise ValueError
+    if not path.exists():
+        return
+    policy = json.loads(path.read_bytes(), object_pairs_hook=unique_keys)
+    if set(policy) != {'default', 'features', 'routes', 'max_round_micro_usd'}:
+        raise ValueError
+    security = policy['features'].get(feature, policy['default'])
+    ceiling = policy['max_round_micro_usd']
+    if security not in ('public', 'private') or type(ceiling) is not int or ceiling < 0:
+        raise ValueError
+    vendor = base(client)
+    if security == 'private' and (vendor in ('kilo','omniroute','openrouter') or
+                                  model.startswith(('omniroute/','openrouter/'))):
+        raise Denied('proveedor final sin verificar para datos privados')
+    rule = policy['routes'].get(vendor, {}).get(model)
+    if not rule or not model or model == '-':
+        raise Denied('modelo sin autorización explícita en docs/team-policy.json')
+    if (set(rule) != {'classes','round_micro_usd'} or not isinstance(rule['classes'],list)
+            or type(rule['round_micro_usd']) is not int or rule['round_micro_usd'] < 0):
+        raise ValueError
+    if security not in rule['classes'] or rule['round_micro_usd'] > ceiling:
+        raise Denied('clase de datos o coste por ronda no permitido')
+
+
 def allowed_models(client, routing=True):
     """Los del proyecto. Kilo solo va por OmniRoute: si no eliges, reparte OmniRoute."""
     policy = json.loads(Path('docs/team-models.json').read_text(encoding='utf8')) if routing else {}
@@ -65,10 +105,12 @@ def select(feature, role, client, reason, profile, critical, routing=True):
     # Solo escalar con permiso explícito. Nunca bajar Full, revisión o reintento.
     if routing and tier != 'complex' and os.environ.get('TEAM_ADAPTIVE_ROUTING') == '1':
         recent = history(role, client, (allowed[tier], tier))[:3]
-        if len(recent) == 3 and sum(not ok for ok, _, _ in recent) >= 2:
+        if len(recent) == 3 and sum(not sample[0] for sample in recent) >= 2:
             tier = 'standard' if tier == 'light' else 'complex'
             cause = 'fallos-recientes'
-    return allowed[tier] if allowed else '-', tier, cause
+    chosen = allowed[tier] if allowed else '-'
+    authorize(feature, client, chosen)
+    return chosen, tier, cause
 
 
 def history(role, client, route):
@@ -95,14 +137,17 @@ def history(role, client, route):
             continue
         if status not in ('ok', 'failed') or not duration.isdecimal():
             raise ValueError
-        tokens = None
+        tokens = cost = None
         if (folder/'usage.tsv').is_file():
-            inp, out, _ = (folder/'usage.tsv').read_text().split()
+            inp, out, raw_cost = (folder/'usage.tsv').read_text().split()
+            cost = int(raw_cost)
+            if cost < 0:
+                raise ValueError
             tokens = int(inp) + int(out)
         elif (folder/'observed.json').is_file():
             obs = json.loads((folder/'observed.json').read_bytes())
             tokens = int(obs['input_tokens']) + int(obs['output_tokens'])
-        samples.append((status == 'ok', int(duration), tokens))
+        samples.append((status == 'ok', int(duration), tokens, cost))
         if len(samples) == 30:
             break
     return samples
@@ -111,10 +156,13 @@ def history(role, client, route):
 def rank(samples):
     # Con pocas observaciones se conserva la prioridad por carga y orden del equipo.
     if len(samples) < 3:
-        return (0.5, float('-inf'), float('-inf'))
+        return (0.5, float('-inf'), float('-inf'), float('-inf'))
     wins = [item for item in samples if item[0]]
     costs = [item[2] for item in wins if item[2] is not None]
+    # Coste por éxito: se incluyen también los intentos fallidos.
+    money = [item[3] for item in samples if item[3] is not None]
     return ((len(wins)+1)/(len(samples)+2),
+            -sum(money)/len(wins) if len(money) == len(samples) and wins else float('-inf'),
             -median(costs) if len(costs) == len(wins) and wins else float('-inf'),
             -median(item[1] for item in wins) if wins else float('-inf'))
 
@@ -134,6 +182,9 @@ def choose(feature, role, reason, profile, critical, routing, pinned, excluded, 
             continue
         try:
             route = select(feature, role, client, reason, profile, critical, routing == '1')
+        except Denied as exc:
+            notes.append(f'{client}: {exc}')
+            continue
         except KeyError:
             if pinned:
                 raise
@@ -163,7 +214,12 @@ def choose(feature, role, reason, profile, critical, routing, pinned, excluded, 
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1] == '--authorize':
+            authorize(*sys.argv[2:])
+            sys.exit(0)
         result = choose(*sys.argv[2:]) if sys.argv[1] == '--choose' else select(*sys.argv[1:])
         print(*result, sep='\t')
+    except Denied as exc:
+        sys.exit(f'Pausa sin envío. {exc}')
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError):
         sys.exit('Revisa la tarea, el historial y los modelos permitidos en docs/team-models.json')

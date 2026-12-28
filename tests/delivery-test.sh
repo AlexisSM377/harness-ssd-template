@@ -14,11 +14,20 @@ if [ "$#" = 0 ]; then
     E10-order-same E10-long E10-diff E10-cause E10-cause-same E10-generic E10-xml E10-zero E10-pass E10-valid \
     E8 E8-race E9 E9-sub E10 E10-same E10-empty E6 E6-sub E7 E7-sub B1 B2 E2 E2-sub E4 E4-sub E4-history
 fi
-# Con HARNESS_TEST_PART=parte/total, solo los casos de esa parte (tests/run.sh)
-part="${HARNESS_TEST_PART:-1/1}" position=0
+# Ambos trabajos usan la misma tabla versionada y el mismo inventario.
+part="${HARNESS_TEST_PART:-1/1}"
+platform="${RUNNER_OS:-$(uname -s)}"
+if [ "$platform" = Darwin ]; then platform=macOS; fi
+cases="$(python3 -I shards.py "$platform" "$part" "$@")"
+if [ "$part" != 1/1 ]; then
+  set --
+  while IFS= read -r id; do
+    if [ -n "$id" ]; then set -- "$@" "$id"; fi
+  done <<<"$cases"
+fi
 for id in "$@"; do
-  position=$((position + 1))
-  [ "$(((position - 1) % ${part#*/} + 1))" = "${part%/*}" ] || continue
+  start=$SECONDS
   bash agent-team-test.sh revision "$id"
+  printf 'TIME\t%s\t%s\t%d\n' "$platform" "$id" "$((SECONDS-start))"
   echo "PASS: $id"
 done

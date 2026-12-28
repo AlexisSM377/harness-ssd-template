@@ -21,6 +21,9 @@
 #                               archivos, notas y qué líneas leer de cada documento.
 #                               Sin feature, el índice del proyecto (docs/INDICE.md).
 #   harness context --obsidian  Prepara la carpeta como bóveda de Obsidian.
+#   harness context <feature> [rol] [--since ref] [--budget N] [--explain] [--all]
+#   harness visual <escena> <pagina.html> [--candidate]  Comparación local opcional.
+#   harness monitor [--fetch] [--watch segundos]  Sigue la CI de origin/main.
 #   harness branch [nombre]     Rama de prueba para trabajar sin tocar main.
 #   harness publish             Prueba todo y, con tu autorización, lo pasa a main.
 #                               No hace push.
@@ -43,7 +46,7 @@ set -euo pipefail
 ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$ROOT"
 
-usage() { sed -n '2,41p' "$ROOT/scripts/harness" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,43p' "$ROOT/scripts/harness" | sed 's/^# \{0,1\}//'; }
 
 query() { bash scripts/feature-list-query "$@"; }
 
@@ -189,7 +192,7 @@ cmd_check() {
 
 cmd_doctor() {
   local code=0 module
-  for module in artifacts context dashboard gateway limits providers reports routing starter statements subscriptions supervisor unittest_tap; do
+  for module in artifacts context dashboard evidence gateway impact limits monitor providers reports routing skills starter statements subscriptions supervisor unittest_tap visual; do
     if [ ! -s "lib/harness/$module.py" ]; then
       echo "Instalación incompleta. Falta lib/harness/$module.py. Revisa --upgrade --repair-modules --dry-run."
       code=1
@@ -451,6 +454,7 @@ case "$command" in
   doctor) cmd_doctor ;;
   watch) cmd_watch "$@" ;;
   team) exec bash scripts/agent-team "$@" ;;
+  visual|monitor) exec python3 -I "lib/harness/$command.py" "$@" ;;
   skills) exec bash scripts/skills-lock "$@" ;;
   report) exec bash scripts/agent-team report ;;
   hooks) cmd_hooks "$@" ;;

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Con parte/total ejecuta solo esa parte: el CI las lanza a la vez. Las suites se
-# reparten por turnos, y delivery-test.sh hace lo mismo con sus casos.
+# reparten por turnos. Delivery pondera los casos por su duración histórica.
 group="${1:-all}" part="${2:-1/1}"
 case "$group $part" in
   all\ [1-9]/[1-9]|delivery\ [1-9]/[1-9]|rest\ [1-9]/[1-9]) ;;

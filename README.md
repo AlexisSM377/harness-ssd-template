@@ -10,7 +10,9 @@ va a hacer, luego lo programan con pruebas, otro agente lo revisa y nada llega a
 [Cómo se trabaja](#cómo-se-trabaja) ·
 [Todo lo que incluye](#todo-lo-que-incluye) ·
 [Guía de cada herramienta](template/docs/guia.md) ·
-[Actualizar](docs/actualizar.md)
+[Actualizar](docs/actualizar.md) ·
+[Contexto y pruebas por módulos](template/docs/contexto-y-control.md) ·
+[Supervisar envíos a main](template/docs/monitor.md)
 
 ---
 

@@ -110,18 +110,42 @@ de la aplicación use uno de ellos en particular.
 2. Copia specs/_template/ → specs/<feature-name>/
 3. Escribe requirements.md: requisitos R1..Rn en notación EARS,
    concretos y verificables (no vagos)
-4. Cambia status de la feature a "spec_ready" en feature_list.json
-5. PARA — espera aprobación humana (marca la casilla en requirements.md y
-   registra la fecha en formato `YYYY-MM-DD`)
-6. Solo tras la aprobación, el leader puede lanzar implementer
+4. Mantiene la feature en pending y aclara las decisiones abiertas.
+5. El humano aprueba en requirements.md, marca la casilla y fecha la decisión.
+6. El leader cambia la feature a spec_ready antes de lanzar implementer.
 ```
 
 **La aprobación cubre lo que se aprobó.** `./init.sh` compara los requisitos
 (las líneas `- **R<n>**…` y su continuación) con los del commit que trajo la
 línea `Aprobado por humano` actual. Si cambiaron después, la feature no puede
-seguir en `spec_ready` ni en `in_progress`; en `done` solo avisa. Para
+seguir en `spec_ready` ni en `in_progress`. En `done` se rechaza el cambio si
+la versión aprobada o la actual incluye decisiones estructuradas o una
+política de evidencia. Los cierres antiguos sin esos campos reciben un aviso. Para
 renovarla, el humano revisa la spec y cambia esa línea: pone una fecha nueva o,
 si es el mismo día, añade una nota al final (`… (fecha: 2026-12-17) revisada`).
+
+### Decisiones pendientes
+
+Consulta primero producto, contratos y decisiones ya aceptadas. Plantea hasta
+tres preguntas por ronda si la respuesta cambia el comportamiento, el coste o
+los permisos. Anota cada decisión en `requirements.md` con un identificador
+propio y el requisito afectado. Antes de la aprobación, escribe la pregunta así.
+
+```markdown
+- [ ] D1 (R1) | ¿Dónde se redondea? | pendiente | pendiente
+```
+
+Tras confirmarlo, actualiza R1 y reemplaza esa misma línea con la decisión.
+
+```markdown
+- [x] D1 (R1) | ¿Dónde se redondea? | Al total de la venta | Producto §6
+```
+
+No uses barras verticales dentro de los campos. Una decisión estructurada
+pendiente, sin fuente, duplicada o referida a un requisito inexistente impide
+la aprobación. Se comparan con Git tanto las respuestas como la política
+`evidence`. Si cambian, renueva la aprobación. Las preguntas en prosa siguen
+requiriendo revisión humana.
 
 ## Notación EARS (Easy Approach to Requirements Syntax)
 
@@ -146,6 +170,60 @@ escrito.
   ninguna fila "pendiente" antes de aprobar (CHECKPOINTS.md C5).
 
 ---
+
+## Evidencia por caso
+
+Conserva **una sola fila por requisito**. Para más de una prueba separa las
+referencias con punto y coma. En el siguiente ejemplo sustituye el hash por el
+commit real de la implementación.
+
+```markdown
+| Requisito | Test | Commit |
+|---|---|---|
+| R1 | tests/cobros.py::test_R1; tests/cobros.py::test_R1_reintento | 0123abc feat: deduplicar cobros |
+```
+
+El validador comprueba el archivo versionado y el commit de implementación,
+que debe pertenecer al historial de `HEAD` o al de un padre registrado en
+`MERGE_HEAD` durante una fusión pendiente. Necesita al menos siete caracteres de
+hash y un historial suficiente. Al combinar ramas, el árbol que se prueba
+puede diferir de ese commit. Por eso se calcula su identidad antes y después
+de las pruebas, incluyendo los cambios locales que Git no ignora.
+
+En `init.config.sh`, `HARNESS_EVIDENCE` admite estas opciones.
+
+| Modo | Efecto |
+|---|---|
+| `auto` (predeterminado) | Exige evidencia para cada feature terminada con `evidence: strict` en su cabecera de requisitos. La plantilla nueva ya incluye esa marca. Comprueba las referencias con hash reconocido si hay historial de Git. En cierres anteriores sin migrar, ya confirmados en HEAD con requisitos y traza intactos, una referencia irrecuperable genera un aviso. |
+| `strict` | Exige evidencia en todas las features terminadas. |
+| `legacy` | Permite migrar historiales sin referencias recuperables. Mantiene las comprobaciones de estructura y la exigencia de cada spec que ya declare `evidence: strict`. |
+
+Para migrar, al reabrir una feature anterior, revisa las referencias, agrega
+`evidence: strict` a la cabecera y pide nueva aprobación. Una feature sin
+evidencia se identifica como histórica. No se infiere que sus pruebas pasaron.
+
+`bash scripts/validate-feature-gates <feature> done` solo valida la estructura
+y las referencias. La coincidencia con casos aprobados se comprueba al
+ejecutar la suite completa sobre el candidato con la feature en `done`. En
+integración se hace automáticamente. A mano usa `bash scripts/harness check
+--fresh`. El modo estricto necesita `TEST_CMD` y un informe nuevo. Un
+resultado parcial, un recibo de una ejecución anterior o una comprobación
+`--harness-only` no acreditan el cierre.
+
+| Formato | Nombre después de `::` |
+|---|---|
+| TAP plano | Descripción exacta tras el número y el guion opcional. Con unittest, el identificador completo del método. |
+| JUnit | Atributo `name` del caso. Si hay `file`, debe corresponder a la ruta de la tabla. |
+| Jest | `fullName` o, si falta, `title`. La ruta de la suite, cuando se informa, también debe coincidir. |
+| TRX | `testName` de un resultado aprobado. |
+| Go JSON | `Test` de una prueba final aprobada. |
+
+Un nombre ambiguo, omitido, pendiente o ausente bloquea el cierre. Cuando
+el informe carece de ruta, solo se puede contrastar el nombre único y
+comprobar por separado la existencia del archivo. En el registro de integración
+figuran el árbol y los vínculos con el commit de implementación. El revisor
+sigue comprobando la aserción. Por ejemplo, R1 debe fallar al quitar la
+protección que evita cobrar dos veces una misma petición y pasar al restaurarla.
 
 ## Relación con Obsidian
 

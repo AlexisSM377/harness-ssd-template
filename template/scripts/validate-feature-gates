@@ -53,24 +53,35 @@ grep -Eq \
 normative() {
   awk '
     { sub(/\r$/, ""); sub(/[[:space:]]+$/, "") }
+    /^evidence:/ || /^[[:space:]]*[-*][[:space:]]+\[[xX ]\][[:space:]]+D[0-9]+/ { on = 0; print; next }
     /^[[:space:]]*[-*][[:space:]]*\*\*R[0-9]+/ { on = 1; print; next }
     on && /^[[:space:]]*$/ { on = 0; next }
     on && /^[[:space:]]*([-*]|#)/ { on = 0 }
     on { print }
   '
 }
+# Una feature con decisiones o política explícita conserva ese contrato al
+# cerrar, aunque el cambio haya borrado la última línea que lo declaraba.
+has_contract() {
+  grep -Eq '^evidence:|^[[:space:]]*[-*][[:space:]]+\[[xX ]\][[:space:]]+D[0-9]+'
+}
 approval_line="$(grep -Em 1 '^[[:space:]]*-[[:space:]]*\[[xX]\][[:space:]]+Aprobado por humano' "$requirements_file" | tr -d '\r')"
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
   git ls-files --error-unmatch "$requirements_file" >/dev/null 2>&1; then
   approved_in=""
   for commit in $(git log --format=%H -- "$requirements_file"); do
-    grep -Fqx -- "$approval_line" <<<"$(git show "$commit:$requirements_file" 2>/dev/null | tr -d '\r')" || break
+    grep -Fqx -- "$approval_line" <<<"$(git show "$commit:./$requirements_file" 2>/dev/null | tr -d '\r')" || break
     approved_in="$commit"
   done
-  if [ -n "$approved_in" ] &&
-    [ "$(git show "$approved_in:$requirements_file" | normative)" != "$(normative <"$requirements_file")" ]; then
+  original=""
+  if [ -n "$approved_in" ]; then
+    original="$(git show "$approved_in:./$requirements_file" | normative)" || fail "no se pudo recuperar la spec aprobada"
+  fi
+  if [ -n "$approved_in" ] && [ "$original" != "$(normative <"$requirements_file")" ]; then
     message="los requisitos cambiaron después de la aprobación (commit $(git rev-parse --short "$approved_in")): el humano los revisa y actualiza la línea «Aprobado por humano» (fecha nueva o, el mismo día, una nota al final)"
-    [ "$feature_status" = "done" ] || fail "$message"
+    if [ "$feature_status" != "done" ] || has_contract <<<"$original" || has_contract <"$requirements_file"; then
+      fail "$message"
+    fi
     printf "Aviso, feature '%s': %s\n" "$feature" "$message" >&2
   fi
 fi
@@ -79,7 +90,12 @@ fi
 # aprobación tiene que haber entrado en un commit con firma válida de alguna de
 # esas identidades. Así una marca escrita por un agente no vale como humana.
 approvers=""
-[ ! -f init.config.sh ] || approvers="$( (source ./init.config.sh >/dev/null 2>&1; printf '%s' "${APPROVERS:-}") || true)"
+if [ -f init.config.sh ]; then
+  settings="$(source ./init.config.sh >/dev/null && printf '%s\n%s' "${APPROVERS:-}" "${HARNESS_EVIDENCE:-auto}")" ||
+    fail "no se pudo leer init.config.sh"
+  HARNESS_EVIDENCE="${settings##*$'\n'}"
+  approvers="${settings%$'\n'*}"
+fi
 if [ -n "$approvers" ]; then
   signed_message=""
   if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -98,82 +114,13 @@ if [ -n "$approvers" ]; then
       signed_message="la aprobación entró en el commit $(git rev-parse --short "$approved_in") sin firma válida de APPROVERS (${approvers}; firma: ${signature%%|*}${signer:+, $signer}). Un humano de la lista la firma: git commit -S"
   fi
   if [ -n "$signed_message" ]; then
-    [ "$feature_status" = "done" ] || fail "$signed_message"
+    if [ "$feature_status" != "done" ] || has_contract <"$requirements_file"; then
+      fail "$signed_message"
+    fi
     printf "Aviso, feature '%s': %s\n" "$feature" "$signed_message" >&2
   fi
 fi
 
-# La forma de un requisito es "- **R1**: ...", pero se reconocen también
-# "- **R1** **(supuesto)**: ..." y "- **R1:** ...": si no, un requisito escrito
-# así pasaría inadvertido hasta el cierre.
-traceability_file="specs/${feature}/traceability.md"
-requirement_ids="$(
-  sed -n \
-    's/^[[:space:]]*[-*][[:space:]]*\*\*\(R[0-9][0-9]*\)[^0-9].*/\1/p' \
-    "$requirements_file" |
-    sort -u
-)"
-traceability_ids=""
-[ ! -f "$traceability_file" ] || traceability_ids="$(
-  sed -n \
-    's/^|[[:space:]]*\(R[0-9][0-9]*\)[[:space:]]*|.*/\1/p' \
-    "$traceability_file" |
-    sort -u
-)"
-
-# Los R-ids que están en la primera lista y no en la segunda, en una línea
-only_in_first() {
-  awk 'NR == FNR { seen[$0] = 1; next } $0 != "" && !seen[$0] { printf "%s%s", sep, $0; sep = ", " }' \
-    <(printf '%s\n' "$2") <(printf '%s\n' "$1")
-}
-missing="$(only_in_first "$requirement_ids" "$traceability_ids")"
-extra="$(only_in_first "$traceability_ids" "$requirement_ids")"
-mismatch="${missing:+ Sin fila: ${missing}.}${extra:+ Filas sin requisito en la spec: ${extra}.}"
-
-# Antes del cierre solo avisa: es el mejor momento para arreglarlo, pero la
-# spec ya está aprobada y el trabajo puede seguir.
-if [ "$feature_status" != "done" ]; then
-  if [ -z "$requirement_ids" ]; then
-    printf "Aviso, feature '%s': %s no tiene requisitos con la forma «- **R1**: ...» y no se podrá cerrar\n" "$feature" "$requirements_file" >&2
-  elif [ -n "$mismatch" ]; then
-    printf "Aviso, feature '%s': %s no cuadra con la spec y no se podrá cerrar.%s\n" "$feature" "$traceability_file" "$mismatch" >&2
-  fi
-  exit 0
-fi
-
-[ -f "$traceability_file" ] ||
-  fail "falta ${traceability_file}"
-
-[ -n "$requirement_ids" ] ||
-  fail "${requirements_file} no contiene requisitos R<n>"
-
-[ -z "$mismatch" ] ||
-  fail "${traceability_file} debe tener exactamente una fila por cada requisito.${mismatch}"
-
-awk -F '|' '
-  function trim(value) {
-    gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-    return value
-  }
-
-  {
-    requirement = trim($2)
-    if (requirement ~ /^R[0-9]+$/) {
-      test_ref = trim($3)
-      commit_ref = trim($4)
-      if (test_ref == "" ||
-          commit_ref == "" ||
-          tolower(test_ref) == "pendiente" ||
-          tolower(commit_ref) == "pendiente") {
-        pending = pending (pending ? ", " : "") requirement
-      }
-    }
-  }
-
-  END {
-    if (!pending) exit 0
-    printf "%s tiene test o commit pendiente para %s\n", FILENAME, pending > "/dev/stderr"
-    exit 1
-  }
-' "$traceability_file" ||
-  fail "${traceability_file} tiene filas incompletas"
+# Las mismas reglas de trazabilidad se usan al comprobar el informe del candidato.
+export HARNESS_EVIDENCE
+exec python3 -I "$(dirname "$0")/../lib/harness/evidence.py" gate "$feature" "$feature_status"

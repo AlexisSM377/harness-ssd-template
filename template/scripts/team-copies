@@ -97,13 +97,21 @@ free_disk_mib() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { pr
 # MiB de memoria disponible (vacío si no se sabe)
 free_ram_mib() {
   if [ -r /proc/meminfo ]; then
-    awk '/^MemAvailable:/ { print int($2 / 1024); exit }' /proc/meminfo
+    local available
+    available="$(awk '/^MemAvailable:/ { print int($2 / 1024); exit }' /proc/meminfo)"
+    if [ -n "$available" ]; then effective_capacity ram "$available"; fi
   elif command -v vm_stat >/dev/null 2>&1; then
     vm_stat 2>/dev/null | awk '
       /page size of/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) size = $i }
       /Pages (free|inactive|speculative)/ { gsub(/\./, "", $NF); pages += $NF }
       END { if (size && pages) print int(pages * size / 1048576) }'
   fi
+}
+
+forecast_growth() {
+  local floor
+  floor="$(config_value WORKTREE_GROWTH_FLOOR_MIB strict)" || return 1
+  HARNESS_FORECAST_FLOOR="${floor:-0}" python3 -I "$ROOT/lib/harness/supervisor.py" forecast "$1"
 }
 
 # ¿Hay sitio (disco y memoria) para otra copia con su agente? Si no, deja el
@@ -125,8 +133,12 @@ disk_room() {
   case "$min" in ''|*[!0-9]*) min=2048 ;; esac
   growth="$(config_value WORKTREE_GROWTH_MIB)"
   if [ "$growth" = auto ]; then
-    growth="$(python3 -I "$ROOT/lib/harness/supervisor.py" forecast)" ||
-      { DISK_REASON="no se pudo verificar el historial de disco"; return 1; }
+    local forecast
+    if ! forecast="$(forecast_growth "${1:-$ROOT}")"; then
+      DISK_REASON="revisa WORKTREE_GROWTH_FLOOR_MIB y el historial de disco"
+      return 1
+    fi
+    growth="$forecast"
   fi
   case "$growth" in
     ''|0) ;;

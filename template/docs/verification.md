@@ -91,8 +91,10 @@ init completo mide instalación, build y tests por separado.
   comandos hace fallar `init.sh`.
 - **Recibos.** Con `RESULT_CACHE` (build, test, lint, typecheck), un paso que
   ya pasó con el mismo código, comando y perfil no se repite. La clave cubre
-  lo versionado, lo cambiado y lo nuevo sin ignorar. No ve variables de
-  entorno ni archivos ignorados (`.env`). Nunca se usa en CI, con `full`, con
+  lo versionado, lo cambiado y lo nuevo sin ignorar. Puedes declarar
+  [ejecutables y archivos adicionales](contexto-y-control.md) mediante
+  `RECEIPT_TOOLS` y `RECEIPT_FILES`. Las variables de entorno y los archivos
+  ignorados sin declarar quedan fuera. Nunca se usa en CI, con `full`, con
   `HARNESS_FRESH=1` ni al integrar con `agent-team`: la verificación final
   siempre es completa. El revisor solo los aprovecha en `eco`. Hacer commit de
   lo ya probado los conserva, y los informes de `progress/` no los invalidan. Declara los pasos que dependen de

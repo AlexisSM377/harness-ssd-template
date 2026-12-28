@@ -1,12 +1,18 @@
 # harness-sdd-template — Status
 
-**Última actualización**: 2026-12-24
-**Versión**: Harness SDD 2.2.0 (`v2.2.0`)
+**Última actualización**: 2026-12-28
+**Última versión publicada**: Harness SDD 2.2.0 (`v2.2.0`)
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 34 suites en `bash tests/run.sh`
+**Pruebas**: 42 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
+
+## En revisión
+
+El [plan 060](plans/060-contexto-evidencia-y-recursos.md) añade presupuestos de
+contexto, evidencia por caso, selección de pruebas por módulo, retención de
+compilaciones y un observador local opcional. Sin nueva etiqueta de versión.
 
 ## Arranque asistido, menos contexto fijo y versión 2.2
 

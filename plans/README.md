@@ -1,6 +1,6 @@
 # Implementation Plans
 
-Plans 032–059 cover changes after `v2.0.0`. This repository maintains the
+Plans 032–060 cover changes after `v2.0.0`. This repository maintains the
 template and its Bash commands. A standalone CLI/TUI would be a separate
 project. See the [operations guide](../template/docs/team-operations.md)
 for configuration and limitations.
@@ -33,6 +33,7 @@ subagents — repo is small enough for a direct pass).
 | 038  | [Piloto de suscripciones](038-piloto-suscripciones.md) | P1 | M | 037 | Lecturas reales de cuota y ciclo de ejemplo |
 | 039  | [Revisión de integración F01–F08](039-revision-integracion.md) | P1 | M | 038 | Integrado en `f4c60ac` |
 | 040 | [Auditoría de main M01–M05](040-revision-main.md) | P1 | M | 039 | Integrado en `main` |
+| 060 | [Contexto, evidencia, recursos y revisión continua](060-contexto-evidencia-y-recursos.md) | P0 | L | 059 | En revisión |
 | 059 | [Arranque asistido, menos contexto fijo y versión 2.2](059-arranque-contexto-y-version.md) | P1 | L | 058 | Validación local |
 | 058 | [Rama de prueba, clientes y guía de uso](058-ramas-clientes-y-guia.md) | P1 | L | 057 | Validación local |
 | 057 | [Contexto mínimo, Kilo y OmniRoute](057-contexto-y-clientes.md) | P1 | L | 056 | Validación local |

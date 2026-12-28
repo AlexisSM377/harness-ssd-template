@@ -98,6 +98,9 @@ def verify_build(path, record, cleaning=False):
     stamp, *marks = record.read_text().splitlines()
     message = 'cambió el directorio del adaptador ' + path.name
     require(identity(owned(path, True)) == stamp, message)
+    disposable = len(marks) == 2 and marks[1] == 'disposable'
+    if disposable:
+        marks.pop()
     if marks:
         try:
             token = os.getxattr(path, BUILD_ATTRIBUTE, follow_symlinks=False)
@@ -106,17 +109,20 @@ def verify_build(path, record, cleaning=False):
         require(len(marks) == 1 and marks[0].encode() == token, message)
     elif cleaning:
         raise ValueError('sin marca de identidad del adaptador ' + path.name)
+    return disposable
 
 
-def build_dir(label):
-    """Inventario de directorios por adaptador, sin autorizar su borrado."""
+def build_dir(label, disposable=False):
+    """La opción de retirada queda fijada al crear la carpeta."""
     directory, output = active_output(label)
     adapters = directory / 'adapters'
     adapters.mkdir(mode=0o700, exist_ok=True)
     owned(adapters, True)
     path, record = output / label, adapters / label
     if os.path.lexists(record):
-        verify_build(path, record)
+        eligible = verify_build(path, record)
+        require(not disposable or eligible, 'no se puede adoptar un directorio anterior')
+        require(not os.path.lexists(directory / 'seals' / label), 'la carpeta ya está sellada')
     else:
         # mkdir exclusivo. Ni siquiera se adopta un directorio vacío.
         path.mkdir(mode=0o700)
@@ -125,6 +131,9 @@ def build_dir(label):
             print(identity(owned(path, True)), file=stream)
             if token:
                 print(token, file=stream)
+                if disposable:
+                    print('disposable', file=stream)
+        require(not disposable or token, 'sin marca de identidad, conservación manual')
     print(path)
 
 
@@ -198,6 +207,147 @@ def build_dirs(directory, output, seen, shared):
     return found
 
 
+def inactive(output):
+    require(sys.platform == 'linux' and hasattr(fcntl, 'F_SETLEASE') and shutil.which('lsof'),
+            'se necesitan Linux, leases y lsof para comprobar actividad')
+    active = subprocess.run(['lsof', '-nP', '-w', '+D', output], capture_output=True, timeout=20)
+    require(active.returncode == 1 and not active.stdout and not active.stderr, 'actividad o comprobación incierta')
+
+
+def mount_id(fd):
+    # El dispositivo por sí solo no detecta un bind mount del mismo volumen.
+    for line in Path(f'/proc/self/fdinfo/{fd}').read_text().splitlines():
+        if line.startswith('mnt_id:'):
+            return int(line.split()[1])
+    raise ValueError('no se pudo identificar el montaje')
+
+
+def sealed_tree(output, label, stack, lock):
+    """Inventario relativo a descriptores sin atravesar enlaces ni otros montajes."""
+    digest = hashlib.sha256()
+    entries = []
+    size = 0
+
+    def visit(parent, name, depth):
+        nonlocal size
+        require(depth < 128, 'demasiados subdirectorios')
+        require(name not in ('.git', '.ssh', '.env') and not name.startswith('.env.'),
+                'contenido privado en el adaptador')
+        before = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        folder = stat.S_ISDIR(before.st_mode)
+        require(before.st_uid == os.getuid() and
+                (folder or (stat.S_ISREG(before.st_mode) and before.st_nlink == 1)),
+                'enlace, archivo especial o propietario distinto')
+        flags = os.O_DIRECTORY if folder else (os.O_RDWR if lock else os.O_RDONLY)
+        fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        stack.callback(os.close, fd)
+        require(mount_id(fd) == mount, 'montaje ajeno en el adaptador')
+        after = os.fstat(fd)
+        require(os.path.samestat(before, after), 'entrada sustituida')
+        size += after.st_blocks * 512
+        digest.update(json.dumps([depth, name, identity(after), after.st_ctime_ns, after.st_size]).encode())
+        if folder:
+            for child in sorted(os.listdir(fd)):
+                visit(fd, child, depth + 1)
+        else:
+            if lock:
+                fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            with os.fdopen(fd, 'rb', closefd=False) as stream:
+                digest.update(signature(stream)[-1].encode())
+        require(after.st_ctime_ns == os.fstat(fd).st_ctime_ns, 'contenido en uso')
+        entries.append((parent, name, fd, after))
+
+    root = os.open(output, os.O_DIRECTORY | os.O_NOFOLLOW)
+    stack.callback(os.close, root)
+    require(os.path.samestat(os.fstat(root), owned(output, True)), 'salida sustituida')
+    mount = mount_id(root)
+    visit(root, label, 0)
+    return digest.hexdigest(), entries, size
+
+
+def seal_build(label):
+    """El propio adaptador confirma el contenido final antes de cerrar su ejecución."""
+    directory, output = active_output(label)
+    require(verify_build(output / label, directory / 'adapters' / label, cleaning=True),
+            'adaptador sin autorización de retirada al crearlo')
+    seals = directory / 'seals'
+    seals.mkdir(mode=0o700, exist_ok=True)
+    owned(seals, True)
+    with contextlib.ExitStack() as stack:
+        digest, _, _ = sealed_tree(output, label, stack, False)
+    require(active_output(label) == (directory, output), 'cambió la ejecución')
+    with (seals / label).open('x') as file:
+        print(digest, file=file)
+
+
+def verify_entry(entry, removing=False):
+    parent, name, fd, original = entry
+    now = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    folder = stat.S_ISDIR(now.st_mode)
+    # Al vaciar las subcarpetas cambia la fecha del padre.
+    require(os.path.samestat(now, original) and now.st_uid == os.getuid()
+            and ((folder and removing) or now.st_ctime_ns == original.st_ctime_ns),
+            'contenido cambiado durante la revisión')
+    if not folder:
+        require(now.st_nlink == 1 and fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK,
+                'archivo en uso o compartido')
+
+
+def review_builds(directory, args):
+    """Política independiente de --store. Solo carpetas autorizadas y selladas."""
+    cutoff = time.time() - args.older_hours * 3600
+    output = closed_run(directory, cutoff)
+    seals = directory / 'seals'
+    if not os.path.lexists(seals):
+        return 'sin compilaciones selladas', 0
+    owned(seals, True)
+    adapters = directory / 'adapters'
+    owned(adapters, True)
+    labels = set(os.listdir(adapters))
+    stored = set(os.listdir(output)) - labels
+    if stored:
+        records = directory / 'records'
+        owned(records, True)
+        require(stored == set(os.listdir(records)), 'salidas sin registrar')
+    candidates = []
+    for label in sorted(labels):
+        require(LABEL.fullmatch(label), 'etiqueta inválida')
+        if verify_build(output / label, adapters / label, cleaning=True):
+            owned(seals / label)
+            candidates.append(label)
+    if not candidates:
+        return 'sin compilaciones selladas', 0
+    inactive(output)
+    with contextlib.ExitStack() as stack:
+        total = 0
+        verified = []
+        for label in candidates:
+            digest, entries, size = sealed_tree(output, label, stack, True)
+            require(digest == (seals / label).read_text().strip(), 'compilación modificada tras el sellado')
+            verified.extend(entries)
+            total += size
+        require(total >= args.min_kib * 1024, 'por debajo del tamaño mínimo')
+        require(closed_run(directory, cutoff) == output and set(os.listdir(output)) == labels | stored,
+                'cambió la ejecución')
+        for label in candidates:
+            require(verify_build(output / label, adapters / label, cleaning=True),
+                    'falta autorización de retirada')
+        for entry in verified:
+            verify_entry(entry)
+        if args.apply:
+            # Nunca usar rmtree. Una entrada nueva no consta en el inventario y
+            # rmdir se niega a borrar un directorio que dejó de estar vacío.
+            for entry in verified:
+                verify_entry(entry, removing=True)
+                parent, name, _, info = entry
+                remove = os.rmdir if stat.S_ISDIR(info.st_mode) else os.unlink
+                remove(name, dir_fd=parent)
+            for label in candidates:
+                (adapters / label).unlink()
+        status = 'retirada' if args.apply else 'candidata'
+        return f'compilación {status} ({", ".join(candidates)})', total
+
+
 def review(directory, args, seen, shared):
     cutoff = time.time() - args.older_hours * 3600
     output = closed_run(directory, cutoff)
@@ -211,10 +361,7 @@ def review(directory, args, seen, shared):
     stored = set(os.listdir(records))
     require(not stored & set(builds), 'registro duplicado')
     require(names == stored, 'archivos ajenos o inventario incompleto')
-    require(sys.platform == 'linux' and hasattr(fcntl, 'F_SETLEASE') and shutil.which('lsof'),
-            'se necesitan Linux, leases y lsof para comprobar actividad')
-    active = subprocess.run(['lsof', '-nP', '-w', '+D', output], capture_output=True, timeout=20)
-    require(active.returncode == 1 and not active.stdout and not active.stderr, 'actividad o comprobación incierta')
+    inactive(output)
     with contextlib.ExitStack() as stack:
         fd = os.open(output, os.O_DIRECTORY | os.O_NOFOLLOW)
         stack.callback(os.close, fd)
@@ -277,12 +424,20 @@ def main():
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--store', metavar='ETIQUETA')
     target.add_argument('--build-dir', metavar='ADAPTADOR')
+    target.add_argument('--seal-build', metavar='ADAPTADOR')
+    target.add_argument('--builds', action='store_true', help='solo compilaciones desechables selladas')
+    parser.add_argument('--disposable', action='store_true', help='solo al crear con --build-dir')
     target.add_argument('--verify-build', type=Path, metavar='CARPETA')
     target.add_argument('--verified-builds', action='store_true')
     parser.add_argument('--older-hours', type=int, default=168)
     parser.add_argument('--min-kib', type=int, default=0)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    require(not args.disposable or args.build_dir is not None, 'usa --disposable con --build-dir')
+    if args.seal_build is not None:
+        require(not args.apply, 'opciones incompatibles')
+        seal_build(args.seal_build)
+        return
     if args.verified_builds:
         require(not args.apply, 'opciones incompatibles')
         verified_builds()
@@ -296,7 +451,7 @@ def main():
         return
     if args.build_dir is not None:
         require(not args.apply, 'opciones incompatibles')
-        build_dir(args.build_dir)
+        build_dir(args.build_dir, args.disposable)
         return
     if args.store is not None:
         require(not args.apply, 'opciones incompatibles')
@@ -311,6 +466,11 @@ def main():
     shared = set()
     for directory in sorted(base.glob('run.*')):
         try:
+            if args.builds:
+                reason, size = review_builds(directory, args)
+                total += size
+                print(f'{directory.name}: {reason}, {size} bytes')
+                continue
             # Un inventario rechazado no consume los inodos de otros informes.
             seen = set()
             reason, size, builds = review(directory, args, seen, shared)

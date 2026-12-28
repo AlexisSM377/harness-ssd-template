@@ -7,6 +7,8 @@ area=""
 if [ "${1:-}" = --area ]; then
   read -r -a frontend <<<"${FRONTEND_DIRS:-frontend web apps/frontend apps/web}"
   read -r -a backend <<<"${BACKEND_DIRS:-backend api apps/backend apps/api}"
+elif [ "${TEST_MODULES:-0}" = 1 ]; then
+  [ "$#" = 0 ] || exit 1
 else
   [ "$#" = 0 ] && [ -f "$map" ] && [ ! -L "$map" ] || exit 1
 fi
@@ -24,10 +26,16 @@ in_dirs() {
 
 base="${TEST_IMPACT_BASE:-HEAD}"
 [[ "$base" != -* ]] || exit 1
+# Git puede elegir una etiqueta aunque exista una rama homónima. Aceptar
+# solo un OID sin avisos y una única base común.
+oid='^([a-f0-9]{40}|[a-f0-9]{64})$'
+base="$(git -c core.warnAmbiguousRefs=true rev-parse --verify "$base^{commit}" 2>&1)" || exit 1
+[[ "$base" =~ $oid ]] || exit 1
 base="$(git merge-base --all HEAD "$base")" || exit 1
-[[ "$base" != *$'\n'* ]] || exit 1
-changes="$(mktemp "${TMPDIR:-/tmp}/harness-impact.XXXXXX")"
-trap 'rm -f "$changes"' EXIT
+[[ "$base" =~ $oid ]] || exit 1
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/harness-impact.XXXXXX")"
+changes="$scratch/changes"
+trap 'rm -f -- "$changes" "$changes.files"; rmdir -- "$scratch"' EXIT
 prefix="$(git rev-parse --show-prefix)"
 top="$(git rev-parse --show-toplevel)"
 git -C "$top" diff --no-relative --no-renames --name-only -z "$base" -- >"$changes"
@@ -37,7 +45,7 @@ while IFS= read -r -d '' file; do
   [[ "$file" = "$prefix"* ]] || exit 1
   file="${file#"$prefix"}"
   case "$file" in
-    "$map"|init.sh|init.config.sh|scripts/*|.github/*|*.lock|*lock.json|*lock.yaml|package.json|*/package.json|*/Cargo.toml|*/pyproject.toml|*/go.mod|*/go.sum) exit 1 ;;
+    "$map"|docs/test-modules.json|graphify-out/*|lib/harness/*|init.sh|init.config.sh|scripts/*|.github/*|*.lock|*lock.json|*lock.yaml|package.json|*/package.json|Cargo.toml|*/Cargo.toml|pyproject.toml|*/pyproject.toml|go.mod|*/go.mod|go.sum|*/go.sum|composer.json|*/composer.json|*.csproj|*.gradle|*.gradle.kts|*CMakeLists.txt|*.config.*|*.toml|*.ini|*.yml|*.yaml) exit 1 ;;
   esac
   if [ -n "${CRITICAL_PATHS:-}" ]; then
     read -r -a patterns <<<"$CRITICAL_PATHS"
@@ -58,6 +66,10 @@ while IFS= read -r -d '' file; do
     area="$current"
     continue
   fi
+  if [ "${TEST_MODULES:-0}" = 1 ]; then
+    printf '%s\0' "$file" >>"$changes.files"
+    continue
+  fi
   covered=false
   while IFS=$'\t' read -r pattern test_path extra || [ -n "$pattern" ]; do
     case "$pattern" in ''|'#'*) continue ;; esac
@@ -71,6 +83,10 @@ while IFS= read -r -d '' file; do
   done <"$map"
   [ "$covered" = true ] || exit 1
 done <"$changes"
+if [ "${TEST_MODULES:-0}" = 1 ] && [ "${1:-}" != --area ]; then
+  [ -s "$changes.files" ] || exit 1
+  python3 -I lib/harness/impact.py modules "$base" <"$changes.files"
+fi
 if [ "${1:-}" = --area ]; then
   [ -n "$area" ] || exit 1
   printf '%s\n' "$area"

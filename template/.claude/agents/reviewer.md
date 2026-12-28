@@ -18,6 +18,8 @@ disallowedTools: Agent, Edit, NotebookEdit
    dependencia compartida que no se probó, `bash scripts/harness check --fresh`.
 4. `bash scripts/validate-feature-gates <feature> done`: spec aprobada y trazabilidad sin
    pendientes. Mira que los tests citados existen y nombran su requisito.
+   Contrasta cada aserción crítica con el resultado esperado. Un caso omitido
+   o un recibo parcial deja pendiente la verificación final del árbol integrado.
 5. Recorre `CHECKPOINTS.md` con esta guía:
 
 | Checkpoint | Cuándo | Cómo |

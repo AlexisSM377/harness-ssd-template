@@ -1,5 +1,6 @@
 ---
 feature: "<feature-name>"
+evidence: strict
 status: draft        # draft | approved
 tags: [harness, spec]
 ---
@@ -21,6 +22,14 @@ tags: [harness, spec]
 - **R2**: WHILE <estado> THE SYSTEM SHALL <comportamiento>
 - **R3**: IF <condición de error> THEN THE SYSTEM SHALL <manejo>
 - **R4** (solo con interfaz; bórralo si no aplica): WHILE <la lista> está vacía THE SYSTEM SHALL mostrar "<texto en la voz del producto>" y la acción <primera acción>
+
+## Decisiones que cambian las pruebas
+
+> Antes de preguntar, consulta producto, contratos y decisiones previas. Agrupa
+> hasta tres preguntas de alto impacto por ronda. Para dejar una pendiente usa
+> `- [ ] D1 (R1) | ¿Pregunta? | pendiente | pendiente`. Al resolverla, escribe
+> la respuesta y su fuente, marca la casilla y actualiza el requisito asociado.
+> Si no hay decisiones abiertas ni resueltas, se puede eliminar este apartado.
 
 ## Fuera de alcance
 

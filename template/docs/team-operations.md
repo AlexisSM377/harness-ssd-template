@@ -559,7 +559,10 @@ Para incluir commits de una rama de trabajo, configura su rama base.
 
 Si falta cobertura, no hay cambios, faltan pruebas o Git no puede calcular la
 diferencia, se ejecuta la suite completa. El mapa por archivo queda desactivado
-en Full, CI, los trabajadores del equipo y una verificación fresca. El resumen
+en Full, CI y una verificación fresca. Un trabajador del equipo puede usarlo
+en desarrollo solo en `eco` con `HARNESS_TEAM_BASE` conocida y si no se ha
+elegido un área antes. El [modo por módulos](contexto-y-control.md) permite
+incluir consumidores con un mapa explícito y ampliar con Graphify. El resumen
 parcial no sirve como evidencia de cierre. No exportes el modo de desarrollo
 de forma permanente. Para la entrega usa `HARNESS_FRESH=1 bash init.sh`.
 
