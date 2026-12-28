@@ -35,10 +35,31 @@ configure_sccache() {
   export CMAKE_C_COMPILER_LAUNCHER="$tool" CMAKE_CXX_COMPILER_LAUNCHER="$tool"
 }
 
+# Los bloqueos viven en el subshell, no en la sesión del agente ni en un daemon.
+resource_policy() {
+  export HARNESS_RESOURCE_PROFILE HARNESS_RESOURCE_WAIT_SECONDS HARNESS_RESOURCE_RAM_MIB
+  export HARNESS_RESOURCE_DISK_MIB HARNESS_RESOURCE_GROWTH_MIB HARNESS_RESOURCE_LOAD_PERCENT
+  export WORKER_JOBS TEAM_CACHE_DIRS HARNESS_SCCACHE HARNESS_SCCACHE_DIR
+  python3 -I lib/harness/workload.py "$@"
+}
+
+resource_open() {
+  resource_policy prepare || return "$?"
+  exec 8<"$HOME/.harness-workloads/slot-1" 9<"$HOME/.harness-workloads/slot-2" || return 75
+}
+
 worker_limits() {
   configure_sccache || return 1
+  local jobs="${WORKER_JOBS:-1}" cpu="${WORKER_CPU_SECONDS:-0}" mem="${WORKER_VMEM_MIB:-0}" grant
+  if [ "${HARNESS_RESOURCE_PROFILE:-off}" != off ]; then
+    resource_open || return "$?"
+    grant="$(resource_policy enter)" || return "$?"
+    read -r jobs HARNESS_RESOURCE_LEASE <<<"$grant" || return 75
+    export HARNESS_RESOURCE_LEASE
+    export CARGO_BUILD_JOBS="$jobs" CMAKE_BUILD_PARALLEL_LEVEL="$jobs" HARNESS_BUILD_JOBS="$jobs"
+    export GOMAXPROCS="$jobs" DOTNET_PROCESSOR_COUNT="$jobs" RUST_TEST_THREADS="$jobs" CTEST_PARALLEL_LEVEL="$jobs"
+  fi
   [ -n "${HARNESS_WORKER:-}" ] || return 0
-  local jobs="${WORKER_JOBS:-1}" cpu="${WORKER_CPU_SECONDS:-0}" mem="${WORKER_VMEM_MIB:-0}"
   if ! [[ "$jobs" =~ ^[1-9][0-9]{0,4}$ && "$cpu" =~ ^(0|[1-9][0-9]{0,8})$ && "$mem" =~ ^(0|[1-9][0-9]{0,8})$ ]]; then
     echo "Límites de trabajador inválidos en init.config.sh" >&2
     return 1

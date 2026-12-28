@@ -26,6 +26,17 @@ metric() { # feature fase segundos código bytes_de_salida
 
 file_bytes() { wc -c <"$1" 2>/dev/null | tr -d ' ' || printf 0; }
 
+# Leer la política del coordinador, sin ejecutar la configuración de la copia.
+install_resources() {
+  local key value
+  for key in HARNESS_RESOURCE_PROFILE HARNESS_RESOURCE_WAIT_SECONDS HARNESS_RESOURCE_RAM_MIB \
+    HARNESS_RESOURCE_DISK_MIB HARNESS_RESOURCE_GROWTH_MIB HARNESS_RESOURCE_LOAD_PERCENT; do
+    value="$(config_value "$key" strict)" || return 1
+    if [ -n "$value" ]; then printf -v "$key" '%s' "$value"; fi
+    if [ "${HARNESS_RESOURCE_PROFILE:-off}" = off ]; then break; fi
+  done
+}
+
 # Instala las dependencias en una copia nueva. Al integrar no se llama: ahí
 # instala ./init.sh, una sola vez por candidato.
 run_install() { # feature
@@ -41,12 +52,15 @@ run_install() { # feature
   limit="$(config_value LOG_MAX_KIB)"
   output="$(run_output "$1")" || die "salidas sin verificar"
   guard_policy || die "revisa los límites de disco"
-  (HARNESS_SCCACHE="$(config_value HARNESS_SCCACHE)" &&
+  (install_resources &&
+    HARNESS_SCCACHE="$(config_value HARNESS_SCCACHE)" &&
     HARNESS_SCCACHE_DIR="$(config_value HARNESS_SCCACHE_DIR)" &&
     HARNESS_SCCACHE_SIZE="$(config_value HARNESS_SCCACHE_SIZE)" &&
     export HARNESS_SCCACHE HARNESS_SCCACHE_DIR HARNESS_SCCACHE_SIZE &&
     cd "$path" && export HARNESS_RUN_DIR="$output" && HARNESS_WORKER="$(sget "$1" slot)" && export HARNESS_WORKER &&
-    WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits && guard_command bash -e -o pipefail -c "$cmd") </dev/null 2>&1 |
+    WORKER_JOBS="$jobs" WORKER_CPU_SECONDS="$cpu" WORKER_VMEM_MIB="$mem" worker_limits &&
+    if [ "${HARNESS_RESOURCE_PROFILE:-off}" = off ]; then guard_command bash -e -o pipefail -c "$cmd"
+    else guard_command bash -e -o pipefail -c "$cmd" 8<&- 9<&-; fi) </dev/null 2>&1 |
     LOG_MAX_KIB="$limit" bounded_log "$path/.agent-team/install.log" || code=$?
   record_output "$1" .agent-team/install.log
   metric "$1" install "$(($(date +%s) - began))" "$code" "$(file_bytes "$path/.agent-team/install.log")"

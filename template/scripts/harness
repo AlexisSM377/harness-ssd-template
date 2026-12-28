@@ -13,6 +13,8 @@
 #                               los demás equivale a --fresh --affected --brief.
 #   harness check --no-tests    Estado, build, lint y tipos sin pruebas. Es una
 #                               comprobación rápida: no sirve para entregar.
+#   harness resources [--json]  Capacidad y plazas de esta cuenta.
+#   harness run -- orden …      Ejecuta una tarea con el presupuesto compartido.
 #   harness setup [--apply]     Detecta los comandos del proyecto (instalar, build,
 #                               tests, lint), los prueba y guarda los que funcionan.
 #   harness profile [nombre]    Muestra el perfil, o lo cambia: eco, lite,
@@ -46,7 +48,7 @@ set -euo pipefail
 ROOT="${HARNESS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$ROOT"
 
-usage() { sed -n '2,43p' "$ROOT/scripts/harness" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^#   harness help/p' "$ROOT/scripts/harness" | sed 's/^# \{0,1\}//'; }
 
 query() { bash scripts/feature-list-query "$@"; }
 
@@ -192,7 +194,7 @@ cmd_check() {
 
 cmd_doctor() {
   local code=0 module
-  for module in artifacts context dashboard evidence gateway impact limits monitor providers reports routing skills starter statements subscriptions supervisor unittest_tap visual; do
+  for module in artifacts capacity context dashboard evidence gateway impact limits monitor providers reports routing skills starter statements subscriptions supervisor unittest_tap visual workload; do
     if [ ! -s "lib/harness/$module.py" ]; then
       echo "Instalación incompleta. Falta lib/harness/$module.py. Revisa --upgrade --repair-modules --dry-run."
       code=1
@@ -267,7 +269,7 @@ try_command() { # opción orden formato → DETAIL
   local began=$SECONDS folder count
   folder="$(mktemp -d "${TMPDIR:-/tmp}/harness-setup.XXXXXX")"
   DETAIL=""
-  if ! (export HARNESS_TEST_REPORT="$folder/results"; bash -e -o pipefail -c "$2") >"$folder/log" 2>&1 </dev/null; then
+  if ! (export HARNESS_TEST_REPORT="$folder/results"; bash scripts/harness run -- bash -e -o pipefail -c "$2") >"$folder/log" 2>&1 </dev/null; then
     DETAIL="$(tail -n 12 "$folder/log")"
     DETAIL="${DETAIL:-Terminó con error sin escribir nada}"
   elif [ "$1" = TEST_CMD ] && ! count="$(bash scripts/validate-test-report "$3" "$folder/results" 2>&1)"; then
@@ -442,6 +444,25 @@ case "$command" in
     if [ "${1:-}" = --json ]; then exec bash scripts/agent-team status --json; fi
     cmd_status ;;
   check) cmd_check "$@" ;;
+  resources|run)
+    # Igual que init.sh, conserva la vigilancia del coordinador en cada terminal.
+    if [ "$command" = run ] && [ -n "${HARNESS_WORKER:-}" ] && [ -n "${HARNESS_RUN_DIR:-}" ] &&
+       [ -n "${HARNESS_GUARD_MIN:-}" ] && [ "${HARNESS_SUPERVISED:-0}" != 1 ]; then
+      exec python3 -I lib/harness/supervisor.py bash scripts/harness run "$@"
+    fi
+    # shellcheck source=/dev/null
+    source ./init.config.sh
+    source ./scripts/worker-runtime
+    if [ "$command" = resources ]; then
+      resource_open
+      resource_policy status "$@"
+    else
+      if [ "${1:-}" != -- ] || [ "$#" -lt 2 ]; then echo "uso: harness run -- programa [argumentos]" >&2; exit 2; fi
+      shift
+      worker_limits
+      # El proceso real recibe las señales y conserva su plaza durante la ejecución.
+      exec -- "$@"
+    fi ;;
   profile|perfil) cmd_profile "$@" ;;
   context|contexto)
     command -v python3 >/dev/null 2>&1 || { echo "harness context necesita python3" >&2; exit 1; }
