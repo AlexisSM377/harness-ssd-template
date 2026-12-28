@@ -109,12 +109,49 @@ own_model() {
   [ "$(config_value TEAM_MODEL_ROUTING)" = 1 ] && grep -Eq "\"$1\"[[:space:]]*:" docs/team-models.json 2>/dev/null
 }
 
+# El host puede tener muchos más recursos que la sesión dentro de un
+# contenedor o una unidad de systemd. Solo se aplican límites que se lean.
+group_limits() { # cpu|ram total ruta-grupo raíz
+  local item="$1" total="$2" dir="$3" root="$4" quota period current available
+  while [[ "$dir" = "$root/"* || "$dir" = "$root" ]]; do
+    if [ "$item" = cpu ]; then
+      if [ -r "$dir/cpu.max" ] && read -r quota period <"$dir/cpu.max" &&
+         [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[1-9][0-9]*$ ]]; then
+        available=$((quota / period))
+        [ "$available" -gt 0 ] || available=1
+        if [ "$available" -lt "$total" ]; then total="$available"; fi
+      fi
+    elif [ -r "$dir/memory.max" ] && [ -r "$dir/memory.current" ] &&
+         read -r quota <"$dir/memory.max" && read -r current <"$dir/memory.current" &&
+         [[ "$quota" =~ ^[0-9]+$ && "$current" =~ ^[0-9]+$ ]]; then
+      available=$(( (quota - current) / 1048576 ))
+      [ "$available" -ge 0 ] || available=0
+      if [ "$available" -lt "$total" ]; then total="$available"; fi
+    fi
+    dir="${dir%/*}"
+  done
+  printf '%s\n' "$total"
+}
+
+effective_capacity() {
+  local group root=/sys/fs/cgroup
+  if [ -f "$root/cgroup.controllers" ] && [ -r /proc/self/cgroup ]; then
+    group="$(sed -n 's/^0:://p' /proc/self/cgroup)"
+    if [[ "$group" = /* && "/$group/" != */../* ]]; then
+      group_limits "$1" "$2" "$root${group%/}" "$root"
+      return
+    fi
+  fi
+  printf '%s\n' "$2"
+}
+
 # Núcleos de la máquina (vacío si no se sabe)
 cpu_count() {
   local n="${AGENT_TEAM_CPUS:-}"
   [ -n "$n" ] || n="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || true)"
   case "$n" in ''|*[!0-9]*|0) return 0 ;; esac
-  printf '%s\n' "$n"
+  if [ -n "${AGENT_TEAM_CPUS:-}" ]; then printf '%s\n' "$n"
+  else effective_capacity cpu "$n"; fi
 }
 
 # Agentes a la vez: los que aprobó el humano, sin pasar de un agente por

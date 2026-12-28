@@ -165,3 +165,99 @@ git -c core.excludesFile="$PWD/.graphifyignore" check-ignore -q --no-index lib/h
 if git -c core.excludesFile="$PWD/.graphifyignore" check-ignore -q --no-index scripts/propio.py; then fail 'se excluye código del proyecto'; fi
 
 echo 'PASS: contexto, índice y grafo'
+
+# El límite de presentación nunca decide qué rutas y notas se relacionan.
+mkdir -p modulo
+for i in {1..20}; do printf 'base\n' >"modulo/f$i.py"; done
+cat >feature_list.json <<'JSON'
+[{"id":1,"name":"pagos","status":"in_progress","files_affected":["modulo/*"]}]
+JSON
+for i in {1..12}; do
+  printf -- '---\nresumen: Nota general %s\nfeatures: [pagos]\n---\n' "$i" >"docs/notas/g$i.md"
+done
+cat >docs/notas/z.md <<'MD'
+---
+resumen: Dato de f9
+archivos: [modulo/f9.py]
+fuente: revisión local
+sustituye: [anterior]
+---
+MD
+printf -- '---\nresumen: No vigente\nfeatures: [pagos]\nvigente_hasta: 2001-01-01\n---\n' >docs/notas/vieja.md
+printf -- '---\nresumen: Dato antiguo\nfeatures: [pagos]\n---\n' >docs/notas/anterior.md
+git add -A && git commit -qm base
+echo 'def cobrar(total): return total' > modulo/f9.py
+context pagos || fail 'contexto del cambio local'
+has 'modulo/f9.py'
+has 'Dato de f9'
+hasnt 'No vigente'
+hasnt 'Dato antiguo'
+has 'anterior.md'
+has '--all'
+git commit -qam cambio
+context pagos reviewer --since HEAD~1 --explain --symbol cobrar || fail 'contexto para el equipo'
+has 'modulo/f9.py'
+has 'cobrar'
+has 'L1'
+has 'Dato de f9'
+has 'revisión local'
+has 'R2'
+has 'modificado'
+context pagos --all || fail 'índice ampliado'
+has 'modulo/f9.py'
+has 'Nota general 12'
+has 'Dato de f9'
+hasnt 'No vigente'
+hasnt 'Dato antiguo'
+context pagos --budget 20 --reglas || fail 'presupuesto estrecho'
+has 'Nunca leas secretos'
+has '**R1**: WHEN'
+has '**R2**: IF'
+has 'presupuesto'
+hasnt 'Nota general'
+context pagos --budget 500 || fail 'presupuesto con margen'
+[ "$(wc -c <"$OUT")" -le 2000 ] || fail 'superó el presupuesto con margen'
+has '**R1**: WHEN'
+has 'con dos decimales'
+has '**R2**: IF'
+has '--all'
+echo 'def cobrar_secreto(): pass' > modulo/.env
+ln -s .env modulo/enlace.py
+echo 'def caso_nuevo(): pass' > modulo/nuevo.py
+context pagos --all --symbol cobrar_secreto || fail 'archivos nuevos y enlaces'
+has 'modulo/nuevo.py'
+hasnt 'modulo/.env'
+hasnt 'modulo/enlace.py'
+context pagos --failed modulo/f8.py || fail 'prueba fallida'
+has 'modulo/f8.py'
+for option in '--budget -1' '--budget abc' '--since inexistente' '--since --version' '--symbol .*' '--failed ../x'; do
+  # shellcheck disable=SC2086
+  if context pagos $option; then fail "aceptó $option"; fi
+done
+echo 'PASS: contexto por cambio, presupuesto, señales y vigencia de notas'
+
+# El resumen enlaza los casos declarados sin acreditarlos y conserva decisiones.
+printf '\n- [x] D1 (R1) | ¿Redondear? | Sí | ADR-12\n' >>specs/pagos/requirements.md
+printf '| R1 | modulo/f8.py::test_R1; modulo/f9.py::test_otro | abc |\n' >specs/pagos/traceability.md
+context pagos --failed modulo/f8.py || fail 'relación entre caso y requisito'
+has 'R1 · `modulo/f8.py::test_R1`'
+hasnt 'test_otro'
+context pagos --budget 10 || fail 'las decisiones son obligatorias'
+has 'D1 (R1)'
+
+# El consumidor entra aunque esté al final de la lista, salvo si el grafo es obsoleto.
+echo otro >>modulo/f1.py
+cat > graphify-out/graph.json <<JSON
+{"built_at_commit":"$(git rev-parse HEAD)",
+ "nodes":[{"id":"a","source_file":"modulo/f1.py"},{"id":"b","source_file":"modulo/f8.py"}],
+ "links":[{"source":"b","target":"a"}]}
+JSON
+context pagos --explain || fail 'consumidor de un cambio'
+has 'modulo/f8.py` · 1 líneas · usa: modulo/f1.py · consumidor'
+sed 's/"built_at_commit":"[a-f0-9]*"/"built_at_commit":"0000000000"/' graphify-out/graph.json >"$TMP_DIR/sin-base"
+cat "$TMP_DIR/sin-base" >graphify-out/graph.json
+context pagos --explain || fail 'grafo obsoleto'
+has 'Grafo de otra revisión'
+hasnt 'usa: modulo/f1.py'
+
+echo 'PASS: decisiones, trazabilidad local y consumidores'

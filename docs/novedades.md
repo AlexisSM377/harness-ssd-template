@@ -1,5 +1,20 @@
 # Novedades
 
+## En revisión, sin publicar
+
+- La selección de contexto prioriza cambios y notas pertinentes, con presupuesto
+  por rol y búsqueda de símbolos.
+- Las specs nuevas vinculan requisitos, decisiones, commits e informes de casos.
+  Consulta la [migración de evidencia](../template/docs/specs.md#evidencia-por-caso).
+- Se pueden habilitar [pruebas por módulos, recibos ampliados, comparación de skills
+  y restricciones de envío](../template/docs/contexto-y-control.md).
+- El equipo incorpora reservas por volumen y [retirada optativa de salidas
+  desechables](../template/docs/resources.md). Se puede comparar HTML estático
+  con referencias aprobadas mediante [Playwright local](../template/docs/visual.md).
+- El [observador opcional](../template/docs/monitor.md) sigue el estado de CI por
+  commit. Las correcciones requieren configuración expresa y quedan en un parche.
+- Las partes de entrega de la plantilla se equilibran según tiempos históricos.
+
 ## v2.2.0 (24 de diciembre de 2026)
 
 Desde la `v2.1.0`. Cómo pasar a ella: [actualizar.md](actualizar.md).

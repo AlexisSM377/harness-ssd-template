@@ -19,6 +19,11 @@ entrada de la feature, sus dependencias, las notas y las líneas de cada documen
 - `docs/architecture.md`: cada requisito tiene que caber en sus capas.
 - Si la feature es ambigua, pide un `progress/explore_<feature>.md`.
 
+Antes de pedir aprobación, busca decisiones ya tomadas y agrupa hasta tres
+preguntas críticas por tanda. Registra cada duda pendiente en requirements.md
+con su R y su D. Solo marca la decisión como resuelta con respuesta y fuente,
+según `docs/specs.md`. Conserva `evidence: strict` en las specs nuevas.
+
 ## Qué entregas
 
 Copia `specs/_template/` a `specs/<feature>/` y rellena:

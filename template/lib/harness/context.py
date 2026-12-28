@@ -3,6 +3,8 @@
 Solo lee archivos del proyecto. En lugar de copiar documentos, dice qué hay en
 cada uno y en qué líneas, para que un agente abra la parte que necesita.
 """
+import argparse
+from datetime import date
 import fnmatch
 import json
 import os
@@ -129,27 +131,69 @@ def requirements(text):
     return ['\n'.join(item) for item in found]
 
 
-def pending(feature):
-    text = read(f'specs/{feature}/traceability.md')
-    rows = re.findall(r'^\|\s*(R[^|]*?)\s*\|(.*)$', text, re.M)
-    return [name for name, rest in rows if 'pendiente' in rest.lower()]
+def trace(feature):
+    for number, line in enumerate(read(f'specs/{feature}/traceability.md').splitlines(), 1):
+        cells = [part.strip() for part in line.split('|')]
+        if len(cells) >= 4 and not cells[0] and re.fullmatch(r'R[0-9]+', cells[1]):
+            yield number, cells[1], cells[2], cells[3]
 
 
 def covers(pattern, path):
-    pattern, path = pattern.rstrip('/'), path.rstrip('/')
+    pattern = pattern.removeprefix('./').rstrip('/')
+    path = path.removeprefix('./').rstrip('/')
     return (fnmatch.fnmatch(path, pattern) or path.startswith(pattern+'/')
             or pattern.startswith(path+'/'))
 
 
-def notes():
-    found = []
+def notes(name=None, paths=(), changed=(), explain=False):
+    """La vigencia y las sustituciones se aplican solo dentro del mismo alcance."""
+    found = {}
+    today = date.today()
+    others = 0
     for path in sorted(NOTES.glob('*.md')) if NOTES.is_dir() else ():
-        if path.name == 'README.md':
+        if path.name == 'README.md' or path.is_symlink():
             continue
         data = properties(read(path))
         summary = short(data.get('resumen') or path.stem.replace('-', ' '), 180)
-        found.append((path, summary, many(data.get('archivos', '')), many(data.get('features', ''))))
-    return found
+        try:
+            if data.get('vigente_hasta') and date.fromisoformat(data['vigente_hasta']) < today:
+                continue
+        except ValueError:
+            summary = 'Vigencia inválida, revisar antes de usar: '+summary
+        patterns = many(data.get('archivos', ''))
+        targeted = name in many(data.get('features', ''))
+        direct = any(covers(pattern, file) for pattern in patterns for file in changed)
+        if name and not (direct or targeted or any(covers(pattern, file)
+                                                 for pattern in patterns for file in paths)):
+            others += 1
+            continue
+        if explain and data.get('fuente'):
+            summary += ' · fuente: '+short(data['fuente'], 100)
+        try:
+            recent = date.fromisoformat(data.get('fecha', '')).toordinal()
+        except ValueError:
+            recent = 0
+        rank = (not direct, not targeted, -recent, path)
+        previous = [item.removesuffix('.md') for item in many(data.get('sustituye', ''))]
+        found[path.stem] = (rank, path, summary, previous)
+    # Un enlace circular o un antecedente desconocido no debe ocultar todas las notas.
+    replaced = {old for _, _, _, prior in found.values() for old in prior}
+    stack = list(found.keys() - replaced)
+    hidden = set()
+    while stack:
+        for old in found[stack.pop()][3]:
+            if old in found and old not in hidden:
+                hidden.add(old)
+                stack.append(old)
+    active = []
+    for key, (rank, path, summary, prior) in found.items():
+        if key in hidden:
+            continue
+        links = [str(found[k][1]) for k in prior if k in found and k != key]
+        if links:
+            summary += ' · sustituye a '+listed(links)
+        active.append((rank, path, summary))
+    return [(path, summary) for _, path, summary in sorted(active)], others
 
 
 def neighbours():
@@ -160,7 +204,7 @@ def neighbours():
         uses, used = {}, {}
         for edge in data.get('links') or data.get('edges') or []:
             origin, target = where.get(edge['source'], ''), where.get(edge['target'], '')
-            if origin and target and origin != target:
+            if origin != target and safe_path(origin) and safe_path(target):
                 uses.setdefault(origin, {})[target] = None
                 used.setdefault(target, {})[origin] = None
         return uses, used, str(data.get('built_at_commit') or '')
@@ -174,34 +218,153 @@ def listed(items, limit=6):
     return ', '.join(items[:limit])+rest
 
 
-def code(patterns):
-    if not patterns:
-        return []
-    tracked = git('ls-files', '-co', '--exclude-standard').split('\n')
-    files, missing = [], []
+def safe_path(path):
+    if not isinstance(path, str) or not path or any(ord(c) < 32 for c in path):
+        return False
+    p = Path(path.lower())
+    private = {'.git', '.ssh', '.agent-team', '.harness-logs', 'id_rsa', 'id_ed25519',
+               '.npmrc', '.netrc', 'credentials.json'}
+    return (not p.is_absolute() and '..' not in p.parts and not private.intersection(p.parts)
+            and not any(part.startswith('.env') for part in p.parts)
+            and p.suffix.lower() not in ('.pem', '.key', '.p12', '.pfx'))
+
+
+def available(path):
+    p = Path(path)
+    return (safe_path(path) and not p.is_symlink() and not any(d.is_symlink() for d in p.parents)
+            and p.is_file())
+
+
+def local_files(patterns, since, failed):
+    """La misma expansión de Git sirve para el resumen y para todas las notas."""
+    if not (patterns or since or failed):
+        return [], [], set()
+    base = 'HEAD'
+    if since:
+        if since.startswith('-'):
+            raise ValueError
+        ref = git('rev-parse', '--verify', since+'^{commit}').strip()
+        base = git('merge-base', 'HEAD', ref).strip() if ref else ''
+        if not base:
+            sys.exit('No se pudo resolver la base de --since. Revisa la referencia y el historial.')
+    files = git('ls-files', '-c', '-z').split('\0')
+    new = git('ls-files', '-o', '--exclude-standard', '-z').split('\0')
+    changed = set(git('diff', '--relative', '--no-renames', '--name-only', '-z', base, '--', '.').split('\0'))
+    changed.update(new)
+    selected = {}
+    missing = []
+    candidates = files + new
     for pattern in patterns:
-        hits = [path for path in tracked if path and covers(pattern, path) and Path(path).is_file()]
-        files += [path for path in hits if path not in files]
-        if not hits:
+        hits = [p for p in candidates if p and covers(pattern, p) and available(p)]
+        selected.update(dict.fromkeys(hits))
+        if not hits and safe_path(pattern):
             missing.append(pattern)
-    uses, used, commit = neighbours()
+    if not patterns and since:
+        selected.update(dict.fromkeys(p for p in candidates if p in changed and available(p)))
+    if failed:
+        if failed not in candidates or not available(failed):
+            sys.exit('--failed necesita una ruta de prueba local visible para Git.')
+        selected[failed] = None
+    return list(selected), missing, changed.intersection(selected)
+
+
+def locations(symbol, files, expanded):
+    """Referencias de texto en el ámbito de la tarea. No copiar cuerpos ni logs."""
+    pattern = re.compile(r'(?<!\w)' + re.escape(symbol) + r'(?!\w)')
+    count = 0
+    for path in files:
+        if Path(path).stat().st_size > 1024*1024:
+            continue
+        for n, line in enumerate(read(path).splitlines(), 1):
+            if pattern.search(line):
+                yield f'- `{symbol}` · `{path}` L{n}'
+                count += 1
+                if count == 3 and not expanded:
+                    return
+                break
+
+
+def code(files, missing, changed, options):
+    uses, used, commit = neighbours() if files else ({}, {}, '')
+    warning = ''
+    if uses:
+        known = re.fullmatch('[0-9a-f]{7,64}', commit)
+        if known and not git('rev-parse', 'HEAD').strip().startswith(commit):
+            warning = 'Grafo de otra revisión. Confirma las relaciones con una búsqueda.'
+            uses, used = {}, {}
+        elif not known or changed:
+            warning = 'Relaciones sin confirmar. Verifica las rutas que hayan cambiado.'
+    consumers = {p for item in changed for p in used.get(item, ())}
+
+    def rank(path):
+        if path == options.failed:
+            return 0
+        if path in changed:
+            return 1
+        if path in consumers:
+            return 2
+        return 3
+
+    files.sort(key=rank)
     lines = []
-    for path in files[:15]:
-        text = f'- `{path}` · {len(read(path).splitlines())} líneas'
+    if warning:
+        lines.append('- '+warning)
+    labels = ('prueba fallida', 'modificado o nuevo', 'consumidor', 'ruta prevista')
+    for path in (files if options.all else files[:15]):
+        if Path(path).stat().st_size <= 1024*1024:
+            detail = f'{len(read(path).splitlines())} líneas'
+        else:
+            detail = size(path)
+        line = f'- `{path}` · {detail}'
         if used.get(path):
-            text += f' · lo usan: {listed(used[path])}'
+            line += f' · lo usan: {listed(used[path])}'
         if uses.get(path):
-            text += f' · usa: {listed(uses[path])}'
-        lines.append(text)
-    if len(files) > 15:
-        lines.append(f'- y {len(files)-15} archivos más en esas rutas')
+            line += f' · usa: {listed(uses[path])}'
+        if options.explain:
+            line += ' · '+labels[rank(path)]
+        lines.append(line)
+    if not options.all and len(files) > 15:
+        lines.append(f'- y {len(files)-15} archivos más en esas rutas. Ver con `--all`.')
     if missing:
-        lines.append(f'- Por crear: {listed(missing, 12)}')
-    if files and re.fullmatch('[0-9a-f]{7,64}', commit):
-        behind = git('rev-list', '--count', f'{commit}..HEAD').strip()
-        if behind not in ('', '0'):
-            lines.append(f'- Relaciones de hace {behind} commits: confírmalas con una búsqueda.')
+        lines.append('- Por crear: '+listed(missing, len(missing) if options.all else 12)
+                     + (' · ver `--all`' if not options.all and len(missing) > 12 else ''))
     return lines
+
+
+def pack(out, sections, options):
+    """El objetivo limita solo el contexto opcional. Nunca corta un requisito."""
+    def length(lines):
+        return sum(len(line.encode('utf8')) + 1 for line in lines)
+
+    if options.explain:
+        out += ['', '## Selección', '',
+                f'- Base: `{options.since or "HEAD"}`. Primero la prueba indicada, cambios y consumidores.',
+                '- Notas por cambios, tarea y fecha. Estimación de tokens por bytes UTF-8/4.']
+    if not options.budget:
+        for heading, lines in sections:
+            if lines:
+                out.extend(['', heading, '', *lines])
+        return '\n'.join(out)+'\n'
+    notice = ['', 'Contexto opcional reducido por presupuesto. Amplía con `--all`.']
+    remaining = 4*options.budget - length(out) - length(notice)
+    if remaining < 0:
+        out += ['', 'Preserva los requisitos aunque excedan el presupuesto. Divide la tarea o usa `--all`.']
+    else:
+        skipped = False
+        for title, lines in sections:
+            heading = ['', title, '']
+            for line in lines:
+                cost = length(heading)+length([line])
+                if cost > remaining:
+                    skipped = True
+                    continue
+                remaining -= cost
+                out.extend(heading)
+                out.append(line)
+                heading = []
+        if skipped:
+            out += notice
+    return '\n'.join(out)+'\n'
 
 
 def rules():
@@ -214,7 +377,7 @@ def rules():
     return [], ''
 
 
-def specification(name, role, text):
+def specification(name, role, text, rows):
     spec = Path('specs')/name
     date = re.search(r'\[[xX]\]\s+Aprobado por humano\s+\(fecha:\s*(\d{4}-\d{2}-\d{2})\)', text)
     out = ['', f'## Requisitos ({spec}/requirements.md)', '',
@@ -223,8 +386,11 @@ def specification(name, role, text):
     extra = outline(spec/'requirements.md', ('requisitos', 'aprobación'))
     if extra:
         out += ['', f'También en ese archivo: {extra}']
-    left = pending(name)
-    if role == 'implementer' and left:
+    decisions = [line for line in text.splitlines() if re.match(r'\s*[-*]\s+\[[ xX]\]\s+D[0-9]+\b', line)]
+    if decisions:
+        out += ['', 'Decisiones del producto', *decisions]
+    left = [rid for _, rid, test, ref in rows if 'pendiente' in (test+ref).lower()]
+    if role != 'spec_author' and left:
         out += ['', f'Pendientes según `{spec}/traceability.md`: {listed(left, 30)}']
     design = spec/'design.md'
     if design.is_file():
@@ -232,19 +398,22 @@ def specification(name, role, text):
     return out
 
 
-def packet(name, role, with_rules):
-    if role not in ROLES:
-        raise ValueError
+def packet(name, role, options):
     everything = features()
     item, = [f for f in everything if f.get('name') == name]
     states = {f.get('name'): f.get('status') for f in everything}
     paths = [str(path) for path in item.get('files_affected') or []]
     text = read(f'specs/{name}/requirements.md')
     priority = f' · prioridad {item["priority"]}' if item.get('priority') else ''
-    out = [f'# Contexto de {name} · {role}', '',
-           'Sale de los archivos del proyecto. Lo que aparece aquí no hace falta volver a',
-           'leerlo. De los documentos, abre solo las líneas que necesites.', '',
-           '## Feature', '', f'- Estado {item.get("status")}{priority}']
+    # Prefijo estable para el mismo rol, incluso al cambiar de tarea.
+    out = []
+    leads, where = rules() if options.reglas else ([], '')
+    if leads:
+        out += [f'## Reglas duras (detalle en AGENTS.md {where})', '',
+                *[f'- {lead}' for lead in leads], '']
+    out += [f'# Contexto de {name} · {role}', '',
+            'Abre solo las líneas que necesites. Comprueba los supuestos antes de usarlos.', '',
+            '## Feature', '', f'- Estado {item.get("status")}{priority}']
     if item.get('description'):
         out.append(f'- {short(item["description"], 400)}')
     for other in item.get('depends_on') or []:
@@ -252,43 +421,49 @@ def packet(name, role, with_rules):
         out.append(f'- Depende de {other} ({states.get(other)})'
                    + (f': `{path}`' if Path(path).is_file() else ''))
     if role == 'spec_author' or not text:
-        out += [f'- Criterio: {short(line, 300)}' for line in item.get('acceptance_criteria') or []]
+        out += [f'- Criterio: {line}' for line in item.get('acceptance_criteria') or []]
+    rows = list(trace(name))
     if text:
-        out += specification(name, role, text)
+        out += specification(name, role, text, rows)
 
-    lines = code(paths)
-    if lines:
-        out += ['', '## Código previsto', '', *lines]
-
+    files, missing, changed = local_files(paths, options.since, options.failed)
+    code_lines = code(files, missing, changed, options)
+    selected = []
+    if options.failed or options.explain:
+        links = []
+        for number, rid, tests, _ in rows:
+            for ref in tests.split(';'):
+                file, _, case = ref.strip().strip('`').partition('::')
+                if safe_path(file) and case and (not options.failed or file == options.failed):
+                    links.append(f'- {rid} · `{file}::{short(case)}` · `specs/{name}/traceability.md` L{number}')
+        selected.append(('## Casos declarados (requieren verificación)', links))
+    if options.symbol:
+        hits = list(locations(options.symbol, files, options.all))
+        selected.append(('## Referencias locales', hits or ['Sin coincidencias en las rutas consultadas.']))
     if role != 'spec_author':
         reports = [Path(f'progress/{kind}_{name}.md') for kind in ('impl', 'review')]
-        existing = [f'- `{path}` ({size(path)})' for path in reports if path.is_file()]
-        if existing:
-            out += ['', '## Informes de esta feature', '', *existing]
+        selected.append(('## Informes de esta feature',
+                         [f'- `{p}` ({size(p)})' for p in reports if p.is_file()]))
+    selected.append(('## Código previsto', code_lines))
 
-    related, others = [], 0
-    for path, summary, patterns, names in notes():
-        if name in names or any(covers(pattern, file) for pattern in patterns for file in paths):
-            related.append(f'- `{path}`: {summary}')
-        else:
-            others += 1
-    if related or others:
-        out += ['', '## Notas del equipo', '', *related[:10]]
-        if others:
-            out.append(f'- Hay {others} más sin relación directa. Búscalas con: grep -ril <tema> {NOTES}')
+    if options.failed:
+        changed.add(options.failed)
+    related, others = notes(name, paths+files, changed, options.explain)
+    lines = [f'- `{path}`: {summary}' for path, summary in related]
+    if not options.all and len(lines) > 10:
+        lines = lines[:10]+[f'- {len(lines)-10} notas relacionadas más. Ver con `--all`.']
+    if others:
+        lines.append(f'- Hay {others} más sin relación directa. Búscalas con: grep -ril <tema> {NOTES}')
+    selected.append(('## Notas del equipo', lines))
 
-    out += ['', '## Documentos: abre solo lo que haga falta', '']
+    docs = []
     for path in DOCUMENTS[role]:
         if Path(path).is_file():
             state = properties(read(path)).get('status', '')
-            out.append(f'- `{path}`: {state}, sin contenido que leer' if state in UNDEFINED else
-                       f'- `{path}` ({size(path)}): {outline(path)}')
-
-    leads, where = rules() if with_rules else ([], '')
-    if leads:
-        out += ['', f'## Reglas duras (detalle en AGENTS.md {where})', '',
-                *[f'- {lead}' for lead in leads]]
-    return '\n'.join(out)+'\n'
+            docs.append(f'- `{path}`: {state}, sin contenido que leer' if state in UNDEFINED else
+                        f'- `{path}` ({size(path)}): {outline(path)}')
+    selected.append(('## Documentos: abre solo lo que haga falta', docs))
+    return pack(out, selected, options)
 
 
 def link(path, label):
@@ -322,10 +497,10 @@ def index():
     out += opened or ['Ninguna.']
     if groups['done']:
         out += ['', '## Terminadas', '', ' · '.join(named(f.get('name')) for f in groups['done'])]
-    found = notes()
+    found, _ = notes()
     if found:
         out += ['', '## Notas: decisiones y lecciones', '',
-                *[f'- {link(path, path.stem)}: {summary}' for path, summary, _, _ in found]]
+                *[f'- {link(path, path.stem)}: {summary}' for path, summary in found]]
     out += ['', '## Documentos', '']
     for path in sorted(Path('docs').glob('*.md')):
         if path != INDEX:
@@ -360,20 +535,39 @@ def vault():
 
 
 def main(args):
-    with_rules = '--reglas' in args
-    args = [arg for arg in args if arg != '--reglas']
-    if args == ['--obsidian']:
+    parser = argparse.ArgumentParser(prog='harness context', allow_abbrev=False)
+    parser.add_argument('feature', nargs='?')
+    parser.add_argument('role', nargs='?', choices=ROLES, default='implementer')
+    parser.add_argument('--reglas', action='store_true')
+    parser.add_argument('--obsidian', action='store_true')
+    parser.add_argument('--since', metavar='REF', help='priorizar cambios desde la base común')
+    parser.add_argument('--failed', metavar='RUTA', help='priorizar esta prueba fallida')
+    parser.add_argument('--symbol', metavar='NOMBRE', help='localizar un símbolo en las rutas de la tarea')
+    parser.add_argument('--explain', action='store_true', help='explicar la selección')
+    limit = parser.add_mutually_exclusive_group()
+    limit.add_argument('--all', action='store_true', help='mostrar también las rutas y notas omitidas')
+    limit.add_argument('--budget', type=int, metavar='N', help='objetivo de tokens estimados, 0 sin límite')
+    options = parser.parse_args(args)
+    if not options.feature and len(args) > int(options.obsidian) + int(options.reglas):
+        parser.error('indica una feature para seleccionar el contexto')
+    if options.obsidian and options.feature:
+        parser.error('--obsidian genera el índice del proyecto')
+    if options.budget is not None and options.budget < 0:
+        parser.error('--budget necesita un entero no negativo')
+    if options.symbol is not None and not re.fullmatch(r'[\w.$:-]{1,128}', options.symbol):
+        parser.error('--symbol necesita un identificador literal')
+    if options.obsidian:
         vault()
         write(INDEX, index())
         print(f'OK {INDEX} al día. Ábrelo desde Obsidian junto a docs/tablero.base.')
-    elif not args:
+    elif not options.feature:
         text = index()
         # Una copia del equipo solo guarda los archivos que registra el coordinador.
         if not Path('.agent-team/encargo.md').is_file():
             write(INDEX, text)
         print(text, end='')
-    elif len(args) <= 2 and re.fullmatch(r'[A-Za-z0-9][\w.-]*', args[0]):
-        print(packet(args[0], args[1] if len(args) > 1 else 'implementer', with_rules), end='')
+    elif re.fullmatch(r'[A-Za-z0-9][\w.-]*', options.feature):
+        print(packet(options.feature, options.role, options), end='')
     else:
         raise ValueError
 

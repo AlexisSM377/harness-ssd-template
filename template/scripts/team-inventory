@@ -180,7 +180,11 @@ cmd_inventory() {
         if [[ "$label" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$ ]] &&
            [ -d "$path/$label" ] && [ ! -L "$path/$label" ] &&
            [[ $'\n'"$verified"$'\n' == *$'\n'"$run $label"$'\n'* ]]; then
-          printf '  adaptador %s · %s KiB · conservación manual\n' "$label" "$(allocated_kib "$path/$label")"
+          if [ -f "$dir/seals/$label" ] && [ ! -L "$dir/seals/$label" ]; then
+            printf '  adaptador %s · %s KiB · consultar elegibilidad con team artifacts --builds\n' "$label" "$(allocated_kib "$path/$label")"
+          else
+            printf '  adaptador %s · %s KiB · conservación manual\n' "$label" "$(allocated_kib "$path/$label")"
+          fi
         else
           say "  directorio de adaptador sin verificar, se conserva"
         fi
@@ -262,9 +266,13 @@ team_capacity() {
 }
 
 resource_path() {
-  local free
+  local free growth extra=""
   free="$(free_disk_mib "$2")" || free=""
-  printf '%s · libre %s MiB · %s\n' "$1" "${free:-?}" "$2"
+  if [ "$(config_value WORKTREE_GROWTH_MIB)" = auto ] && [ -d "$2" ]; then
+    growth="$(forecast_growth "$2")" || growth="?"
+    extra=" · previsión por plaza $growth MiB"
+  fi
+  printf '%s · libre %s MiB%s · %s\n' "$1" "${free:-?}" "$extra" "$2"
 }
 
 cmd_resources() {

@@ -110,3 +110,9 @@ requisitos de `specs/<feature>/requirements.md` que ese commit satisface.
 `HARNESS_FAILURE_FD` es interno. El supervisor lo asigna al descriptor de
 escritura de una tubería para recibir el código de fallo de Cargo o pnpm.
 El proyecto no necesita configurarlo.
+
+El [gestor de recursos](resources.md) acepta `HARNESS_RESOURCE_PROFILE`,
+`HARNESS_RESOURCE_RAM_MIB`, `HARNESS_RESOURCE_DISK_MIB`,
+`HARNESS_RESOURCE_GROWTH_MIB`, `HARNESS_RESOURCE_WAIT_SECONDS` y
+`HARNESS_RESOURCE_LOAD_PERCENT`. Los adaptadores pueden consultar
+`HARNESS_BUILD_JOBS`. `HARNESS_RESOURCE_LEASE` es interno y dura un paso.

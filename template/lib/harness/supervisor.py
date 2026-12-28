@@ -31,8 +31,8 @@ def allocated(path):
     return int(output.split()[0]) * 1024
 
 
-def peak(directory):
-    path = directory / 'peak-mib'
+def peak(directory, key='peak-mib'):
+    path = directory / key
     if not os.path.lexists(path):
         return 0
     if owned(path).st_size > 12:
@@ -43,18 +43,45 @@ def peak(directory):
     return number
 
 
-def forecast():
-    recent = []
+def save_peak(directory, key, size):
+    current = (size + MIB - 1) // MIB
+    if current > peak(directory, key):
+        with tempfile.NamedTemporaryFile(dir=directory, mode='w', delete=False) as tmp:
+            tmp.write(str(current))
+        os.replace(tmp.name, directory / key)
+
+
+def forecast(path=None, floor=0):
+    """El proyecto limita el historial. Cada volumen y fase conserva sus últimas 20 muestras."""
+    volume = Path(path).stat().st_dev if path is not None else None
+    recent = {}
     for directory in Path.cwd().joinpath('.agent-team/runs').glob('run.*'):
         if (directory / 'closed').is_dir() and (directory / 'peak-mib').exists():
             inspect_run(directory)
-            recent.append((owned(directory / 'closed', True).st_mtime, peak(directory)))
-    # Máximo reciente con un 25 % adicional, redondeado hacia arriba.
-    return (max((n for _, n in sorted(recent)[-20:]), default=0) * 5 + 3) // 4
+            stamp = owned(directory / 'closed', True).st_mtime
+            samples = list(directory.glob(f'peak-volume-{volume}-*')) if volume is not None else []
+            if not samples:
+                # Conservar el máximo combinado para registros antiguos o volúmenes
+                # sin medición propia, incluidos los de cachés y temporales.
+                recent.setdefault('total', []).append((stamp, peak(directory)))
+            for entry in samples:
+                recent.setdefault(entry.name, []).append((stamp, peak(directory, entry.name)))
+    high = max((n for series in recent.values() for _, n in sorted(series)[-20:]), default=0)
+    return max(floor, (high * 5 + 3) // 4)
+
+
+def phase(command):
+    # Identificar los comandos del supervisor sin registrar sus argumentos.
+    if command[:2] == ['bash', 'init.sh']:
+        return 'check'
+    if command[:5] == ['bash', '-e', '-o', 'pipefail', '-c']:
+        return 'install'
+    return 'other'
 
 
 class Monitor:
-    def __init__(self):
+    def __init__(self, command):
+        self.phase = phase(command)
         self.minimum = amount('HARNESS_GUARD_MIN')
         self.tree = amount('HARNESS_GUARD_TREE')
         self.output = amount('HARNESS_GUARD_OUTPUT')
@@ -74,11 +101,15 @@ class Monitor:
         tree = allocated(Path.cwd()) if self.tree or self.learn else 0
         out = allocated(self.target) if self.output or self.learn else 0
         if self.learn:
-            current = (tree + out + MIB - 1) // MIB
-            if current > peak(self.run):
-                with tempfile.NamedTemporaryFile(dir=self.run, mode='w', delete=False) as tmp:
-                    tmp.write(str(current))
-                os.replace(tmp.name, self.run / 'peak-mib')
+            # La salida puede estar dentro de la copia o en otro volumen.
+            tree_dev = Path.cwd().stat().st_dev
+            out_dev = self.target.stat().st_dev
+            by_device = {tree_dev: tree}
+            if out_dev != tree_dev or Path.cwd() not in self.target.parents:
+                by_device[out_dev] = by_device.get(out_dev, 0) + out
+            save_peak(self.run, 'peak-mib', sum(by_device.values()))
+            for device, size in by_device.items():
+                save_peak(self.run, f'peak-volume-{device}-{self.phase}', size)
         if self.tree and tree > self.tree * MIB:
             raise ValueError('se superó TEAM_WORKTREE_LIMIT_MIB')
         if self.output and out > self.output * MIB:
@@ -216,7 +247,7 @@ def retire_stages(session):
 
 def supervise(command, adapter=False, hook=None):
     # El supervisor exterior sigue midiendo los recursos del proyecto.
-    monitor = hook or (None if adapter else Monitor())
+    monitor = hook or (None if adapter else Monitor(command))
     if monitor:
         monitor.sample()
     interrupted = None
@@ -355,6 +386,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1:] == ['forecast']:
             print(forecast())
+        elif sys.argv[1:2] == ['forecast'] and len(sys.argv) == 3:
+            print(forecast(sys.argv[2], amount('HARNESS_FORECAST_FLOOR')))
         elif sys.argv[1:2] == ['--adapter']:
             sys.exit(supervise(sys.argv[2:], adapter=True))
         elif sys.argv[1:2] == ['--hook']:

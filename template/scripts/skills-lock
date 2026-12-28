@@ -17,6 +17,8 @@
 #   skills-lock verify               Falla si hay skills sin registrar, registradas
 #                                    que faltan, o de terceros modificadas.
 #   skills-lock list
+#   skills-lock explain <feature> <rol> <cliente> [evidencia.json]
+#   skills-lock compare <mediciones.jsonl>
 #   skills-lock sync-clients [--check]
 #       Copia las skills del proyecto a .agents/skills/, donde las buscan Codex,
 #       Gemini CLI y Antigravity (Claude Code y OpenCode leen .claude/skills/).
@@ -44,7 +46,7 @@ TAB="$(printf '\t')"
 die() { printf 'skills-lock: %s\n' "$1" >&2; exit 1; }
 
 usage() {
-  sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -349,12 +351,14 @@ skill_roots() {
   printf 'proyecto\tclaude\t%s\n' "$SKILLS_DIR"
   printf 'proyecto\tcodex,gemini,agy\t%s\n' "$ROOT/.agents/skills"
   printf 'proyecto\tgemini\t%s\n' "$ROOT/.gemini/skills"
+  printf 'proyecto\tkilo\t%s\n' "$ROOT/.kilo/skills"
   printf 'proyecto\topencode\t%s\n' "$ROOT/.opencode/skills"
   [ -n "$home" ] || return 0
   printf 'personal\tclaude\t%s\n' "$home/.claude/skills"
   printf 'personal\tcodex,gemini,agy\t%s\n' "$home/.agents/skills"
   printf 'personal\tgemini\t%s\n' "$home/.gemini/skills"
   printf 'personal\tagy\t%s\n' "$home/.gemini/config/skills"
+  printf 'personal\tkilo\t%s\n' "$home/.kilo/skills"
   printf 'personal\topencode\t%s\n' "$home/.config/opencode/skills"
 }
 
@@ -394,7 +398,9 @@ cmd_audit() {
       BEGIN { printf "%-28s %-9s %-17s %-7s %9s %9s\n", "skill", "alcance", "clientes", "carga", "siempre", "al usar" }
       {
         printf "%-28s %-9s %-17s %-7s %8d %8d\n", $1, $2, $3, $4, ($4 == "auto" ? $5 / 4 : 0), $6 / 4
-        n=split($3, clients, ",")
+        audience=$3
+        if ($3=="claude" || $3=="codex,gemini,agy") audience=audience ",opencode,kilo"
+        n=split(audience, clients, ",")
         for (i=1; i<=n; i++) {
           c=clients[i]; k=c SUBSEP $1
           # Estimación: personal primero en Claude, proyecto en los demás.
@@ -408,9 +414,10 @@ cmd_audit() {
         }
       }
       END {
-        print "\nInventario por carpeta. Estimación por cliente y nombre, sin medir sesiones reales."
-        split("claude codex gemini agy opencode", order, " ")
-        for (i=1; i<=5; i++) if (order[i] in fixed)
+        print "\nLas rutas .claude/skills y .agents/skills se cuentan también para OpenCode y Kilo CLI."
+        print "Inventario por carpeta. Estimación por cliente y nombre, sin medir sesiones reales."
+        split("claude codex gemini agy opencode kilo", order, " ")
+        for (i=1; i<=6; i++) if (order[i] in fixed)
           printf "Contexto fijo por sesión (%s): ≈ %d tokens (estimado: bytes / 4)\n", order[i], fixed[order[i]] / 4
         print "\"al usar\": lo que entra al invocarla. Un subagente con la skill precargada lo paga desde el inicio."
       }'
@@ -438,6 +445,8 @@ case "$command" in
   remove) cmd_remove "$@" ;;
   verify) cmd_verify "$@" ;;
   list) cmd_list "$@" ;;
+  explain) skill_rows | python3 -I "$ROOT/lib/harness/skills.py" explain "$@" ;;
+  compare) exec python3 -I "$ROOT/lib/harness/skills.py" compare "$@" ;;
   audit) cmd_audit "$@" ;;
   sync-clients) cmd_sync_clients "$@" ;;
   -h|--help) usage ;;

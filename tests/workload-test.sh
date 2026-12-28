@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Dos proyectos independientes, la misma cuenta y ningún compilador obligatorio.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/harness-workload.XXXXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp/home" XDG_CACHE_HOME="$tmp/cache" XDG_STATE_HOME="$tmp/state"
+unset HARNESS_RESOURCE_LEASE HARNESS_RESOURCE_LOAD_PERCENT HARNESS_RESOURCE_GROWTH_MIB HARNESS_SUPERVISED CI
+unset HARNESS_ROOT HARNESS_PROFILE HARNESS_WORKER HARNESS_BUILD_JOBS HARNESS_RESOURCE_PROFILE
+unset CARGO_BUILD_JOBS CMAKE_BUILD_PARALLEL_LEVEL GOMAXPROCS WORKER_JOBS
+mkdir "$HOME"
+python3 -I "$root/tests/capacity_cases.py"
+cd "$tmp"
+git init -q app
+bash "$root/apply-template.sh" app demo >/dev/null
+git -C app add -A
+git -C app -c user.name=t -c user.email=t@example.invalid commit -qm base
+git clone -q --no-local app otro
+
+python3 -I - <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+cli = ['bash', 'scripts/harness']
+run = ['run', '--']
+check = ['check', '--fresh']
+os.environ.update(HARNESS_RESOURCE_WAIT_SECONDS='0', HARNESS_RESOURCE_RAM_MIB='0',
+                  HARNESS_RESOURCE_DISK_MIB='0')
+
+
+def call(args, code=0, **options):
+    result = subprocess.run(cli + args, cwd='app', env={**os.environ, **options},
+                            text=True, capture_output=True, timeout=30)
+    ok = result.returncode != 0 if code is None else result.returncode == code
+    assert ok, (args, result.returncode, result.stdout, result.stderr)
+    return result.stdout
+
+
+def state():
+    return json.loads(call(['resources', '--json']))
+
+
+assert state()['profile'] == 'off'
+for profile, jobs, slots in [('performance', 4, 2), ('balanced', 2, 1), ('eco', 1, 1)]:
+    os.environ['HARNESS_RESOURCE_PROFILE'] = profile
+    data = state()
+    assert data['profile'] == profile and 1 <= data['jobs'] <= jobs and 1 <= data['slots'] <= slots, data
+    assert data['active'] == 0
+assert call(run + ['printf', '<%s>', '', 'a b', '$(touch fuga)', '*']) == '<><a b><$(touch fuga)><*>'
+assert not Path('app/fuga').exists()
+call(run + ['bash', '-c', 'exit 23'], 23)
+assert state()['active'] == 0
+print('PASS: perfiles, argumentos literales y salida del comando')
+
+marker = Path('app/lanzado')
+command = run + ['touch', 'lanzado']
+call(command, None, HARNESS_RESOURCE_PROFILE='turbo')
+call(command, None, HARNESS_RESOURCE_WAIT_SECONDS='-1')
+call(command, 75, HARNESS_RESOURCE_DISK_MIB='99999999')
+call(command, 75, HARNESS_RESOURCE_RAM_MIB='99999999')
+call(command, 75, HARNESS_RESOURCE_GROWTH_MIB='99999999')
+call(command, 75, HARNESS_WORKER='1', HARNESS_RUN_DIR='/tmp', HARNESS_GUARD_MIN='99999999')
+call(run + [sys.executable, '-I', '-c',
+            'import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))'] + cli + command, 75)
+assert not marker.exists()
+print('PASS: configuración inválida y reservas imposibles bloquean la tarea')
+
+# Cancelar el lanzador debe cancelar también el proceso y liberar su plaza.
+script = 'import os,time,pathlib; pathlib.Path("pid").write_text(str(os.getpid())); time.sleep(30)'
+task = subprocess.Popen(cli + run + [sys.executable, '-I', '-c', script], cwd='app')
+try:
+    end = time.monotonic() + 15
+    pid = Path('app/pid')
+    while not pid.exists() or not pid.read_text():
+        assert task.poll() is None and time.monotonic() < end
+        time.sleep(.05)
+    assert int(pid.read_text()) == task.pid
+    assert state()['active'] == 1
+finally:
+    task.terminate()
+    task.wait(timeout=5)
+assert state()['active'] == 0
+print('PASS: cancelación del proceso real y guardia del equipo')
+
+# La política local de recursos no puede degradar las verificaciones de calidad.
+del os.environ['HARNESS_RESOURCE_PROFILE']
+config = Path('app/init.config.sh')
+with config.open('a') as f:
+    f.write(r"""
+HARNESS_RESOURCE_PROFILE=eco
+HARNESS_PROFILE=full
+BUILD_CMD='echo "$HARNESS_BUILD_JOBS/$CARGO_BUILD_JOBS/$CMAKE_BUILD_PARALLEL_LEVEL/$GOMAXPROCS" >lanzado'
+TEST_CMD='printf "1..1\nok 1 - caso\n" >"$HARNESS_TEST_REPORT"'
+LINT_CMD=true
+FORMAT_CMD=true
+TYPECHECK_CMD=true
+AUDIT_CMD=true
+""")
+
+hold = """
+import pathlib, time
+pathlib.Path('listo').touch()
+end = time.monotonic() + 60
+while not pathlib.Path('salir').exists():
+    if time.monotonic() > end:
+        raise SystemExit(1)
+    time.sleep(.05)
+"""
+env = dict(os.environ, HARNESS_RESOURCE_PROFILE='eco')
+worker = subprocess.Popen(cli + run + [sys.executable, '-I', '-c', hold], cwd='otro', env=env)
+try:
+    end = time.monotonic() + 15
+    while not Path('otro/listo').exists():
+        assert worker.poll() is None and time.monotonic() < end, 'el primer proyecto no arrancó'
+        time.sleep(.05)
+    assert state()['active'] == 1
+    call(command, 75)
+    call(check, 75)
+    assert not marker.exists()
+finally:
+    Path('otro/salir').touch()
+    assert worker.wait(timeout=10) == 0
+assert state()['active'] == 0
+assert 'Pruebas acreditadas: 1' in call(check)
+assert marker.read_text().strip() == '1/1/1/1'
+with config.open('a') as f:
+    f.write('AUDIT_CMD=""\n')
+assert 'audit' in call(check, None).lower()
+print('PASS: exclusión entre proyectos, liberación y check full con recursos eco')
+# Los recibos solo se reutilizan con la misma política de trabajos.
+other = Path('otro/init.config.sh')
+with other.open('a') as f:
+    f.write('''
+HARNESS_PROFILE=eco
+TEST_CMD='echo "$HARNESS_BUILD_JOBS" >>../contador; printf "1..1\\nok 1 - caso\\n" >"$HARNESS_TEST_REPORT"'
+''')
+for profile in ('eco', 'eco', 'balanced', 'balanced'):
+    subprocess.run(cli + ['check'], cwd='otro', check=True, stdout=subprocess.DEVNULL, timeout=30,
+                   env=dict(os.environ, HARNESS_RESOURCE_PROFILE=profile))
+assert len(Path('contador').read_text().splitlines()) == 2
+print('PASS: el perfil de recursos forma parte del recibo')
+PY

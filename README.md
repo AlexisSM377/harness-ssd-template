@@ -10,7 +10,9 @@ va a hacer, luego lo programan con pruebas, otro agente lo revisa y nada llega a
 [Cómo se trabaja](#cómo-se-trabaja) ·
 [Todo lo que incluye](#todo-lo-que-incluye) ·
 [Guía de cada herramienta](template/docs/guia.md) ·
-[Actualizar](docs/actualizar.md)
+[Actualizar](docs/actualizar.md) ·
+[Contexto y pruebas por módulos](template/docs/contexto-y-control.md) ·
+[Supervisar envíos a main](template/docs/monitor.md)
 
 ---
 
@@ -163,7 +165,7 @@ Puedes trabajar en `eco` y pedir `full` solo en lo delicado:
 | `harness team` | Reparte features entre agentes con [herdr](https://herdr.dev) | Varias tareas avanzan a la vez, cada una en su copia |
 | Revisión cruzada | Revisa un agente distinto del que programó | Se detectan errores que el autor no ve |
 | Control de cuota | Comprueba tu suscripción antes de lanzar | No pasa a pago por uso sin que lo decidas |
-| Control de recursos | Vigila memoria, disco y núcleos | Tu máquina no se queda bloqueada |
+| [Presupuesto compartido](template/docs/resources.md) | `harness resources` muestra las plazas y `harness run -- …` gestiona cualquier comando | Activa `HARNESS_RESOURCE_PROFILE=balanced` para alternar tareas pesadas de distintos proyectos sin cambiar la calidad |
 | `harness watch` | Panel en vivo de tareas, cuota y recursos | Ves qué hace cada uno |
 
 ### Para que no se rompa nada

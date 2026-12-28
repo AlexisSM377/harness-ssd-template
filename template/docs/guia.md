@@ -3,6 +3,10 @@
 Para la persona que dirige el proyecto. No hace falta leerla entera: la primera
 sección basta para trabajar, y cada herramienta opcional tiene su apartado.
 
+- [Contexto, módulos, recibos, skills y proveedores](contexto-y-control.md)
+- [Recursos y retención de compilaciones](resources.md)
+- [Revisar envíos desde otro equipo](monitor.md)
+- [Comparación visual opcional](visual.md)
 - [El día a día](#el-día-a-día)
 - [Configurar los comandos del proyecto](#configurar-los-comandos-del-proyecto)
 - [Gastar menos tokens y tardar menos](#gastar-menos-tokens-y-tardar-menos)

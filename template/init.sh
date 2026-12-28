@@ -27,7 +27,9 @@ PROFILE_FROM_ENV="${HARNESS_PROFILE:-}"
 
 # shellcheck source=./init.config.sh
 source ./init.config.sh
-export TEST_REPORT_MAX_KIB
+export TEST_REPORT_MAX_KIB HARNESS_EVIDENCE RECEIPT_TOOLS RECEIPT_FILES TEST_MODULES
+evidence_tree=""
+case "${TEST_MODULES:-0}" in 0|1) ;; *) echo "TEST_MODULES debe ser 0 o 1" >&2; exit 2 ;; esac
 source ./scripts/worker-runtime
 
 RED='\033[0;31m'
@@ -111,7 +113,7 @@ redact() {
 # después de probar y no son código: no cuentan.
 receipt_key() ( # paso comando
   set -o pipefail
-  local file index objects tree tmp
+  local file index objects tree tmp inputs resources=off
   git rev-parse --verify -q 'HEAD^{tree}' >/dev/null || exit 1
   # Un enlace o un repositorio anidado sin versionar apunta a contenido que
   # Git no ve. Lo mismo un submódulo con cambios propios.
@@ -134,8 +136,12 @@ receipt_key() ( # paso comando
   git add -A -- :/ || exit 1
   git rm -r -q -f --cached --ignore-unmatch -- 'progress/*.md' 'specs/*/traceability.md' 'specs/*/tasks.md' || exit 1
   tree="$(git write-tree --missing-ok)" || exit 1
-  printf 'v5:%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" \
-    "${TEST_REPORT_FORMAT:-tap}" "${receipt_scope:-}" "$tree" | git hash-object --stdin
+  inputs="$(python3 -I lib/harness/impact.py fingerprint "$2")" || exit 1
+  if [ "${HARNESS_RESOURCE_PROFILE:-off}" != off ]; then
+    resources="$(resource_policy key)" || exit 1
+  fi
+  printf 'v7:%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" \
+    "${TEST_REPORT_FORMAT:-tap}" "${receipt_scope:-}" "$tree:$inputs:$resources" | git hash-object --stdin
 )
 
 run_step() { # paso comando
@@ -144,7 +150,7 @@ run_step() { # paso comando
   if [ "$1" = test ] && [ -n "${test_area:-}" ]; then receipt="$receipt-$test_area"; fi
   case " ${RESULT_CACHE:-} " in
     *" $1 "*)
-      if [[ " $EXTERNAL_INPUT_CHECKS " != *" $1 "* ]] && [ -z "${CI:-}" ] &&
+      if [ -z "$evidence_tree" ] && [[ " $EXTERNAL_INPUT_CHECKS " != *" $1 "* ]] && [ -z "${CI:-}" ] &&
         [ "${HARNESS_FRESH:-0}" != 1 ] && [ "${EFFECTIVE_PROFILE:-}" != full ] &&
         git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         key="$(receipt_key "$1" "$2" 2>/dev/null)" || key=""
@@ -189,11 +195,15 @@ run_tests() (
   status=$?
   set -e
   [ "$status" = 0 ] || exit "$status"
-  if [[ " $REQUIRED_CHECKS " != *" test "* ]]; then
+  if [ -z "$evidence_tree" ] && [[ " $REQUIRED_CHECKS " != *" test "* ]]; then
     count="$(bash scripts/validate-test-report "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT" 2>/dev/null)" || return 0
   else
     count="$(bash scripts/validate-test-report "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT")" ||
       fail "Faltan pruebas acreditadas. Revisa HARNESS_TEST_REPORT y TEST_REPORT_FORMAT en docs/verification.md"
+  fi
+  if [ -n "$evidence_tree" ]; then
+    python3 -I lib/harness/evidence.py verify "$evidence_tree" "${TEST_REPORT_FORMAT:-tap}" "$HARNESS_TEST_REPORT" ||
+      fail "No se pudo vincular cada requisito con su caso aprobado"
   fi
   echo "  Pruebas acreditadas: $count"
 )
@@ -265,11 +275,19 @@ failure_summary() { # registro líneas_finales
   ' "$1"
 }
 
+# Mantener los arrays y funciones de la configuración al evaluar el paso.
+# Cerrar las plazas en los hijos para que un servidor no las retenga al salir.
+execute_step() {
+  worker_limits || return "$?"
+  if [ "${HARNESS_RESOURCE_PROFILE:-off}" = off ]; then eval "$2"
+  else eval "$2" 8<&- 9<&-; fi
+}
+
 run_step_now() { # paso comando
   local log status codes
   if [ "${HARNESS_COMPACT:-0}" != 1 ]; then
     set +e
-    (set -e; worker_limits; eval "$2") 2>&1
+    (set -e; execute_step "$1" "$2") 2>&1
     status=$?
     set -e
     if [ "$status" -ne 0 ]; then step_hint "$1"; fi
@@ -282,7 +300,7 @@ run_step_now() { # paso comando
   fi
   log=".harness-logs/$1.log"
   set +e
-  (set -e; worker_limits; eval "$2") </dev/null 2>&1 | bounded_log "$log"
+  (set -e; execute_step "$1" "$2") </dev/null 2>&1 | bounded_log "$log"
   codes=("${PIPESTATUS[@]}")
   status="${codes[0]}"
   set -e
@@ -907,7 +925,7 @@ elif [ -n "$TEST_CMD" ]; then
   test_command="$TEST_CMD"
   test_area=""
   partial=false
-  if [ "${HARNESS_CHECK_AFFECTED:-0}" != 0 ] && [ -z "${CI:-}" ] &&
+  if [ "${HARNESS_CHECK_AFFECTED:-0}" != 0 ] && [ -z "${CI:-}" ] && [ "${TEST_MODULES:-0}" = 0 ] &&
      [ "${HARNESS_COMPARE_FAILURES:-0}" != 1 ] &&
      { [ -n "${FRONTEND_TEST_CMD:-}${BACKEND_TEST_CMD:-}" ] || [[ "$TEST_CMD" = 'bash scripts/test-cargo-vitest '* ]]; }; then
     if select_test_area; then
@@ -935,14 +953,20 @@ elif [ -n "$TEST_CMD" ]; then
   elif [ "${HARNESS_CHECK_AFFECTED:-0}" = 1 ]; then
     echo "  Pruebas: suite completa · CI, integración o sin selección configurada"
   fi
+  if [ "$partial" = false ]; then
+    evidence_tree="$(python3 -I lib/harness/evidence.py begin)" || fail "No se pudo preparar la evidencia"
+  fi
   run_step test "$test_command"
   receipt_scope=""
-  if [[ " $REQUIRED_CHECKS " = *" test "* ]]; then
+  if [ -n "$evidence_tree" ] || [[ " $REQUIRED_CHECKS " = *" test "* ]]; then
     ok "Tests pasados ($((SECONDS - step_start)) s)"
   else
     ok "TEST_CMD terminó correctamente (sin verificar número de casos)"
   fi
+  evidence_tree=""
 else
+  evidence_tree="$(python3 -I lib/harness/evidence.py begin)" || fail "No se pudo preparar la evidencia"
+  [ -z "$evidence_tree" ] || fail "La evidencia estricta necesita TEST_CMD"
   skip_check test "TEST_CMD vacío en init.config.sh — se salta tests"
 fi
 

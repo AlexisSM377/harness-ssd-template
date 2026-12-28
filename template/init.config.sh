@@ -30,6 +30,8 @@ REQUIRED_TOOLS=()
 # MIN_FREE_DISK_MIB=10240
 # Margen adicional por plaza del equipo en cada volumen comprobado.
 # WORKTREE_GROWTH_MIB=512
+# Reserva mínima por plaza con el modo auto, incluso en la primera compilación.
+# WORKTREE_GROWTH_FLOOR_MIB=1024
 # También admite auto para aprender de los picos de las últimas copias cerradas.
 
 # Límites de ocupación total por trabajo. Cero desactiva el límite concreto.
@@ -45,6 +47,8 @@ REQUIRED_TOOLS=()
 # Rondas de corrección por feature antes de pararla y preguntarte (por
 # defecto 3). Es el tope de gasto: cada ronda es otro agente trabajando.
 # MAX_FIX_ROUNDS=2
+# Objetivo de contexto por encargo, en tokens aproximados. 0 elimina el objetivo.
+# TEAM_CONTEXT_BUDGET=2000
 
 # Límite por registro de paso en modo compacto, en KiB.
 # LOG_MAX_KIB=4096
@@ -52,6 +56,16 @@ REQUIRED_TOOLS=()
 # Presupuesto independiente por informe de Cargo, Vitest y JUnit combinado.
 # merge-junit lo aplica a la suma de entradas y también al XML final.
 # TEST_REPORT_MAX_KIB=16384
+
+# Presupuesto compartido por los proyectos de esta cuenta, independiente de
+# HARNESS_PROFILE. off conserva el comportamiento anterior. eco, balanced y
+# performance limitan tareas y trabajos. Ver docs/resources.md.
+# HARNESS_RESOURCE_PROFILE=off
+# HARNESS_RESOURCE_WAIT_SECONDS=60
+# HARNESS_RESOURCE_RAM_MIB=1024
+# HARNESS_RESOURCE_DISK_MIB=2048
+# HARNESS_RESOURCE_GROWTH_MIB=0
+# HARNESS_RESOURCE_LOAD_PERCENT=0
 
 # Trabajos por compilador en copias del equipo (Cargo, CMake y comandos
 # que lean HARNESS_BUILD_JOBS). Límites por proceso, 0 los desactiva.
@@ -127,6 +141,13 @@ REQUIRED_CHECKS=""
 # RESULT_CACHE="lint typecheck test"
 # Excluye pasos con entradas externas, incluso si figuran en RESULT_CACHE.
 # EXTERNAL_INPUT_CHECKS="test"
+# Entradas reproducibles para recibos. Ejecutables por nombre y un archivo por línea.
+# RECEIPT_TOOLS="node python3"
+# RECEIPT_FILES="config/toolchain.txt"
+# Evidencia por caso para todos los cierres (auto respeta la cabecera de cada spec).
+# HARNESS_EVIDENCE=auto
+# Mapa de consumidores docs/test-modules.json en lugar de áreas, con IMPACT_TEST_CMD.
+# TEST_MODULES=1
 
 # Aprobación firmada (opcional): identidades (correo del firmante) que pueden
 # aprobar specs. Con esto, la línea «Aprobado por humano» solo vale si entró en

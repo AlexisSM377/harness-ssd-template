@@ -79,6 +79,14 @@ write_brief() { # feature rol(implementer|reviewer|spec_author) motivo
   # Todos menos Claude cargan AGENTS.md solos: no se repiten sus reglas.
   local -a extra=(--reglas)
   case "$(client_of "$kind")" in codex|opencode|kilo|agy) extra=() ;; esac
+  local since budget
+  since="$(sget "$f" test_base)"
+  if [ -n "$since" ]; then extra+=(--since "$since"); fi
+  budget="$(config_value TEAM_CONTEXT_BUDGET)"
+  if [ -z "$budget" ] && [ "$FEATURE_PROFILE" = eco ]; then
+    if [ "$role" = reviewer ]; then budget=2400; else budget=1800; fi
+  fi
+  if [ -n "$budget" ]; then extra+=(--budget "$budget"); fi
   (cd "$path" && python3 -I "$ROOT/lib/harness/context.py" "$f" "$role" ${extra[@]+"${extra[@]}"}) \
     >"$path/.agent-team/contexto.md" 2>/dev/null ||
     printf 'Sin resumen esta vez. Lee AGENTS.md, specs/%s/ y tu rol.\n' "$f" >"$path/.agent-team/contexto.md"
@@ -198,6 +206,10 @@ launch() { # feature rol agente motivo
     fi
     event "$f: $kind, modelo solicitado $model (${choice##*$'\t'})"
   fi
+  if [ -e docs/team-policy.json ] || [ -L docs/team-policy.json ]; then
+    python3 -I lib/harness/routing.py --authorize "$f" "$kind" "${model:--}" ||
+      die "pausa antes de reservar: revisa docs/team-policy.json"
+  fi
   # Todos los roles, también correcciones, relevos y reanudaciones: el cliente
   # final está marcado en el perfil aprobado antes de reservar o abrir un panel.
   grep -Fxq -- "$kind" <<<"$(team_agents)" ||
@@ -265,6 +277,12 @@ launch_reserved() {
     for key in $overrides; do clean_env+=(--env "$key="); done
     python3 -I lib/harness/subscriptions.py guard "$kind" || die "Pausa antes de arrancar $kind. Revisa team quota."
   fi
+  # Herdr puede estar ejecutándose desde antes de exportar estos límites.
+  local resource
+  for resource in HARNESS_RESOURCE_PROFILE HARNESS_RESOURCE_WAIT_SECONDS HARNESS_RESOURCE_RAM_MIB \
+    HARNESS_RESOURCE_DISK_MIB HARNESS_RESOURCE_GROWTH_MIB HARNESS_RESOURCE_LOAD_PERCENT; do
+    if [ -n "${!resource:-}" ]; then clean_env+=(--env "$resource=${!resource}"); fi
+  done
   out="$(hd tab create --workspace "$(sget "$f" workspace)" --cwd "$path" --label "$role: $kind" \
     --env "HARNESS_TEAM_BASE=$(sget "$f" test_base)" \
     --env "HARNESS_GUARD_MIN=$HARNESS_GUARD_MIN" --env "HARNESS_GUARD_TREE=$HARNESS_GUARD_TREE" \

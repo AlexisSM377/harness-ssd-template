@@ -27,7 +27,7 @@
 #   agent-team integrate <feature> --strict  Sale con 3 si aún falta cerrar.
 #   agent-team billing [--strict]   Concilia los recibos de todas las rondas.
 #   agent-team resources [--watch segundos]   CPU, RAM, copias, cachés y espacio libre.
-#   agent-team artifacts [--older-hours N] [--min-kib N] [--apply]
+#   agent-team artifacts [--builds] [--older-hours N] [--min-kib N] [--apply]
 #                                   Previsualiza o retira salidas registradas.
 #   agent-team model <feature> <rol> <cliente|auto> [motivo]   Prever la selección.
 #   agent-team quota [cliente included minutos|exhausted]   Estado local del plan.
@@ -520,12 +520,14 @@ case "$command_name" in
   query|observe|reconcile|billing) ! in_worker_copy || die "usa la copia principal"; team_lock ;;
   artifacts)
     ! in_worker_copy || die "usa la copia principal"
+    apply_requested=0
     for arg in "$@"; do
       case "$arg" in
-        --apply) team_lock; break ;;
-        --store*|--build-dir*|--verify-build*|--verified-builds*) die "el adaptador registra sus propias salidas" ;;
+        --apply) apply_requested=1 ;;
+        --store*|--build-dir*|--seal-build*|--disposable*|--verify-build*|--verified-builds*) die "el adaptador registra sus propias salidas" ;;
       esac
-    done ;;
+    done
+    if [ "$apply_requested" = 1 ]; then team_lock; fi ;;
   cleanup)
     if [ "$#" = 0 ]; then team_lock
     elif [ "$#" = 1 ] && [ "$1" = --dry-run ]; then command_name=inventory
