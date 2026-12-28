@@ -1,0 +1,187 @@
+"""Admisión cooperativa por cuenta para pasos del harness y órdenes externas."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import sys
+import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from capacity import capacity, MIB
+
+# Plazas simultáneas y trabajos por plaza. La calidad se decide en init.sh.
+PROFILES = {'off': (0, 0), 'eco': (1, 1), 'balanced': (1, 2), 'performance': (2, 4)}
+THREADS = ('HARNESS_BUILD_JOBS', 'CARGO_BUILD_JOBS', 'CMAKE_BUILD_PARALLEL_LEVEL',
+           'CTEST_PARALLEL_LEVEL', 'RUST_TEST_THREADS', 'GOMAXPROCS', 'DOTNET_PROCESSOR_COUNT')
+ROOT = Path.home() / '.harness-workloads'
+SLOTS = [ROOT / 'slot-1', ROOT / 'slot-2']
+
+
+def number(name, default, maximum=999999999):
+    key = 'HARNESS_RESOURCE_' + name
+    value = os.getenv(key) or str(default)
+    if not re.fullmatch(r'0|[1-9][0-9]{0,8}', value) or int(value) > maximum:
+        raise ValueError(f'Revisa {key} (0 a {maximum})')
+    return int(value)
+
+
+def policy():
+    profile = os.getenv('HARNESS_RESOURCE_PROFILE') or 'off'
+    if profile not in PROFILES:
+        raise ValueError('HARNESS_RESOURCE_PROFILE requiere off, eco, balanced o performance')
+    slots, jobs = PROFILES[profile]
+    cpus, ram = capacity()
+    slots = min(slots, cpus)
+    jobs = min(jobs, cpus // max(1, slots))
+    if os.getenv('HARNESS_WORKER'):
+        worker = os.getenv('WORKER_JOBS') or '1'
+        if not re.fullmatch('[1-9][0-9]{0,4}', worker):
+            raise ValueError('Revisa WORKER_JOBS')
+        jobs = min(jobs, int(worker))
+    # No elevar un límite positivo que ya hubiera configurado el usuario.
+    for key in THREADS:
+        value = os.getenv(key, '')
+        if value.isdecimal() and int(value):
+            jobs = min(jobs, int(value))
+    return dict(profile=profile, jobs=jobs, slots=slots, cpus=cpus, ram_mib=ram,
+                min_ram_mib=number('RAM_MIB', 1024), min_disk_mib=number('DISK_MIB', 2048),
+                growth_mib=number('GROWTH_MIB', 0), wait=number('WAIT_SECONDS', 60, 86400),
+                max_load=number('LOAD_PERCENT', 0, 100))
+
+
+def private(path, info, directory=False):
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
+            or (not directory and info.st_nlink != 1)):
+        raise ValueError(f'Se necesita un registro privado y local en {path}')
+
+
+def prepare():
+    if not ROOT.is_absolute():
+        raise ValueError('HOME debe ser absoluto')
+    ROOT.mkdir(mode=0o700, exist_ok=True)
+    private(ROOT, ROOT.lstat(), True)
+    for path in SLOTS + [ROOT / 'gate']:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            private(path, os.fstat(fd))
+        finally:
+            os.close(fd)
+
+
+def pressure(p):
+    paths = [os.getcwd(), os.getenv('TMPDIR') or '/tmp', os.getenv('HARNESS_RUN_DIR')]
+    for key in ('TEAM_CACHE_DIRS', 'HARNESS_GUARD_CACHES'):
+        paths.extend(os.getenv(key, '').splitlines())
+    if os.getenv('HARNESS_SCCACHE') == '1':
+        paths.append(os.getenv('HARNESS_SCCACHE_DIR'))
+    # No sumar dos veces el mismo volumen ni crear cachés solo para consultar.
+    free = min(shutil.disk_usage(path).free // MIB for path in set(paths) if path)
+    p['disk_mib'] = free
+    p['load_1m'] = round(os.getloadavg()[0], 2)
+    need = p['min_disk_mib'] + p['slots'] * p['growth_mib']
+    if free < need:
+        return f'disco libre {free} MiB, se necesitan {need} MiB'
+    if p['min_ram_mib'] and (p['ram_mib'] is None or p['ram_mib'] < p['min_ram_mib']):
+        return f"RAM disponible {p['ram_mib']} MiB, se necesitan {p['min_ram_mib']} MiB"
+    if p['max_load'] and p['load_1m'] * 100 > p['max_load'] * p['cpus']:
+        return 'carga media de CPU superior a la configurada'
+    return ''
+
+
+def inspect(p, acquire):
+    """Los descriptores 8 y 9 los abre el shell que ejecutará el paso.
+
+    flock pertenece a la descripción abierta. Al salir este proceso, el shell
+    conserva únicamente el bloqueo elegido hasta que acabe el paso.
+    """
+    reason = pressure(p)
+    here = os.stat('.')
+    workspace = [here.st_dev, here.st_ino]
+    with (ROOT / 'gate').open('rb') as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        busy, vacant = [], []
+        for fd, path in enumerate(SLOTS, 8):
+            if not os.path.samestat(os.fstat(fd), path.lstat()):
+                raise ValueError('Cambió el registro de recursos')
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                busy.append(json.loads(path.read_text()))
+            else:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                vacant.append((fd, path))
+        p['active'] = len(busy)
+        p['busy_jobs'] = sum(task['jobs'] for task in busy)
+        if p['profile'] == 'off':
+            p['reason'] = 'perfil desactivado'
+            return
+        if acquire and any(task['lease'] == os.getenv('HARNESS_RESOURCE_LEASE') for task in busy):
+            raise ValueError('Paso ya gestionado. Ejecuta el programa directamente dentro del paso')
+        if any(task['workspace'] == workspace for task in busy):
+            reason = 'ya hay una tarea en esta copia'
+        elif len(busy) >= p['slots'] or any(task['slots'] == 1 for task in busy):
+            reason = 'plazas ocupadas'
+        elif p['busy_jobs'] + p['jobs'] > p['cpus']:
+            reason = 'trabajos de CPU ya reservados'
+        p['reason'] = reason
+        if acquire and not reason:
+            fd, path = vacant[0]
+            lease = secrets.token_hex(16)
+            path.write_text(json.dumps(dict(lease=lease, slots=p['slots'], jobs=p['jobs'], workspace=workspace)))
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lease
+
+
+def main(args):
+    if args == ['prepare']:
+        prepare()
+        return
+    p = policy()
+    if args == ['key']:
+        print(p['profile'], p['jobs'], p['slots'])
+        return
+    acquire = args == ['enter']
+    if not acquire and args not in (['status'], ['status', '--json']):
+        raise ValueError('uso: harness resources [--json]')
+    deadline = time.monotonic() + (p['wait'] if acquire else 2)
+    while True:
+        try:
+            lease = inspect(p, acquire)
+            if not acquire:
+                break
+            if lease:
+                print(p['jobs'], lease)
+                return
+            reason = p['reason']
+        except BlockingIOError:
+            reason = 'admisión simultánea'
+        left = deadline - time.monotonic()
+        if left <= 0:
+            sys.exit(pause(reason))
+        time.sleep(min(left, 0.25))
+        p = policy()
+    if '--json' in args:
+        print(json.dumps(p, sort_keys=True))
+    else:
+        print('Recursos {profile} · {active} tareas activas · {slots} plazas · {jobs} trabajos por tarea\n'
+              '{cpus} CPU · carga 1 min {load_1m} · RAM disponible {ram_mib} MiB · '
+              'disco libre {disk_mib} MiB'.format(**p))
+        print(p['reason'] or 'Hay capacidad para otra tarea')
+
+
+def pause(reason):
+    print('Pausa por recursos. ' + reason, file=sys.stderr)
+    return 75
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(pause(str(error)))
