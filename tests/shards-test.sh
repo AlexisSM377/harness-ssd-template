@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+source_dir="$PWD"
 cp delivery-test.sh shards.py delivery-times.tsv "$tmp"
 cd "$tmp"
 # Emplear el inventario de la suite real sin repetir las compilaciones.
@@ -59,3 +60,33 @@ else:
     raise AssertionError('se aceptó un caso duplicado')
 PY
 echo 'PASS: inventario de 133 casos, reparto reproducible Linux y macOS, mediana y fallback'
+
+# Sustituir cada suite por un registro de ejecución, incluso esta misma.
+mkdir general
+cp "$source_dir"/{run.sh,shards.py,suite-times.tsv} general/
+for suite in "$source_dir"/*-test.sh "$source_dir"/*-consistency.sh; do
+  [ "${suite##*/}" != delivery-test.sh ] || continue
+  printf 'echo "${0##*/}" >>"$SUITES"\n' >"general/${suite##*/}"
+done
+printf 'exit 1\n' >general/delivery-test.sh
+SUITES="$tmp/all" bash general/run.sh rest >/dev/null
+for system in Linux macOS; do
+  for part in 1 2; do
+    SUITES="$tmp/$system-$part.list" RUNNER_OS="$system" bash general/run.sh rest "$part/2" >/dev/null
+  done
+  diff <(sort all) <(sort "$system-1.list" "$system-2.list")
+done
+python3 -IB - <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0,'general')
+from shards import history
+data = history(Path('general/suite-times.tsv'), 'macOS')
+original = Path('all').read_text().splitlines()
+def duration(part):
+    return sum(data.get(name,0) for name in part)
+before = max(duration(original[i::2]) for i in range(2))
+after = max(duration(Path(f'macOS-{i}.list').read_text().splitlines()) for i in (1,2))
+assert 0 < after < before
+print(f'PASS: suites sin duplicados, estimación máxima en macOS {before} s → {after} s')
+PY

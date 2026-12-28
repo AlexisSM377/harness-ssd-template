@@ -44,11 +44,19 @@ def distribute(cases, total, weights):
 
 
 if __name__ == '__main__':
-    platform, part, *inventory = sys.argv[1:]
+    suites = sys.argv[1] == '--suites'
+    if suites:
+        platform, part = sys.argv[2:]
+        root = Path(__file__).resolve().parent
+        inventory = [p.name for pattern in ('*-test.sh', '*-consistency.sh')
+                     for p in sorted(root.glob(pattern)) if p.name != 'delivery-test.sh' and p.is_file()]
+    else:
+        platform, part, *inventory = sys.argv[1:]
     number, count = map(int, part.split('/'))
     if not 1 <= number <= count <= 9:
         sys.exit('Parte inválida')
-    costs = history(Path(__file__).with_name('delivery-times.tsv'), platform)
+    table = 'suite-times.tsv' if suites else 'delivery-times.tsv'
+    costs = history(Path(__file__).with_name(table), platform)
     selected = distribute(inventory, count, costs)[number-1]
     for case in selected:
         print(case)

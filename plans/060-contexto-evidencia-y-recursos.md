@@ -20,7 +20,14 @@ se ejecuta por separado en el equipo de desarrollo.
 
 ## Medición y límites
 
-El inventario sigue en `tests/delivery-test.sh`. La primera muestra de
+El primer ensayo del PR concentró las cinco suites generales más lentas en una
+sola parte de macOS. Para equilibrarlas, `tests/suite-times.tsv` registra los
+segundos de cada suite general del [ensayo inicial](https://github.com/AlexisSM377/harness-ssd-template/actions/runs/52337417768).
+Se aplica el mismo cálculo de medianas cuando se piden varias partes. Una
+sola parte conserva el orden original. Las pruebas usan nombres de archivos
+reales con dobles para comprobar la unión sin multiplicar el trabajo.
+
+El inventario de entregas sigue en `tests/delivery-test.sh`. La primera muestra de
 `tests/delivery-times.tsv` procede de la ejecución 44 de CI en la base. Cada
 parte usa la misma tabla. Se ponderan las últimas cinco muestras válidas por
 plataforma y caso mediante su mediana. El historial de un caso nuevo usa la
