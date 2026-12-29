@@ -129,7 +129,8 @@
         "~/.cache/pnpm",
         "~/Library/pnpm",
         "~/Library/Caches/pnpm",
-        "~/.cache/uv"
+        "~/.cache/uv",
+        "~/.harness-workloads"
       ]
     },
     "network": {

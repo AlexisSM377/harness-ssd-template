@@ -42,6 +42,10 @@ TRACE = '''# Trazabilidad
 |---|---|---|
 {rows}
 '''
+NO_INSTALL = '''case " $* " in *" --install "*)
+  echo 'setup-tools: en una eval no se instalan herramientas. Sigue sin ellas' >&2; exit 1 ;;
+esac
+'''
 
 
 def run(*args, cwd, **options):
@@ -65,6 +69,10 @@ def prepare(source, task, place):
     run('git', 'config', 'user.email', 'eval@example.invalid', cwd=place, env=env)
     run('git', 'config', 'commit.gpgsign', 'false', cwd=place, env=env)
     run('bash', str(source/'apply-template.sh'), str(place), name, cwd=source, env=env)
+    # Una eval no cambia el equipo de quien la lanza, y lo instalado en A favorecería a B.
+    installer = place/'scripts/setup-tools'
+    shebang, rest = installer.read_text(encoding='utf8').split('\n', 1)
+    installer.write_text(shebang+'\n'+NO_INSTALL+rest, encoding='utf8')
     config = place/'init.config.sh'
     config.write_text(config.read_text(encoding='utf8')
                       + "\nTEST_CMD='python3 -m unittest discover -s tests'\n", encoding='utf8')

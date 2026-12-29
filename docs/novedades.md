@@ -23,6 +23,8 @@
 - El reviewer intenta refutar el informe ejecutándolo y anota lo que no comprobó y lo más
   difícil de deshacer. El leader propone una regla si le corriges dos veces lo mismo.
 - Evals: `evals/run.py` compara dos versiones del harness con cinco tareas y un agente real.
+- `harness check` funciona dentro del sandbox de Claude Code: antes no podía reservar plaza
+  en `~/.harness-workloads` y había que repetirlo fuera.
 - El revisor clasifica cada rechazo y `harness report` agrupa las causas.
 - `harness notes` señala notas caducadas, huérfanas o anteriores a su código.
 - `harness context <feature> --outline` añade las firmas de los archivos previstos.

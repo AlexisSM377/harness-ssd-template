@@ -28,6 +28,10 @@
 # lo dice por stderr y deja la decisión a los permisos normales.
 set -u
 
+# El sandbox deja escribir en esta carpeta, pero no crearla en tu directorio personal.
+# Sin ella, harness check no puede reservar plaza (docs/resources.md).
+[ -d "${HOME:-/}/.harness-workloads" ] || mkdir -m 700 "${HOME:-/}/.harness-workloads" 2>/dev/null || :
+
 deny() {
   printf 'Bloqueado por el guardián del harness (.claude/hooks/guard): %s\n' "$1" >&2
   exit 2

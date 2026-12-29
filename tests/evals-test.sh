@@ -47,6 +47,10 @@ name="$(sed -n 's/^La feature «\([^»]*\)».*/\1/p')"
 bash scripts/validate-feature-gates "$name" spec_ready
 bash scripts/harness context "$name" | grep -q 'R1'
 bash ./init.sh --harness-only >/dev/null
+# Instalar desde una eval cambiaría el equipo de quien la lanza
+if bash scripts/setup-tools --install ruff >instalar 2>&1; then exit 1; fi
+grep -q 'no se instalan herramientas' instalar
+rm instalar
 if [ -f docs/marca-b.md ]; then cp -R "$SOLUCIONES/$name/solution/." .
 else
   printf 'Veredicto: RECHAZADO\nCausa: prueba\n\n## Motivos\nfalta R1\n' >"progress/review_$name.md"

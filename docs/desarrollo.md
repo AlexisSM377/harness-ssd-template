@@ -78,7 +78,8 @@ python3 evals/run.py --task moneda --run -- otro-cliente   # recibe el encargo p
 Cada sesión empieza en un proyecto nuevo con la spec aprobada y solo los ajustes del proyecto.
 El criterio (`check.py`) está fuera de la copia. Se mide lo aceptado, lo dado por hecho sin
 estarlo, los rechazos, el tiempo y el coste. Por defecto, cada sesión se corta a los 30 minutos
-o a los 3 USD. El agente ejecuta órdenes en tu equipo sin aislamiento adicional.
+o a los 3 USD. El agente ejecuta órdenes en tu equipo sin aislamiento adicional, pero
+`setup-tools --install` está desactivado: una eval no instala herramientas.
 
 Úsalas al cambiar un rol o una regla, y también para quitar reglas: si nada empeora, sobraban.
 Una tarea nueva necesita `task.json`, `repo/`, `solution/` y `check.py`.
