@@ -313,6 +313,10 @@ cmd_fix() { # feature agente motivo
     fi
     [ -n "$kind" ] || kind="$(pick_agent "$(sget "$f" agent)")"
   fi
+  # La causa ayuda a mejorar el harness, pero nunca detiene una corrección.
+  if [ "$why" = correcciones ]; then
+    python3 -I "$ROOT/lib/harness/rejections.py" record "$f" "$(sget "$f" path)/progress/review_$f.md" 2>/dev/null || true
+  fi
   launch "$f" implementer "${kind:-$(sget "$f" impl_agent)}" "$why" "$fixes" "${4:-}" "${2:-}"
 }
 

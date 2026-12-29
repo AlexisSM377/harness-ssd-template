@@ -12,6 +12,8 @@ cp "$ROOT_DIR/template/.claude/hooks/guard" "$GUARD"
 OUT="$TMP_DIR/out"
 ERR="$TMP_DIR/err"
 trap 'rm -rf "$TMP_DIR"' EXIT
+export HOME="$TMP_DIR/home"
+mkdir "$HOME"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -244,6 +246,9 @@ SETTINGS="$ROOT_DIR/template/.claude/settings.json"
 grep -Fq '"PreToolUse"' "$SETTINGS" || fail "settings.json no declara el hook PreToolUse"
 grep -Fq '.claude/hooks/guard' "$SETTINGS" || fail "settings.json no apunta a .claude/hooks/guard"
 grep -Fq '"sandbox"' "$SETTINGS" || fail "settings.json no configura el sandbox"
+# harness check reserva plaza ahí: el sandbox lo permite y el guardián, que corre fuera, la crea
+grep -Fq '"~/.harness-workloads"' "$SETTINGS" || fail "el sandbox impide reservar plaza a harness check"
+[ -n "$(find "$HOME/.harness-workloads" -maxdepth 0 -type d -perm 700)" ] || fail "el guardián no creó la carpeta de plazas privada"
 if grep -Fq '"failIfUnavailable": true' "$SETTINGS"; then
   fail "failIfUnavailable impediría arrancar Claude Code sin bwrap/socat o en Windows"
 fi

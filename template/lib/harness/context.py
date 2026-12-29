@@ -4,6 +4,7 @@ Solo lee archivos del proyecto. En lugar de copiar documentos, dice qué hay en
 cada uno y en qué líneas, para que un agente abra la parte que necesita.
 """
 import argparse
+import ast
 from datetime import date
 import fnmatch
 import json
@@ -284,6 +285,112 @@ def locations(symbol, files, expanded):
                 break
 
 
+DECLARATION = re.compile(
+    r'\s{0,8}(?:(?:export|default|declare|public|private|protected|internal|static|async|abstract|'
+    r'final|open|override|suspend|sealed|data|partial|unsafe|pub(?:\([^)]*\))?)\s+)*'
+    r'(?:function|class|interface|type|enum|struct|trait|impl|func|fn|fun|def|module|namespace|'
+    r'protocol|record)\b[\s*(<]'
+    r'|\s{0,4}(?:export\s+)?const\s+\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)[^=]*|\w+\s*)=>'
+    r'|\s{0,8}(?:public|protected|internal)\s+[^=;(]+\(')
+LANGUAGES = {'.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.vue', '.svelte', '.go', '.rs',
+             '.java', '.kt', '.cs', '.php', '.rb', '.swift', '.dart', '.scala'}
+
+
+def signatures(path):
+    """Declaraciones con su línea. El cuerpo se abre solo si hace falta."""
+    if Path(path).stat().st_size > 1024*1024:
+        return []
+    text = read(path)
+    if Path(path).suffix != '.py':
+        if Path(path).suffix not in LANGUAGES:
+            return []
+        # shortcut: una expresión por línea, sin analizador. Cambiar a graphify si faltan declaraciones.
+        return [(n, short(line.strip().rstrip('{ '), 120))
+                for n, line in enumerate(text.splitlines(), 1) if DECLARATION.match(line)]
+    found = []
+
+    def visit(body, prefix=''):
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                found.append((node.lineno, f'class {prefix}{node.name}'))
+                visit(node.body, f'{prefix}{node.name}.')
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                returns = f' -> {ast.unparse(node.returns)}' if node.returns else ''
+                found.append((node.lineno, short(f'def {prefix}{node.name}({ast.unparse(node.args)}){returns}', 120)))
+    try:
+        visit(ast.parse(text).body)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    return found
+
+
+def signature_lines(files, expanded):
+    lines = []
+    for path in files if expanded else files[:15]:
+        found = signatures(path)
+        if found:
+            shown = found if expanded else found[:20]
+            rest = f' · y {len(found)-len(shown)} más' if len(found) > len(shown) else ''
+            lines.append(f'- `{path}`: '+' · '.join(f'L{n} `{text}`' for n, text in shown)+rest)
+    return lines
+
+
+def review_notes():
+    """Olvido controlado: señala las notas dudosas. Borrar o corregir lo decide quien las lee."""
+    if not NOTES.is_dir():
+        return []
+    entries = {}
+    for path in sorted(NOTES.glob('*.md')):
+        if path.name != 'README.md' and not path.is_symlink():
+            entries[path] = properties(read(path))
+    dates = {}
+    for path, data in entries.items():
+        try:
+            dates[path] = date.fromisoformat(data.get('fecha', ''))
+        except ValueError:
+            pass
+    last, day = {}, ''
+    if dates:
+        log = git('-c', 'core.quotePath=false', 'log', '--relative', '--name-only',
+                  f'--since={min(dates.values())}T00:00:00', '--format=%x00%cs')
+        for line in log.splitlines():
+            if line.startswith('\0'):
+                day = line[1:]
+            elif line:
+                last.setdefault(line, day)
+    tracked = [p for p in git('ls-files', '-co', '--exclude-standard', '-z').split('\0') if p]
+    replaced = {old.removesuffix('.md') for data in entries.values()
+                for old in many(data.get('sustituye', ''))}
+    lines = []
+    for path, data in entries.items():
+        why = []
+        until = data.get('vigente_hasta')
+        try:
+            if until and date.fromisoformat(until) < date.today():
+                why.append(f'caducó el {until}')
+        except ValueError:
+            why.append('vigente_hasta no es una fecha')
+        if path.stem in replaced:
+            why.append('otra nota la sustituye')
+        patterns = many(data.get('archivos', ''))
+        gone = [p for p in patterns if not any(covers(p, file) for file in tracked)]
+        if gone:
+            why.append('ya no existe '+listed(gone))
+        if not patterns and not data.get('features'):
+            why.append('sin archivos ni features: ningún agente la recibe')
+        if path not in dates:
+            why.append('sin fecha válida')
+        else:
+            # El mismo día no cuenta: la nota suele entrar con el cambio que la motivó.
+            changed = [file for file, when in last.items() if when > dates[path].isoformat()
+                       and any(covers(p, file) for p in patterns)]
+            if changed:
+                why.append('cambió después de la nota: '+listed(sorted(changed), 3))
+        if why:
+            lines.append(f'- `{path}`: '+' · '.join(why))
+    return lines
+
+
 def code(files, missing, changed, options):
     uses, used, commit = neighbours() if files else ({}, {}, '')
     warning = ''
@@ -446,6 +553,10 @@ def packet(name, role, options):
                          [f'- `{p}` ({size(p)})' for p in reports if p.is_file()]))
     selected.append(('## Código previsto', code_lines))
 
+    if options.outline:
+        selected.append(('## Firmas (abre el cuerpo solo si lo vas a tocar)',
+                         signature_lines(files, options.all)))
+
     if options.failed:
         changed.add(options.failed)
     related, others = notes(name, paths+files, changed, options.explain)
@@ -543,11 +654,18 @@ def main(args):
     parser.add_argument('--since', metavar='REF', help='priorizar cambios desde la base común')
     parser.add_argument('--failed', metavar='RUTA', help='priorizar esta prueba fallida')
     parser.add_argument('--symbol', metavar='NOMBRE', help='localizar un símbolo en las rutas de la tarea')
+    parser.add_argument('--outline', action='store_true', help='añadir las firmas de los archivos previstos')
+    parser.add_argument('--review-notes', action='store_true', help='señalar notas caducadas o dudosas')
     parser.add_argument('--explain', action='store_true', help='explicar la selección')
     limit = parser.add_mutually_exclusive_group()
     limit.add_argument('--all', action='store_true', help='mostrar también las rutas y notas omitidas')
     limit.add_argument('--budget', type=int, metavar='N', help='objetivo de tokens estimados, 0 sin límite')
     options = parser.parse_args(args)
+    if options.review_notes:
+        if len(args) > 1:
+            parser.error('--review-notes va solo')
+        print('\n'.join(review_notes()) or 'Notas al día: nada que revisar.')
+        return
     if not options.feature and len(args) > int(options.obsidian) + int(options.reglas):
         parser.error('indica una feature para seleccionar el contexto')
     if options.obsidian and options.feature:

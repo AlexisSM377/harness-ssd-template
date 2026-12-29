@@ -22,6 +22,9 @@
 #   harness context [feature] [rol]  Contexto mínimo para trabajar: requisitos,
 #                               archivos, notas y qué líneas leer de cada documento.
 #                               Sin feature, el índice del proyecto (docs/INDICE.md).
+#   harness context <feature> --outline  Añade las firmas de los archivos previstos.
+#   harness notes               Notas caducadas, huérfanas o anteriores a su código.
+#   harness reject <feature>    Anota la causa de un rechazo (sin equipo).
 #   harness context --obsidian  Prepara la carpeta como bóveda de Obsidian.
 #   harness context <feature> [rol] [--since ref] [--budget N] [--explain] [--all]
 #   harness visual <escena> <pagina.html> [--candidate]  Comparación local opcional.
@@ -38,7 +41,7 @@
 #   harness watch [segundos]    "status" que se refresca solo (Ctrl-C para salir).
 #   harness team <orden…>       scripts/agent-team (plan, run, status, report…).
 #   harness skills <orden…>     scripts/skills-lock (audit, sync-clients, verify…).
-#   harness report              Tiempos, fallos y rondas del equipo de agentes.
+#   harness report              Causas de rechazo, tiempos, fallos y rondas.
 #   harness hooks [--off]       Activa (o quita) los hooks de git del harness
 #                               (.githooks/): secretos, skills y push forzado
 #                               con cualquier agente, no solo con Claude Code.
@@ -467,6 +470,8 @@ case "$command" in
   context|contexto)
     command -v python3 >/dev/null 2>&1 || { echo "harness context necesita python3" >&2; exit 1; }
     exec python3 -I lib/harness/context.py "$@" ;;
+  notes|notas) exec python3 -I lib/harness/context.py --review-notes ;;
+  reject|rechazo) exec python3 -I lib/harness/rejections.py record "$@" ;;
   branch|rama) exec bash scripts/work-branch start "$@" ;;
   publish|publicar) exec bash scripts/work-branch publish "$@" ;;
   protect|proteger) exec bash scripts/work-branch protect "$@" ;;
@@ -477,7 +482,9 @@ case "$command" in
   team) exec bash scripts/agent-team "$@" ;;
   visual|monitor) exec python3 -I "lib/harness/$command.py" "$@" ;;
   skills) exec bash scripts/skills-lock "$@" ;;
-  report) exec bash scripts/agent-team report ;;
+  report)
+    python3 -I lib/harness/rejections.py summary 2>/dev/null || true
+    exec bash scripts/agent-team report ;;
   hooks) cmd_hooks "$@" ;;
   help|-h|--help) usage ;;
   *) printf 'harness: orden desconocida «%s»\n\n' "$command" >&2; usage >&2; exit 2 ;;

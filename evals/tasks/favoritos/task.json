@@ -1,0 +1,12 @@
+{
+  "description": "Marcar y desmarcar favoritos que sobreviven al reinicio",
+  "files": [
+    "favoritos.py",
+    "tests/"
+  ],
+  "requirements": [
+    "WHEN se llama a `Favoritos(ruta).alternar(id)` THE SYSTEM SHALL marcar o desmarcar el id, guardarlo y devolver si queda marcado",
+    "WHEN se crea otro `Favoritos` con la misma ruta THE SYSTEM SHALL conservar los marcados, disponibles con `lista()` en el orden en que se marcaron",
+    "IF el archivo guardado está dañado THEN THE SYSTEM SHALL lanzar `ValueError` sin modificar el archivo"
+  ]
+}

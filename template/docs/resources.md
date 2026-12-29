@@ -153,7 +153,8 @@ HARNESS_RESOURCE_WAIT_SECONDS=120
   No reintentes en bucle ni cambies la calidad para saltarte una pausa.
 - Las plazas se coordinan mediante bloqueos del sistema en
   `$HOME/.harness-workloads`. Se guardan identificadores locales y límites,
-  sin rutas del proyecto, argumentos ni salidas. Los bloqueos se liberan al
+  sin rutas del proyecto, argumentos ni salidas. El sandbox de Claude Code permite
+  escribir ahí, y el guardián crea la carpeta si falta. Los bloqueos se liberan al
   cerrar el último descriptor. Evita servidores persistentes en `run` y
   programas que cierren descriptores heredados. Los entornos con otro
   directorio personal o sin soporte de bloqueo local requieren coordinación aparte.

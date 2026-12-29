@@ -13,7 +13,7 @@ disallowedTools: Agent
 
 Empieza por `bash scripts/harness context <feature>` (en equipo, `.agent-team/contexto.md`):
 requisitos, archivos, quién los usa, notas y líneas de cada documento. No repitas esas
-lecturas. Con perfil `eco`, lee también `docs/eco.md`.
+lecturas. En archivos grandes, `--outline` da las firmas con su línea. Con perfil `eco`, lee también `docs/eco.md`.
 
 1. Si `specs/<feature>/requirements.md` no tiene `status: approved` y la casilla humana,
    **para** y dilo.

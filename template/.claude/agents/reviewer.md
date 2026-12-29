@@ -71,6 +71,7 @@ booking.spec.ts" sirve; "el código no es correcto", no.
 # review: <feature>
 Fecha: <AAAA-MM-DD>
 Veredicto: <APROBADO o RECHAZADO>
+Causa: <solo si rechazas: spec, contexto, codigo, prueba, app, seguridad o entorno>
 
 ## Checkpoints
 C2 ✓ · C3 ✓ · C4 ✓ · C5 ✓ · C6 ✓ · C7 N/A · C8 ✓ · C9 N/A · C10 ✓ · C11 ✓
@@ -91,7 +92,7 @@ C2 ✓ · C3 ✓ · C4 ✓ · C5 ✓ · C6 ✓ · C7 N/A · C8 ✓ · C9 N/A · 
 <solo si las hay>
 ```
 
-La cabecera lleva **una sola** línea `Veredicto:`, con `APROBADO` o `RECHAZADO` exactos. Otro valor
+`Causa` es la principal: qué habría evitado el rechazo. La cabecera lleva **una sola** línea `Veredicto:`, con `APROBADO` o `RECHAZADO` exactos. Otro valor
 ("APROBADO con reservas") o dos líneas detienen la integración.
 
 Devuelve solo: `aprobado → progress/review_<feature>.md` o

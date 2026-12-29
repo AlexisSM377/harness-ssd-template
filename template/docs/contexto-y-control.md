@@ -13,6 +13,8 @@ bash scripts/harness context pagos reviewer --failed tests/pagos.py --symbol cob
 bash scripts/harness context pagos reviewer --all
 ```
 
+Con `--outline` añade las firmas de los archivos previstos y su línea, sin el cuerpo.
+
 El selector cruza rutas de la tarea, cambios locales, notas, símbolos y
 trazabilidad. Si hay un grafo aprovechable puede añadir consumidores. La prueba
 indicada y los cambios tienen prioridad sobre la lista alfabética. Las
@@ -71,6 +73,13 @@ Para cerrar usa `bash scripts/harness check --fresh`. Consulta las
 parcial sirve para iterar. La integración ejecuta la suite completa. Para CPU,
 RAM, espacio y compilaciones consulta [recursos](resources.md). Para pantallas
 puedes añadir la [comparación visual local](visual.md).
+
+## Qué falla más
+
+El revisor escribe `Causa:` en cada rechazo. `agent-team` la anota al corregir. Sin equipo, el
+leader usa `bash scripts/harness reject <feature>`. `bash scripts/harness report` agrupa las causas
+y dice qué pieza conviene mejorar. El registro es local (`.agent-team/rejections.tsv`).
+`bash scripts/harness notes` señala las notas caducadas o anteriores a su código.
 
 ## Skills del equipo y personales
 

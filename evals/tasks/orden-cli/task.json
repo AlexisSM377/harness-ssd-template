@@ -1,0 +1,13 @@
+{
+  "description": "Listar las tareas ordenadas desde la línea de órdenes",
+  "files": [
+    "tareas.py",
+    "cli.py",
+    "tests/"
+  ],
+  "requirements": [
+    "WHEN se ejecuta `python3 cli.py listar --orden prioridad` THE SYSTEM SHALL mostrar un título por línea, de prioridad 1 a 3, conservando el orden del archivo en los empates",
+    "WHEN se ejecuta `python3 cli.py listar` sin `--orden` THE SYSTEM SHALL conservar la salida actual",
+    "IF el valor de `--orden` no existe THEN THE SYSTEM SHALL terminar con código distinto de 0"
+  ]
+}
