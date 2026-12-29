@@ -309,6 +309,7 @@ llamarlas. Estas se piden más a menudo:
 | "¿Qué librería de componentes uso?" | `harness-ui-library` |
 | "Hazlo lo más simple posible" | `ponytail`: reutiliza lo que hay antes de escribir más |
 | "Arregla solo esto" | `harness-cambio-minimo` |
+| "Arranca la app y comprueba que funciona" | `harness-app-check`: guarda en `docs/arranque.md` cómo se arranca |
 | "Esto falla y no sé por qué" | `systematic-debugging` |
 | "Revisa esta pantalla" | `improve-ui`, `fixing-accessibility` |
 | "Hay una vulnerabilidad" | `security-vuln-patch` |

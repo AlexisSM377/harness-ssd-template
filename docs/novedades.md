@@ -13,6 +13,18 @@
   con referencias aprobadas mediante [Playwright local](../template/docs/visual.md).
 - El [observador opcional](../template/docs/monitor.md) sigue el estado de CI por
   commit. Las correcciones requieren configuración expresa y quedan en un parche.
+- **El control de recursos viene activo** (`HARNESS_RESOURCE_PROFILE=auto`), también al
+  actualizar un proyecto que no lo tenga definido. Con `off` se desactiva. Un cambio de
+  carga del equipo no obliga a repetir lo que ya pasó. Consulta los
+  [recursos](../template/docs/resources.md).
+- El buscador propone skills desde 40/100 y explica las que quedan entre 40 y 59.
+- Skill `harness-app-check`: el implementer y el reviewer arrancan la aplicación si cambia
+  algo visible. La primera vez se guarda en `docs/arranque.md` cómo se hace.
+- El reviewer intenta refutar el informe ejecutándolo y anota lo que no comprobó y lo más
+  difícil de deshacer. El leader propone una regla si le corriges dos veces lo mismo.
+- Sin equipo, el leader también se detiene al llegar a `MAX_FIX_ROUNDS` correcciones y
+  enseña qué se intentó. `progress/current.md` guarda el último error, lo ya intentado y el
+  siguiente paso, para retomar una sesión cortada.
 - Las partes de entrega de la plantilla se equilibran según tiempos históricos.
 
 ## v2.2.0 (24 de diciembre de 2026)

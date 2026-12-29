@@ -199,7 +199,6 @@ E20*)
   # coordinador ejecuta todo una vez. Una ruta crítica lo sube a full.
   cat >>init.config.sh <<'CONFIG'
 HARNESS_PROFILE=eco
-HARNESS_RESOURCE_PROFILE=eco
 TEST_CMD='echo completa >>"$FAKE/suites"; printf "1..2\nok 1 - web\nok 2 - api\n" >"$HARNESS_TEST_REPORT"'
 FRONTEND_TEST_CMD='echo web >>"$FAKE/suites"; printf "1..1\nok 1 - web\n" >"$HARNESS_TEST_REPORT"'
 BACKEND_TEST_CMD='exit 42'

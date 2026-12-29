@@ -137,10 +137,13 @@ receipt_key() ( # paso comando
   git rm -r -q -f --cached --ignore-unmatch -- 'progress/*.md' 'specs/*/traceability.md' 'specs/*/tasks.md' || exit 1
   tree="$(git write-tree --missing-ok)" || exit 1
   inputs="$(python3 -I lib/harness/impact.py fingerprint "$2")" || exit 1
-  if [ "${HARNESS_RESOURCE_PROFILE:-auto}" != off ]; then
-    if [ -n "${3:-}" ]; then resources="$3"
-    else resources="$(resource_policy key)" || exit 1; fi
-  fi
+  case "${HARNESS_RESOURCE_PROFILE:-auto}" in
+    off) ;;
+    # La concesión sigue a la carga del equipo: en la clave, repetiría lo ya probado.
+    auto) resources=auto ;;
+    *) if [ -n "${3:-}" ]; then resources="$3"
+       else resources="$(resource_policy key)" || exit 1; fi ;;
+  esac
   printf 'v7:%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$1" "$2" "${EFFECTIVE_PROFILE:-}" "$REQUIRED_CHECKS" \
     "${TEST_REPORT_FORMAT:-tap}" "${receipt_scope:-}" "$tree:$inputs:$resources" | git hash-object --stdin
 )

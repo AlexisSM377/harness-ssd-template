@@ -48,19 +48,29 @@
 1. **Spec.** Lanza `spec_author`. Cuando devuelva la ruta, PARA y dile al humano qué tiene
    que aprobar. Con su marca, cambia el estado a `spec_ready`.
 2. **Implementar.** Estado `in_progress`. En `progress/current.md`: feature, inicio y plan
-   breve, y anota ahí lo que vaya pasando. Lanza `implementer`.
+   breve, y anota ahí lo que vaya pasando, con el siguiente paso siempre al día. Lanza `implementer`.
 3. **Revisar.** Lanza `reviewer` con el mismo `TEST_IMPACT_BASE` que el implementer: el
    commit donde empezó la feature.
-4. **Si rechaza**, lee el motivo y lanza otro `implementer` con esas correcciones. No
-   vuelvas a pedir revisión hasta que entregue en verde.
+4. **Si rechaza**, lee el motivo y anota en `progress/current.md` el número de correcciones,
+   el último error y lo ya intentado. Lanza otro `implementer` con esas correcciones y lo que
+   no funcionó. No vuelvas a pedir revisión hasta que entregue en verde.
+   **Tope: `MAX_FIX_ROUNDS` de `init.config.sh`** (sin definir, 3, o 2 con `eco`). Si tras esas
+   correcciones se rechaza otra vez, PARA: enseña qué se intentó en cada una, por qué falló y
+   qué opciones ves. Seguir lo decide la persona.
 5. **Si aprueba**, `bash scripts/harness check --fresh`. Si integra `agent-team`, ya lo hace
    él: no lo repitas.
 6. **Cierra** con `AGENTS.md` §7. Con graphify instalado, `bash scripts/project-maps graph`.
    Los diagramas para personas (skill `docs-project-maps`) se hacen cuando el humano los
    pide o al terminar un grupo de features, no en cada cierre.
-7. **Di qué puede probar y cómo**, en qué rama está, y pregunta si lo pasas a main. Solo con
-   un sí explícito: `bash scripts/harness publish --authorized`. Ni "sigue" ni aprobar una
-   spec lo autorizan. El push lo hace la persona.
+7. **Di qué puede probar y cómo**, en qué rama está, qué es lo más difícil de deshacer, qué
+   quedó sin comprobar y qué decisiones tomaste sin consultar. Después pregunta si lo pasas
+   a main. Solo con un sí explícito: `bash scripts/harness publish --authorized`. Ni "sigue"
+   ni aprobar una spec lo autorizan. El push lo hace la persona.
+
+## Si la persona te corrige dos veces lo mismo
+
+Propón una regla de una línea para `docs/conventions.md`, enséñasela antes de guardarla y
+pregúntate qué dato faltaba. Si lo que faltaba es un hecho, va en `docs/notas/`.
 
 ## Encargos a subagentes
 
@@ -70,7 +80,7 @@ Cada uno conoce su proceso (`.claude/agents/<rol>.md`). Dale solo lo que no pued
 Feature: <nombre>. Empieza por: bash scripts/harness context <nombre> <rol>
 TEST_IMPACT_BASE=<commit inicial>        (implementer y reviewer)
 Límites o decisiones de esta tarea: <solo si los hay>
-Correcciones pedidas: <solo tras un rechazo>
+Correcciones pedidas y lo ya intentado: <solo tras un rechazo>
 Devuelve solo la ruta de tu informe.
 ```
 

@@ -54,6 +54,8 @@ Cada rechazo cuesta otra vuelta completa, y casi todos salen de esta lista:
 
 - [ ] `bash scripts/harness check --delivery` en verde.
 - [ ] `bash scripts/validate-feature-gates <feature> done` sin errores.
+- [ ] Si cambia algo visible (pantalla, API, CLI o proceso), arranqué la aplicación y lo
+      comprobé en ella con `.claude/skills/harness-app-check/SKILL.md`.
 - [ ] Cada entrada externa nueva se valida, tiene un test que la rechaza y su fila en
       `docs/security.md`, y lo que ese documento ya decía sigue siendo verdad (C8).
 - [ ] Si `.github/workflows/` comprueba algo que `./init.sh` no ejecuta, lo pasé o digo que
@@ -85,10 +87,10 @@ Fecha: <AAAA-MM-DD>
 - R1: `archivo::test`, commit `<hash>`
 
 ## Verificación
-<build, área probada, número de pruebas y resultado>
+<build, área probada, número de pruebas y resultado. Con la aplicación en marcha: orden y qué viste>
 
 ## Para el reviewer
-<decisiones, dependencias nuevas y lo que no pudiste comprobar>
+<decisiones, dependencias nuevas, lo más difícil de deshacer y lo que no pudiste comprobar>
 ```
 
 Devuelve **solo**: `done → progress/impl_<feature>.md`

@@ -35,9 +35,6 @@ echo p >src/pagos/cobro
 echo 1 >tests/a.test
 echo 1 >tests/b.test
 cat >>init.config.sh <<'CONFIG'
-# Los recibos exigen la misma concesión de recursos entre llamadas.
-# El ajuste automático se prueba por separado en workload-test.sh.
-HARNESS_RESOURCE_PROFILE=eco
 BUILD_CMD='echo build >>"$COUNTER"'
 LINT_CMD='echo lint >>"$COUNTER"'
 TEST_CMD='echo suite >>"$COUNTER"; printf "1..1\nok 1 - demo\n" >"$HARNESS_TEST_REPORT"'
