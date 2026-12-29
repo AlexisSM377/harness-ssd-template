@@ -83,9 +83,12 @@ los trabajadores siguen la decisión automática o usan un trabajo con perfiles 
 `full`. El control se adquiere por paso de instalación, build, tests, lint,
 formato, tipos y auditoría. También cubre las pruebas del asistente de
 configuración y la instalación inicial en las copias del equipo. Un recibo
-válido evita adquirir plaza. Su clave incluye el perfil de recursos y el
-paralelismo. Se comprueba que los límites concedidos al ejecutar coincidan con
-los previstos antes de guardar el recibo. `--fresh` continúa ejecutando las pruebas.
+válido evita adquirir plaza. Su clave incluye el perfil de recursos. Con un perfil
+manual incluye también el paralelismo, y se comprueba que los límites concedidos
+coincidan con los previstos antes de guardar el recibo. Con `auto` el paralelismo
+queda fuera, porque cambia con la carga del equipo: lo probado con un trabajo vale
+aunque después se concedan cuatro. Si tus pruebas dependen del paralelismo, fija un
+perfil manual. `--fresh` continúa ejecutando las pruebas.
 
 ### Ejecutar otras cargas
 

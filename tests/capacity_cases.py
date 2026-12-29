@@ -97,7 +97,7 @@ class AutoTests(unittest.TestCase):
                 self.assertFalse(p['reason'])
 
     def test_load_boundary_and_fixed_grant(self):
-        # Con 4 CPU, superar el 65 % cambia la concesión usada por los recibos.
+        # Con 4 CPU, superar el 65 % cambia la concesión.
         for profile, expected in [('auto', [2, 2, 1]), ('eco', [1, 1, 1])]:
             with self.subTest(profile=profile):
                 jobs = [self.measure(cpus=4, load=load, HARNESS_RESOURCE_PROFILE=profile)['jobs']

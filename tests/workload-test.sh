@@ -165,4 +165,17 @@ for profile in ('eco', 'eco', 'balanced', 'balanced'):
                    env=dict(os.environ, HARNESS_RESOURCE_PROFILE=profile))
 assert len(Path('contador').read_text().splitlines()) == 2
 print('PASS: el perfil de recursos forma parte del recibo')
+
+# Con auto la concesión sigue a la carga: no puede obligar a repetir lo probado.
+workload = Path('otro/lib/harness/workload.py')
+source = workload.read_text()
+decision = 'automatic(cpus, load, (ram or 0) - min_ram, free - min_disk, growth)'
+assert source.count('effective = ' + decision) == 1
+workload.write_text(source.replace('effective = ' + decision, "effective = os.environ['CONCESION']"))
+Path('contador').unlink()
+for granted in ('performance', 'eco', 'balanced'):
+    subprocess.run(cli + ['check'], cwd='otro', check=True, stdout=subprocess.DEVNULL, timeout=30,
+                   env=dict(os.environ, HARNESS_RESOURCE_PROFILE='auto', CONCESION=granted))
+assert len(Path('contador').read_text().splitlines()) == 1, 'la carga invalidó el recibo'
+print('PASS: con auto, un cambio de carga conserva el recibo')
 PY
