@@ -22,6 +22,10 @@
   algo visible. La primera vez se guarda en `docs/arranque.md` cómo se hace.
 - El reviewer intenta refutar el informe ejecutándolo y anota lo que no comprobó y lo más
   difícil de deshacer. El leader propone una regla si le corriges dos veces lo mismo.
+- Evals: `evals/run.py` compara dos versiones del harness con cinco tareas y un agente real.
+- El revisor clasifica cada rechazo y `harness report` agrupa las causas.
+- `harness notes` señala notas caducadas, huérfanas o anteriores a su código.
+- `harness context <feature> --outline` añade las firmas de los archivos previstos.
 - Sin equipo, el leader también se detiene al llegar a `MAX_FIX_ROUNDS` correcciones y
   enseña qué se intentó. `progress/current.md` guarda el último error, lo ya intentado y el
   siguiente paso, para retomar una sesión cortada.

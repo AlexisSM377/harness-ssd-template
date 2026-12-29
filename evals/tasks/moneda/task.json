@@ -1,0 +1,15 @@
+{
+  "description": "Mostrar los importes en la moneda del pedido en todas las salidas",
+  "files": [
+    "formato.py",
+    "factura.py",
+    "correo.py",
+    "exportar.py",
+    "tests/"
+  ],
+  "requirements": [
+    "WHEN se muestra un importe THE SYSTEM SHALL usar la `moneda` del pedido: `EUR` como `12.50 €` y `USD` como `$12.50`",
+    "WHEN un pedido no tiene `moneda` THE SYSTEM SHALL tratarlo como `EUR`",
+    "WHEN se genera la factura, el correo o la exportación THE SYSTEM SHALL aplicar la misma regla en los tres"
+  ]
+}

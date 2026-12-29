@@ -53,15 +53,18 @@
    commit donde empezó la feature.
 4. **Si rechaza**, lee el motivo y anota en `progress/current.md` el número de correcciones,
    el último error y lo ya intentado. Lanza otro `implementer` con esas correcciones y lo que
-   no funcionó. No vuelvas a pedir revisión hasta que entregue en verde.
+   no funcionó. No vuelvas a pedir revisión hasta que entregue en verde. Sin `agent-team`,
+   anota la causa con `bash scripts/harness reject <feature>` antes de lanzarlo.
    **Tope: `MAX_FIX_ROUNDS` de `init.config.sh`** (sin definir, 3, o 2 con `eco`). Si tras esas
    correcciones se rechaza otra vez, PARA: enseña qué se intentó en cada una, por qué falló y
    qué opciones ves. Seguir lo decide la persona.
 5. **Si aprueba**, `bash scripts/harness check --fresh`. Si integra `agent-team`, ya lo hace
    él: no lo repitas.
-6. **Cierra** con `AGENTS.md` §7. Con graphify instalado, `bash scripts/project-maps graph`.
-   Los diagramas para personas (skill `docs-project-maps`) se hacen cuando el humano los
-   pide o al terminar un grupo de features, no en cada cierre.
+6. **Cierra** con `AGENTS.md` §7 y pasa `bash scripts/harness notes`. Con cada lección de la
+   feature y cada nota señalada, elige una: crear, corregir la que ya existe, borrar o nada.
+   Con graphify instalado, `bash scripts/project-maps graph`. Los diagramas para personas
+   (skill `docs-project-maps`) se hacen cuando el humano los pide o al terminar un grupo de
+   features, no en cada cierre.
 7. **Di qué puede probar y cómo**, en qué rama está, qué es lo más difícil de deshacer, qué
    quedó sin comprobar y qué decisiones tomaste sin consultar. Después pregunta si lo pasas
    a main. Solo con un sí explícito: `bash scripts/harness publish --authorized`. Ni "sigue"

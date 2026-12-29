@@ -1,0 +1,13 @@
+{
+  "description": "Exponer el estado del servicio por HTTP",
+  "files": [
+    "servidor.py",
+    "rutas.py",
+    "tests/"
+  ],
+  "requirements": [
+    "WHEN se pide `GET /salud` al servidor arrancado con `python3 servidor.py <puerto>` THE SYSTEM SHALL responder 200 con el JSON `{\"estado\": \"ok\"}` y `Content-Type: application/json`",
+    "WHEN se pide `GET /` THE SYSTEM SHALL conservar la respuesta actual",
+    "IF la ruta no existe THEN THE SYSTEM SHALL responder 404"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Aplicar un descuento porcentual al total de un pedido",
+  "files": [
+    "precios.py",
+    "tests/"
+  ],
+  "requirements": [
+    "WHEN se llama a `con_descuento(total, porcentaje)` THE SYSTEM SHALL devolver el total rebajado como `Decimal` con dos decimales, redondeando la mitad hacia arriba",
+    "IF el porcentaje es menor que 0 o mayor que 100 THEN THE SYSTEM SHALL lanzar `ValueError`"
+  ]
+}

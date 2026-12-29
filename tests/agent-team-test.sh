@@ -395,6 +395,8 @@ assert_contains "$OUTPUT_FILE" 'La spec se contradice'
 assert_contains "$OUTPUT_FILE" 'el reviewer cambió archivos que no son su informe: src-f.txt'
 assert_contains "$OUTPUT_FILE" '✓ g integrada'
 assert_contains "$OUTPUT_FILE" 'h lleva 3 rondas de corrección'
+# Cada corrección deja anotada la causa del rechazo, sin detener la entrega
+[ "$(awk -F '\t' '$2 == "h"' .agent-team/rejections.tsv | wc -l | tr -d ' ')" -ge 1 ] || fail "no se anotaron los rechazos de h"
 refute_contains "$OUTPUT_FILE" '✓ a integrada'
 assert_contains "$FAKE/notified" 'd te necesita'
 # Al colgado lo releva otro agente, que recibe el contexto

@@ -15,6 +15,7 @@ Este documento es para quien cambia el harness, no para quien lo usa.
 | Permisos y guardianes | `template/.claude/settings.json`, `template/.claude/hooks/`, `template/.githooks/` |
 | Skills y sus huellas | `template/.claude/skills/`, `skills.lock` |
 | Pruebas | `tests/` |
+| Evals con agentes reales | `evals/` |
 | Decisiones y revisiones | `plans/`, `STATUS.md` |
 | Qué trae cada versión | `docs/novedades.md` |
 
@@ -62,6 +63,25 @@ en un patrón básico `^a$\|^b$` no encuentra nada.
 
 `integration-review-test.sh F05` usa `go test` si está instalado. Con
 `HARNESS_REQUIRE_GO=1` falla si no lo está, como en CI.
+
+## Evals: ¿trabajan mejor los agentes?
+
+Las suites prueban los scripts. Las evals comparan dos versiones del harness con las mismas
+cinco tareas y un agente real:
+
+```bash
+python3 evals/run.py --a main --b HEAD                     # solo enseña el plan
+python3 evals/run.py --a main --b HEAD --run --trials 3    # gasta cuota
+python3 evals/run.py --task moneda --run -- otro-cliente   # recibe el encargo por stdin
+```
+
+Cada sesión empieza en un proyecto nuevo con la spec aprobada y solo los ajustes del proyecto.
+El criterio (`check.py`) está fuera de la copia. Se mide lo aceptado, lo dado por hecho sin
+estarlo, los rechazos, el tiempo y el coste. Por defecto, cada sesión se corta a los 30 minutos
+o a los 3 USD. El agente ejecuta órdenes en tu equipo sin aislamiento adicional.
+
+Úsalas al cambiar un rol o una regla, y también para quitar reglas: si nada empeora, sobraban.
+Una tarea nueva necesita `task.json`, `repo/`, `solution/` y `check.py`.
 
 ## Piloto de actualización
 

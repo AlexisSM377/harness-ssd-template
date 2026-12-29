@@ -3,7 +3,7 @@
 **Última actualización**: 2026-12-28
 **Última versión publicada**: Harness SDD 2.2.0 (`v2.2.0`)
 **Licencia**: MIT (`LICENSE`)
-**Pruebas**: 43 suites en `bash tests/run.sh`
+**Pruebas**: 45 suites en `bash tests/run.sh`
 **En producción**: n/a (es una plantilla, no un proyecto desplegable)
 
 ---
