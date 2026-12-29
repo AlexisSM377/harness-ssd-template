@@ -45,7 +45,8 @@ REQUIRED_TOOLS=()
 # defecto 1024; 0 lo desactiva). Además, nunca va más de un agente por núcleo.
 # MIN_FREE_RAM_MIB=4096
 # Rondas de corrección por feature antes de pararla y preguntarte (por
-# defecto 3). Es el tope de gasto: cada ronda es otro agente trabajando.
+# defecto 3, o 2 con eco). Es el tope de gasto: cada ronda es otro agente
+# trabajando. Lo aplica agent-team y lo sigue el leader al trabajar sin equipo.
 # MAX_FIX_ROUNDS=2
 # Objetivo de contexto por encargo, en tokens aproximados. 0 elimina el objetivo.
 # TEAM_CONTEXT_BUDGET=2000

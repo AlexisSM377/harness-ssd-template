@@ -302,7 +302,7 @@ puntuación». Se respetan tus rechazos anteriores.
 | Tema | Skills |
 |---|---|
 | Producto y stack | `harness-product-design`, `harness-stack-advisor`, `harness-stack-skills`, `harness-ui-library`, `find-skills` |
-| Programar | `ponytail`, `harness-cambio-minimo`, `systematic-debugging`, `harness-code-format` |
+| Programar | `ponytail`, `harness-cambio-minimo`, `systematic-debugging`, `harness-code-format`, `harness-app-check` |
 | Interfaz | `improve-ui`, `fixing-accessibility`, `fixing-motion-performance` |
 | Seguridad y producción | `security-vuln-patch`, `observability-and-instrumentation`, `shipping-and-launch` |
 | Equipo y documentación | `harness-agent-team`, `docs-project-maps`, `diagram-design`, `docs-readme-sync` |

@@ -20,7 +20,13 @@ disallowedTools: Agent, Edit, NotebookEdit
    pendientes. Mira que los tests citados existen y nombran su requisito.
    Contrasta cada aserción crítica con el resultado esperado. Un caso omitido
    o un recibo parcial deja pendiente la verificación final del árbol integrado.
-5. Recorre `CHECKPOINTS.md` con esta guía:
+5. Si cambia algo visible (pantalla, API, CLI o proceso), arranca la aplicación y compruébalo
+   tú con `.claude/skills/harness-app-check/SKILL.md`. Sin `docs/arranque.md`, o si no puedes
+   arrancarla en tu entorno, anótalo en "Sin comprobar".
+6. Intenta refutar lo que afirma el informe, empezando por lo más difícil de deshacer (datos,
+   permisos, cobros, migraciones): ejecuta el caso que lo haría fallar. Haz lo mismo con tus
+   hallazgos: rechaza por lo que reprodujiste o por lo que se ve en una línea concreta.
+7. Recorre `CHECKPOINTS.md` con esta guía:
 
 | Checkpoint | Cuándo | Cómo |
 |---|---|---|
@@ -50,6 +56,7 @@ Solo si la feature toca la interfaz y no está en `exenta:` de `docs/product.md`
 ## No apruebas si
 
 - `check --delivery` falla o hay una regresión, aunque "lo nuevo pase".
+- La aplicación no arranca, o lo que cambia no funciona en ella, por causa de esta feature.
 - Queda una fila "pendiente" o un requisito sin un test que lo nombre.
 - Hay una entrada externa sin validar o un secreto en el diff.
 
@@ -72,7 +79,13 @@ C2 ✓ · C3 ✓ · C4 ✓ · C5 ✓ · C6 ✓ · C7 N/A · C8 ✓ · C9 N/A · 
 <vacío si apruebas. Si no: checkpoint, archivo:línea y qué falta>
 
 ## Verificación propia
-<orden, área probada, número de pruebas y resultado>
+<orden, área probada, número de pruebas y resultado. Qué intentaste refutar y cómo>
+
+## Sin comprobar
+<lo que no pudiste ejecutar y por qué. "Nada" si no hay>
+
+## Lo más difícil de deshacer
+<archivo y motivo. "Nada" si todo se revierte con git>
 
 ## Pruebas manuales para la persona
 <solo si las hay>

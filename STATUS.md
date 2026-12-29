@@ -13,12 +13,15 @@
 El [presupuesto de recursos](template/docs/resources.md) permite que los
 proyectos de una misma cuenta se repartan las tareas pesadas por turnos.
 Incluye `harness run`, `harness resources --json` y pruebas de contención,
-cancelación, límites y reutilización de resultados. Es opcional e independiente
-de la calidad exigida en cada proyecto.
+cancelación, límites y reutilización de resultados. Viene activo (`auto`), se
+desactiva con `off` y no cambia la calidad exigida en cada proyecto.
 
 El [plan 060](plans/060-contexto-evidencia-y-recursos.md) añade presupuestos de
 contexto, evidencia por caso, selección de pruebas por módulo, retención de
 compilaciones y un observador local opcional. Sin nueva etiqueta de versión.
+
+La skill `harness-app-check` arranca la aplicación al entregar y revisar, y guarda en
+`docs/arranque.md` cómo se hace. El reviewer intenta refutar el informe ejecutándolo.
 
 ## Arranque asistido, menos contexto fijo y versión 2.2
 

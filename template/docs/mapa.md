@@ -21,6 +21,7 @@
 | `docs/security.md` | Entradas externas, controles y riesgos aceptados | Si la feature recibe datos de fuera, y en cada revisión (C8) |
 | `docs/specs.md` | Proceso SDD, estados y gates | Antes de escribir o aprobar una spec |
 | `docs/verification.md` | Cómo se verifica una feature y disciplina TDD | Al configurar pruebas o si una comprobación falla |
+| `docs/arranque.md` | Cómo arrancar la aplicación y comprobarla. Lo crea la skill `harness-app-check` la primera vez | Al entregar o revisar algo con comportamiento visible |
 | `docs/eco.md` | Ritmo de cada rol con perfil `eco` | Con ese perfil |
 | `docs/guia.md` | Cómo usar cada herramienta del harness, para personas | Si te preguntan cómo se usa algo |
 | `docs/providers.md` | Modelos, cuota, Antigravity, OpenCode, Kilo y OmniRoute | El leader, al configurar el equipo |

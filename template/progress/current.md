@@ -27,6 +27,10 @@ plan:
   - <paso 2>
 estado: pending / spec_ready / in_progress / done
 bloqueos: —
+correcciones: 0
+último error: —
+ya intentado: —
+siguiente paso: <lo primero que haría quien retome esto>
 spec_author: pendiente / en curso / done
 implementer: pendiente / en curso / done
 reviewer: pendiente / en curso / aprobado / rechazado
