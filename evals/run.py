@@ -85,15 +85,20 @@ def prepare(source, task, place):
     if '0/0' not in text:
         raise ValueError('STATUS.md de la plantilla cambió de formato')
     status.write_text(text.replace('0/0', '0/1', 1), encoding='utf8')
-    product = place/'docs/product.md'
-    text = product.read_text(encoding='utf8')
-    text = re.sub(r'^status:.*$', 'status: skipped', text, count=1, flags=re.M)
-    # Proyecto desechable: quien escribe la eval es quien aprueba.
-    text = re.sub(r'- \[ \] Aprobado por humano \(fecha: [^)]*\)',
-                  '- [x] Aprobado por humano (fecha: 2026-01-01)', text, count=1)
-    product.write_text(text, encoding='utf8')
-    # Un proyecto que nace en rojo mediría el arreglo, no la tarea.
-    run('bash', 'init.sh', '--harness-only', cwd=place, env=env)
+    # Proyecto desechable: quien escribe la eval aprueba conservar lo que hay.
+    for document, state in (('docs/product.md', 'skipped'), ('docs/stack.md', 'kept')):
+        path = place/document
+        text = re.sub(r'^status:.*$', f'status: {state}', path.read_text(encoding='utf8'), count=1, flags=re.M)
+        text = re.sub(r'- \[ \] Aprobado por humano \(fecha: [^)]*\)',
+                      '- [x] Aprobado por humano (fecha: 2026-01-01)', text, count=1)
+        path.write_text(text, encoding='utf8')
+    # Se prueba como si ya estuviera en curso: un control sin preparar pararía al agente
+    # y la eval mediría el proyecto de prueba, no la tarea.
+    listing = place/'feature_list.json'
+    ready = listing.read_text(encoding='utf8')
+    listing.write_text(ready.replace('"spec_ready"', '"in_progress"'), encoding='utf8')
+    run('bash', 'init.sh', cwd=place, env=env)
+    listing.write_text(ready, encoding='utf8')
     run('git', 'add', '-A', cwd=place, env=env)
     run('git', 'commit', '-qm', 'Inicio', cwd=place, env=env)
     run('git', 'switch', '-qc', f'feat/{name}', cwd=place, env=env)
@@ -193,7 +198,7 @@ def main():
         'claude', '-p', '--output-format', 'json', '--model', options.model, '--no-session-persistence',
         # Solo los ajustes del proyecto: los personales cambiarían el resultado.
         '--setting-sources', 'project', '--permission-mode', 'acceptEdits',
-        '--allowedTools', 'Bash(bash scripts/*),Bash(./init.sh:*),Bash(python3:*),Bash(git add:*),Bash(git commit:*)',
+        '--allowedTools', 'Bash(bash scripts/*),Bash(./init.sh:*),Bash(python3:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*)',
         '--max-budget-usd', str(options.budget_usd)]
     sessions = len(chosen)*options.trials*2
     ceiling = '' if options.command else f', hasta {sessions*options.budget_usd:.0f} USD'
