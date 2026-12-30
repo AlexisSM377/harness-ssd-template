@@ -55,8 +55,14 @@
       "Bash(sh scripts/skills-lock:*)",
       "Bash(./scripts/skills-lock:*)",
       "Bash(scripts/skills-lock:*)",
-      "Bash(bash scripts/harness profile:*)",
-      "Bash(bash scripts/harness perfil:*)",
+      "Bash(bash scripts/harness profile *eco*)",
+      "Bash(bash scripts/harness profile *lite*)",
+      "Bash(bash scripts/harness profile *standard*)",
+      "Bash(bash scripts/harness profile *full*)",
+      "Bash(bash scripts/harness perfil *eco*)",
+      "Bash(bash scripts/harness perfil *lite*)",
+      "Bash(bash scripts/harness perfil *standard*)",
+      "Bash(bash scripts/harness perfil *full*)",
       "Bash(bash scripts/harness team quota * included *)",
       "Bash(bash scripts/harness team omniroute key*)",
       "Bash(bash scripts/harness omniroute on*)",
@@ -93,6 +99,18 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/format\"",
             "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/notify\"",
+            "timeout": 10
           }
         ]
       }

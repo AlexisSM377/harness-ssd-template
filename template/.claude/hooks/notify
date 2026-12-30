@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# notify — Hook Notification del harness (se activa en .claude/settings.json).
+#
+# Avisa en el escritorio cuando el agente lleva unos segundos esperando un
+# permiso: sin aviso, la tarea se queda parada hasta que alguien mira la terminal.
+# Usa notify-send (Linux) u osascript (macOS). Sin ellos no hace nada.
+#
+# Nunca bloquea ni falla: si algo sale mal, el agente sigue igual.
+set -u
+
+project="${CLAUDE_PROJECT_DIR:-$PWD}"
+title="${project##*/}: el agente espera tu permiso"
+body="Responde en su terminal para que siga."
+
+if command -v notify-send >/dev/null 2>&1; then
+  # critical: se queda a la vista hasta que la persona vuelve
+  notify-send --urgency=critical --app-name="Claude Code" -- "$title" "$body"
+elif command -v osascript >/dev/null 2>&1; then
+  osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' \
+    "$title" "$body"
+fi >/dev/null 2>&1
+exit 0

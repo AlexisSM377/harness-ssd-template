@@ -25,6 +25,10 @@
 - Evals: `evals/run.py` compara dos versiones del harness con cinco tareas y un agente real.
 - `harness check` funciona dentro del sandbox de Claude Code: antes no podía reservar plaza
   en `~/.harness-workloads` y había que repetirlo fuera.
+- Una tarea sola usa casi todas las CPU libres, en vez de cuatro como máximo, y un paso
+  recién terminado ya no frena al siguiente. Otra copia puede entrar mientras tanto.
+- Un aviso de escritorio dice cuándo el agente espera un permiso. Consultar
+  `harness profile` ya no lo pide. Cambiar el perfil, sí.
 - El revisor clasifica cada rechazo y `harness report` agrupa las causas.
 - `harness notes` señala notas caducadas, huérfanas o anteriores a su código.
 - `harness context <feature> --outline` añade las firmas de los archivos previstos.

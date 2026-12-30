@@ -358,6 +358,9 @@ Claude Code aplica tres capas. Cada una cubre lo que la anterior no ve.
   desactives.
 - **`agent-team` y algunas órdenes de `project-maps` corren fuera del sandbox**
   porque necesitan herdr o Chrome. Cada agente lanzado lleva sus protecciones.
+- **Si el agente espera un permiso**, el hook `.claude/hooks/notify` avisa en el escritorio
+  a los pocos segundos (`notify-send` en Linux, `osascript` en macOS). Para recibirlo en
+  el teléfono, activa Remote Control y, en `/config`, **Push when actions required**.
 - **En una empresa**, repite estas reglas en los *managed settings* de Claude Code
   para que nadie pueda quitarlas en su equipo.
 
