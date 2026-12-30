@@ -25,7 +25,7 @@ bash scripts/harness resources --json
 ```
 
 En el JSON, `profile` indica la configuración, `effective_profile` el nivel elegido,
-`slots` las plazas y `jobs` los trabajos por plaza. `reason` indica qué impide
+`slots` las plazas y `jobs` los trabajos que recibiría una tarea ahora. `reason` indica qué impide
 iniciar otra tarea. El diagnóstico no reserva una plaza.
 
 ### Cómo decide auto
@@ -37,18 +37,26 @@ CPU y memoria visibles en cgroups v2. Se descuenta la reserva mínima de RAM
 y disco antes de aplicar la tabla. Se elige la primera fila que cumpla todas
 las condiciones y pueda cubrir el crecimiento por plaza.
 
-| Nivel elegido | CPU mínimas | Carga / CPU | RAM sobre el mínimo | Disco sobre el mínimo | Plazas × trabajos máximos |
+| Nivel elegido | CPU mínimas | Carga / CPU | RAM sobre el mínimo | Disco sobre el mínimo | Plazas × trabajos con otra tarea |
 |---|---:|---:|---:|---:|---:|
 | `performance` | 8 | ≤ 40 % | 8 GiB | 12 GiB | 2 × 4 |
 | `balanced` | 3 | ≤ 65 % | 2 GiB | 4 GiB | 1 × 2 |
 | `eco` | 1 | Cualquiera | Si se cumplen las reservas | Si se cumplen las reservas | 1 × 1 |
 
-Con `auto` se deja una CPU de margen cuando hay más de una. En un equipo de
-ocho CPU, dos plazas se reparten hasta tres trabajos cada una. La carga media
-también incluye esperas y puede reflejar la carga del anfitrión. Una carga
-elevada reduce el paralelismo. El límite opcional `HARNESS_RESOURCE_LOAD_PERCENT`
-permite además pausar los arranques. Las tareas ya iniciadas acaban con los
-límites que recibieron.
+**Una tarea sola recibe casi todo el equipo:** las CPU menos dos y menos las que ya
+ocupen otros programas, con 1 GiB de RAM disponible por trabajo sobre el mínimo.
+Nunca recibe menos que en la tabla. Con 16 CPU libres y RAM suficiente son 14 trabajos.
+Solo reserva los de la tabla: si entra otra copia, esta recibe los suyos y durante
+ese rato puede haber algunos trabajos más que CPU.
+
+Con `auto` se deja una CPU de margen en las reservas cuando hay más de una. En un
+equipo de ocho CPU, dos plazas se reparten hasta tres trabajos cada una. La carga media
+también incluye esperas y puede reflejar la carga del anfitrión. En Linux se
+contrasta con los procesos en marcha y cuenta la menor, para que un paso recién
+terminado no frene al siguiente. Los trabajos concedidos a otra tarea del harness
+no cuentan como carga. Una carga ajena elevada reduce el paralelismo. El límite
+opcional `HARNESS_RESOURCE_LOAD_PERCENT` permite además pausar los arranques. Las
+tareas ya iniciadas acaban con los límites que recibieron.
 
 Por defecto se piden 1 GiB de RAM disponible y 2 GiB de disco libre más
 1 GiB de crecimiento previsto por plaza. Si quedan 2,5 GiB de disco, el paso
@@ -65,7 +73,7 @@ ajustes existentes, incluso un `off` explícito.
 
 | Valor | Tareas simultáneas como máximo | Trabajos por tarea como máximo |
 |---|---:|---:|
-| `auto` (predeterminado) | 1 o 2 | 1 a 4 |
+| `auto` (predeterminado) | 1 o 2 | Sola, las CPU menos dos. Con otra, de 1 a 4 |
 | `eco` | 1 | 1 |
 | `balanced` | 1 | 2 |
 | `performance` | 2 | 4 |
@@ -87,7 +95,7 @@ válido evita adquirir plaza. Su clave incluye el perfil de recursos. Con un per
 manual incluye también el paralelismo, y se comprueba que los límites concedidos
 coincidan con los previstos antes de guardar el recibo. Con `auto` el paralelismo
 queda fuera, porque cambia con la carga del equipo: lo probado con un trabajo vale
-aunque después se concedan cuatro. Si tus pruebas dependen del paralelismo, fija un
+aunque después se concedan más. Si tus pruebas dependen del paralelismo, fija un
 perfil manual. `--fresh` continúa ejecutando las pruebas.
 
 ### Ejecutar otras cargas

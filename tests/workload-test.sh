@@ -48,7 +48,7 @@ def state():
 data = state()
 assert data['profile'] == 'auto' and data['effective_profile'] in ('eco', 'balanced', 'performance'), data
 assert data['growth_mib'] == 1024
-assert 1 <= data['jobs'] <= 4 and 1 <= data['slots'] <= 2
+assert 1 <= data['jobs'] <= max(4, data['cpus'] - 2) and 1 <= data['slots'] <= 2
 assert 'auto' in call(['resources'])
 keys = ('HARNESS_BUILD_JOBS', 'CARGO_BUILD_JOBS', 'CMAKE_BUILD_PARALLEL_LEVEL',
         'CTEST_PARALLEL_LEVEL', 'RUST_TEST_THREADS', 'GOMAXPROCS', 'DOTNET_PROCESSOR_COUNT')
@@ -147,7 +147,7 @@ config.write_text(config.read_text().replace('HARNESS_RESOURCE_PROFILE=eco', '')
 assert state()['profile'] == 'auto'
 assert 'Pruebas acreditadas: 1' in call(check)
 jobs = marker.read_text().strip().split('/')
-assert len(set(jobs)) == 1 and 1 <= int(jobs[0]) <= 4
+assert len(set(jobs)) == 1 and 1 <= int(jobs[0]) <= max(4, os.cpu_count() - 2)
 print('PASS: full conserva sus seis controles con ajuste automático')
 with config.open('a') as f:
     f.write('AUDIT_CMD=""\n')
@@ -169,7 +169,7 @@ print('PASS: el perfil de recursos forma parte del recibo')
 # Con auto la concesión sigue a la carga: no puede obligar a repetir lo probado.
 workload = Path('otro/lib/harness/workload.py')
 source = workload.read_text()
-decision = 'automatic(cpus, load, (ram or 0) - min_ram, free - min_disk, growth)'
+decision = 'automatic(cpus, others, (ram or 0) - min_ram, free - min_disk, growth)'
 assert source.count('effective = ' + decision) == 1
 workload.write_text(source.replace('effective = ' + decision, "effective = os.environ['CONCESION']"))
 Path('contador').unlink()
@@ -178,4 +178,31 @@ for granted in ('performance', 'eco', 'balanced'):
                    env=dict(os.environ, HARNESS_RESOURCE_PROFILE='auto', CONCESION=granted))
 assert len(Path('contador').read_text().splitlines()) == 1, 'la carga invalidó el recibo'
 print('PASS: con auto, un cambio de carga conserva el recibo')
+
+# Una tarea sola usa casi todo el equipo y no impide entrar a otra copia.
+for name in ('app', 'otro'):
+    path = Path(name, 'lib/harness/workload.py')
+    fixed = source.replace('cpus, ram = capacity()', 'cpus, ram = 16, 32768')
+    fixed = fixed.replace('others = max(0, min(load, running()) - managed)', 'others = 0')
+    fixed = fixed.replace('free = available_disk()', 'free = 65536')
+    assert fixed.count('16, 32768') == fixed.count('others = 0') == fixed.count('free = 65536') == 1
+    path.write_text(fixed)
+for name in ('listo', 'salir'):
+    Path('otro', name).unlink()
+os.environ['HARNESS_RESOURCE_PROFILE'] = 'auto'
+show = [sys.executable, '-I', '-c', 'import os; print(os.environ["RUST_TEST_THREADS"])']
+assert state()['jobs'] == 14 and call(run + show).strip() == '14'
+worker = subprocess.Popen(cli + run + [sys.executable, '-I', '-c', hold], cwd='otro')
+try:
+    end = time.monotonic() + 15
+    while not Path('otro/listo').exists():
+        assert worker.poll() is None and time.monotonic() < end, 'la primera copia no arrancó'
+        time.sleep(.05)
+    data = state()
+    assert (data['active'], data['busy_jobs'], data['jobs'], data['reason']) == (1, 4, 4, ''), data
+    assert call(run + show).strip() == '4'
+finally:
+    Path('otro/salir').touch()
+    assert worker.wait(timeout=10) == 0
+print('PASS: una tarea sola usa casi todas las CPU y otra copia puede entrar')
 PY

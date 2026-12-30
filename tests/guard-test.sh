@@ -249,6 +249,47 @@ grep -Fq '"sandbox"' "$SETTINGS" || fail "settings.json no configura el sandbox"
 # harness check reserva plaza ahí: el sandbox lo permite y el guardián, que corre fuera, la crea
 grep -Fq '"~/.harness-workloads"' "$SETTINGS" || fail "el sandbox impide reservar plaza a harness check"
 [ -n "$(find "$HOME/.harness-workloads" -maxdepth 0 -type d -perm 700)" ] || fail "el guardián no creó la carpeta de plazas privada"
+# Consultar el perfil no detiene al agente. Cambiarlo lo decide la persona.
+# Traduce cada regla como Claude Code: * vale por cualquier texto y ":*" equivale a " *".
+python3 -I - "$SETTINGS" <<'PY' || fail "permisos de harness profile"
+import json, re, sys
+rules = [r[5:-1] for r in json.load(open(sys.argv[1]))['permissions']['ask'] if r.startswith('Bash(')]
+def asks(command):
+    for rule in rules:
+        rule = re.sub(r':\*$', ' *', rule)
+        if rule.endswith(' *') and rule.count('*') == 1 and command == rule[:-2]:
+            return True
+        if re.fullmatch('.*'.join(map(re.escape, rule.split('*'))), command, re.S):
+            return True
+    return False
+for order in ('profile', 'perfil'):
+    base = 'bash scripts/harness ' + order
+    for command in (base, base + ' 2>&1', base + ' 2>/dev/null'):
+        assert not asks(command), command
+    for name in ('eco', 'lite', 'standard', 'full'):
+        for command in (f'{base} {name}', f'{base} "{name}"', f'{base} {name} 2>&1'):
+            assert asks(command), command
+assert asks('git push') and asks('bash scripts/harness publish --authorized')
+PY
+
+# ── Aviso de espera: usa lo que haya en el equipo y nunca falla
+NOTIFY="$ROOT_DIR/template/.claude/hooks/notify"
+grep -Fq '"matcher": "permission_prompt"' "$SETTINGS" || fail "settings.json no avisa de los permisos pendientes"
+grep -Fq '.claude/hooks/notify' "$SETTINGS" || fail "settings.json no apunta a .claude/hooks/notify"
+[ -x "$NOTIFY" ] || fail "el hook de aviso debe ser ejecutable"
+for tool in notify-send osascript; do
+  mkdir -p "$TMP_DIR/avisos-$tool"
+  printf '#!/bin/sh\nprintf "<%%s>" "$@" >"%s"\nexit 1\n' "$TMP_DIR/aviso" >"$TMP_DIR/avisos-$tool/$tool"
+  chmod +x "$TMP_DIR/avisos-$tool/$tool"
+  rm -f "$TMP_DIR/aviso"
+  CLAUDE_PROJECT_DIR='/proj/-mi "app"' PATH="$TMP_DIR/avisos-$tool" "$BASH" "$NOTIFY" </dev/null >"$OUT" 2>&1 ||
+    fail "el aviso con $tool no debe fallar"
+  [ ! -s "$OUT" ] || fail "el aviso con $tool no debe escribir nada"
+  grep -Fq '<-mi "app": el agente espera tu permiso>' "$TMP_DIR/aviso" || fail "$tool no recibió el aviso"
+done
+mkdir -p "$TMP_DIR/avisos-nada"
+PATH="$TMP_DIR/avisos-nada" "$BASH" "$NOTIFY" </dev/null >"$OUT" 2>&1 || fail "sin herramientas de aviso no debe fallar"
+
 if grep -Fq '"failIfUnavailable": true' "$SETTINGS"; then
   fail "failIfUnavailable impediría arrancar Claude Code sin bwrap/socat o en Windows"
 fi

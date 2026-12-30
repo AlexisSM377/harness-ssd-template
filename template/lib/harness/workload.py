@@ -52,7 +52,16 @@ def automatic(cpus, load, ram_margin, disk_margin, growth):
     return 'eco'
 
 
-def policy():
+def running():
+    """Procesos en marcha ahora mismo. Fuera de Linux solo queda la media."""
+    try:
+        return max(0, int(Path('/proc/loadavg').read_text().split()[3].split('/')[0]) - 1)
+    except (OSError, ValueError, IndexError):
+        return float('inf')
+
+
+def policy(managed=0):
+    """managed: trabajos ya concedidos a otras tareas del harness."""
     profile = os.getenv('HARNESS_RESOURCE_PROFILE') or 'auto'
     if profile != 'auto' and profile not in PROFILES:
         raise ValueError('HARNESS_RESOURCE_PROFILE requiere auto, off, eco, balanced o performance')
@@ -64,22 +73,27 @@ def policy():
     effective = profile
     budget = cpus
     if profile == 'auto':
-        effective = automatic(cpus, load, (ram or 0) - min_ram, free - min_disk, growth)
+        # La media de un minuto aún arrastra el paso que acaba de terminar.
+        others = max(0, min(load, running()) - managed)
+        effective = automatic(cpus, others, (ram or 0) - min_ram, free - min_disk, growth)
         budget = max(1, cpus - 1)
     slots, jobs = PROFILES[effective]
     slots = min(slots, budget)
-    jobs = min(jobs, budget // max(1, slots))
+    jobs = alone = min(jobs, budget // max(1, slots))
+    if profile == 'auto':
+        # Sin otra tarea del harness: todo menos dos CPU, con 1 GiB por trabajo.
+        alone = max(jobs, min(cpus - 2 - int(others), ((ram or 0) - min_ram) // 1024))
     if os.getenv('HARNESS_WORKER'):
-        worker = os.getenv('WORKER_JOBS') or (str(jobs) if profile == 'auto' else '1')
+        worker = os.getenv('WORKER_JOBS') or (str(alone) if profile == 'auto' else '1')
         if not re.fullmatch('[1-9][0-9]{0,4}', worker):
             raise ValueError('Revisa WORKER_JOBS')
-        jobs = min(jobs, int(worker))
+        jobs, alone = min(jobs, int(worker)), min(alone, int(worker))
     # No elevar un límite positivo que ya hubiera configurado el usuario.
     for key in THREADS:
         value = os.getenv(key, '')
         if value.isdecimal() and int(value):
-            jobs = min(jobs, int(value))
-    return dict(profile=profile, effective_profile=effective, jobs=jobs, slots=slots,
+            jobs, alone = min(jobs, int(value)), min(alone, int(value))
+    return dict(profile=profile, effective_profile=effective, jobs=jobs, alone=alone, slots=slots,
                 cpus=cpus, cpu_budget=budget, load_1m=load, ram_mib=ram, disk_mib=free,
                 min_ram_mib=min_ram, min_disk_mib=min_disk, growth_mib=growth,
                 wait=number('WAIT_SECONDS', 60, 86400),
@@ -124,7 +138,6 @@ def inspect(p, acquire):
     flock pertenece a la descripción abierta. Al salir este proceso, el shell
     conserva únicamente el bloqueo elegido hasta que acabe el paso.
     """
-    reason = pressure(p)
     here = os.stat('.')
     workspace = [here.st_dev, here.st_ino]
     with (ROOT / 'gate').open('rb') as gate:
@@ -140,6 +153,13 @@ def inspect(p, acquire):
             else:
                 fcntl.flock(fd, fcntl.LOCK_UN)
                 vacant.append((fd, path))
+        if busy and p['profile'] == 'auto':
+            p.update(policy(sum(task.get('granted', task['jobs']) for task in busy)))
+        reason = pressure(p)
+        # Solo se reserva la parte normal: otra copia puede entrar mientras tanto.
+        reserved, alone = p['jobs'], p.pop('alone')
+        if not busy:
+            p['jobs'] = alone
         p['active'] = len(busy)
         p['busy_jobs'] = sum(task['jobs'] for task in busy)
         if p['profile'] == 'off':
@@ -151,15 +171,16 @@ def inspect(p, acquire):
             reason = 'ya hay una tarea en esta copia'
         elif len(busy) >= p['slots'] or any(task['slots'] == 1 for task in busy):
             reason = 'plazas ocupadas'
-        elif p['busy_jobs'] + p['jobs'] > min([p['cpu_budget']] + [
+        elif p['busy_jobs'] + reserved > min([p['cpu_budget']] + [
                 task.get('cpu_budget', p['cpus']) for task in busy]):
             reason = 'trabajos de CPU ya reservados'
         p['reason'] = reason
         if acquire and not reason:
             fd, path = vacant[0]
             lease = secrets.token_hex(16)
-            path.write_text(json.dumps(dict(lease=lease, slots=p['slots'], jobs=p['jobs'],
-                                            cpu_budget=p['cpu_budget'], workspace=workspace)))
+            path.write_text(json.dumps(dict(lease=lease, slots=p['slots'], jobs=reserved,
+                                            granted=p['jobs'], cpu_budget=p['cpu_budget'],
+                                            workspace=workspace)))
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return lease
 
